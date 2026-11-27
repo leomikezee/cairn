@@ -1,0 +1,38 @@
+//! `cairn-core` is the library that every Cairn front end uses.
+//!
+//! The front ends are the terminal, the desktop GUI, the web app, the iOS
+//! app, and the Android app. This crate contains the vault format and all the rules. The
+//! crate does not read the clock. The crate reads and writes files only
+//! through [`storage::Storage`].
+//!
+//! - [`task`] and [`todo_file`]: todo.txt lines and files. When the crate
+//!   reads a file and writes it back, the file keeps every byte and the
+//!   order of its lines.
+//! - [`recur`]: repeating tasks.
+//! - [`date`]: the `YYYY-MM-DD` dates that the todo.txt format uses.
+//! - [`vault`]: the todo lists of a vault and the operations on them.
+//! - [`query`]: the task filter that all front ends share.
+//! - [`note`]: Markdown notes, wikilinks, and backlinks.
+//! - [`storage`]: access to the files of a vault.
+
+pub mod date;
+pub mod error;
+pub mod note;
+pub mod query;
+pub mod recur;
+pub mod storage;
+pub mod task;
+pub mod todo_file;
+pub mod vault;
+
+pub use date::Date;
+pub use error::{Error, Result};
+pub use task::Task;
+pub use todo_file::TodoFile;
+pub use note::{NewNote, Note, NoteIndex};
+pub use query::{Filter, Show};
+pub use storage::{MemoryStorage, Storage};
+pub use vault::{Entry, ListKind, Position, TodoList, Vault};
+
+#[cfg(not(target_family = "wasm"))]
+pub use storage::DirStorage;

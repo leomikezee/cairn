@@ -1,0 +1,21 @@
+[package]
+name = "cairn-core"
+description = "Core library of Cairn: todo.txt lists, GTD views, repeating tasks, and the note index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Every dependency must also build for iOS, Android, and
+# wasm32-unknown-unknown, because all front ends use this crate.
+[dependencies]
+# This crate uses only calendar dates, so it does not need the time zone
+# database.
+jiff = { version = "1", default-features = false, features = ["std"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_yaml_ng = "0.10"
+thiserror = "2"
+
+# A browser has no direct file access. A WASM build therefore omits the
+# directory storage and this dependency.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tempfile = "3"

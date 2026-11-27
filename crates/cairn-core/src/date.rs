@@ -1,0 +1,195 @@
+//! A calendar date without a time zone. The todo.txt format writes a date as
+//! `YYYY-MM-DD`.
+//!
+//! [`Date`] wraps [`jiff::civil::Date`] for two reasons:
+//!
+//! - [`Date::parse`] is strict, so a date always prints back as the text
+//!   that it was parsed from.
+//! - The bindings for other languages get one small type and not the whole
+//!   `jiff` API.
+//!
+//! `cairn-core` does not read the clock. The caller passes the current date
+//! as an argument.
+
+use std::fmt;
+
+use jiff::civil;
+use jiff::Span;
+
+pub use jiff::civil::Weekday;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Date(civil::Date);
+
+impl Date {
+    /// Builds a date. Returns `None` if the date does not exist.
+    ///
+    /// The year must be in `0..=9999`, so every date prints as 10 characters.
+    pub fn new(year: i32, month: u32, day: u32) -> Option<Date> {
+        let year = i16::try_from(year).ok()?;
+        let month = i8::try_from(month).ok()?;
+        let day = i8::try_from(day).ok()?;
+        civil::Date::new(year, month, day).ok().and_then(Date::checked)
+    }
+
+    /// Parses a date in the exact form `YYYY-MM-DD`. Returns `None` for any
+    /// other text.
+    ///
+    /// This function checks the form itself. A general ISO 8601 parser also
+    /// accepts forms that do not print back unchanged.
+    pub fn parse(text: &str) -> Option<Date> {
+        let bytes = text.as_bytes();
+        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+            return None;
+        }
+        let year = digits(&bytes[0..4])?;
+        let month = digits(&bytes[5..7])?;
+        let day = digits(&bytes[8..10])?;
+        Date::new(year as i32, month, day)
+    }
+
+    pub fn year(&self) -> i32 {
+        i32::from(self.0.year())
+    }
+
+    pub fn month(&self) -> u32 {
+        self.0.month() as u32
+    }
+
+    pub fn day(&self) -> u32 {
+        self.0.day() as u32
+    }
+
+    pub fn weekday(&self) -> Weekday {
+        self.0.weekday()
+    }
+
+    /// Returns the date `days` days later. A negative number gives an
+    /// earlier date. Returns `None` if the result is outside the supported
+    /// years.
+    pub fn add_days(&self, days: i64) -> Option<Date> {
+        let span = Span::new().try_days(days).ok()?;
+        self.0.checked_add(span).ok().and_then(Date::checked)
+    }
+
+    /// Returns the date `months` months later. A negative number gives an
+    /// earlier date. If the day does not exist in the new month, the result
+    /// is the last day of that month. For example, January 31 plus one month
+    /// is the last day of February.
+    pub fn add_months(&self, months: i64) -> Option<Date> {
+        let span = Span::new().try_months(months).ok()?;
+        self.0.checked_add(span).ok().and_then(Date::checked)
+    }
+
+    /// Returns the number of days from this date to `other`. The number is
+    /// negative if `other` is earlier.
+    pub fn days_until(&self, other: Date) -> i64 {
+        // `jiff` measures the span between two calendar dates in days. The
+        // span between any two supported dates is in range.
+        self.0
+            .until(other.0)
+            .map(|span| i64::from(span.get_days()))
+            .expect("the span between two valid dates is representable")
+    }
+
+    fn checked(date: civil::Date) -> Option<Date> {
+        if (0..=9999).contains(&date.year()) {
+            Some(Date(date))
+        } else {
+            None
+        }
+    }
+}
+
+impl fmt::Display for Date {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:04}-{:02}-{:02}",
+            self.0.year(),
+            self.0.month(),
+            self.0.day()
+        )
+    }
+}
+
+fn digits(bytes: &[u8]) -> Option<u32> {
+    let mut value = 0u32;
+    for b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + u32::from(b - b'0');
+    }
+    Some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(text: &str) -> Date {
+        Date::parse(text).unwrap()
+    }
+
+    #[test]
+    fn parses_and_prints_the_same_text() {
+        for text in ["2026-11-27", "2024-02-29", "0001-01-01", "9999-12-31"] {
+            assert_eq!(d(text).to_string(), text);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_and_impossible_dates() {
+        for text in [
+            "2026-13-01",
+            "2026-02-30",
+            "2025-02-29",
+            "2026-00-10",
+            "2026-1-01",
+            "2026/11/27",
+            "2026-11-27 ",
+            "abcd-ef-gh",
+            "",
+        ] {
+            assert_eq!(Date::parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn adds_days_across_month_and_year_ends() {
+        assert_eq!(d("2026-12-31").add_days(1), Some(d("2027-01-01")));
+        assert_eq!(d("2024-02-28").add_days(1), Some(d("2024-02-29")));
+        assert_eq!(d("2026-03-01").add_days(-1), Some(d("2026-02-28")));
+        assert_eq!(d("9999-12-31").add_days(1), None);
+    }
+
+    #[test]
+    fn adds_months_and_clamps_the_day() {
+        assert_eq!(d("2026-01-31").add_months(1), Some(d("2026-02-28")));
+        assert_eq!(d("2024-01-31").add_months(1), Some(d("2024-02-29")));
+        assert_eq!(d("2026-11-27").add_months(2), Some(d("2027-01-27")));
+        assert_eq!(d("2026-01-15").add_months(-1), Some(d("2025-12-15")));
+        assert_eq!(d("2024-02-29").add_months(12), Some(d("2025-02-28")));
+    }
+
+    #[test]
+    fn counts_days_between_dates() {
+        assert_eq!(d("2026-11-27").days_until(d("2026-12-01")), 4);
+        assert_eq!(d("2026-12-01").days_until(d("2026-11-27")), -4);
+        assert_eq!(d("2026-11-27").days_until(d("2026-11-27")), 0);
+        assert_eq!(d("2026-01-01").days_until(d("2027-01-01")), 365);
+    }
+
+    #[test]
+    fn knows_the_weekday() {
+        assert_eq!(d("2026-11-27").weekday(), Weekday::Friday);
+        assert_eq!(d("2024-02-29").weekday(), Weekday::Thursday);
+    }
+
+    #[test]
+    fn orders_chronologically() {
+        assert!(d("2026-11-27") < d("2026-12-01"));
+        assert!(d("2025-12-31") < d("2026-01-01"));
+    }
+}

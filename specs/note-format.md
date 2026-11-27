@@ -1,0 +1,100 @@
+# Note format
+
+A note is a Markdown file in `notes/` or `journal/`. Cairn writes a note
+file only when you create or edit that note. You can use the same files in
+any Markdown editor, including Obsidian.
+
+## File names
+
+Cairn names a new note `<id>-<slug>.md`. The id is the creation time in the
+form `YYYYMMDDHHMM`.
+
+```
+notes/202611271030-sync-design.md
+```
+
+- To make the slug, Cairn changes the title to lowercase and keeps the
+  letters and the digits. Cairn replaces each run of other characters with
+  one hyphen and keeps at most 60 characters.
+- If the title has no letters and no digits, the file name is `<id>.md`.
+- If another note has the id, Cairn uses the next free minute of the same
+  day. Two notes that you create in the same minute get different ids.
+- A new note starts with front matter that contains the `id` and the
+  `title`. The front matter also contains the `type` and the `tags` if you
+  give them.
+
+A note with a different file name is valid. The file name of a note in
+`journal/` is `YYYY-MM-DD.md`.
+
+## Front matter
+
+A note can start with YAML front matter between two `---` lines. Every
+field is optional.
+
+```markdown
+---
+id: 202611271030
+title: Sync design
+type: permanent
+tags: [sync, design]
+---
+```
+
+| Field | Contents |
+|---|---|
+| `id` | The id of the note |
+| `title` | The title of the note |
+| `type` | The type of the note: `fleeting`, `literature`, `permanent`, or any other word |
+| `tags` | A list, or one string with commas or spaces between the tags. Cairn removes a `#` at the start of a tag. |
+
+- Cairn ignores other fields and does not change them.
+- If the front matter is not valid YAML, Cairn ignores all of the front
+  matter. Cairn still indexes the note.
+
+### Source of the id
+
+The id is the first of these that exists:
+
+1. The `id` field.
+2. The digits at the start of the file name, if there are 8 or more.
+3. The file name without `.md`.
+
+### Source of the title
+
+The title is the first of these that exists:
+
+1. The `title` field.
+2. The first level-one heading, `# ...`.
+3. The file name without `.md`.
+
+## Wikilinks
+
+A wikilink in a note links to another note.
+
+| Text | Target |
+|---|---|
+| `[[202611271030]]` | The note with that id |
+| `[[202611271030-sync-design]]` | The note with that file name |
+| `[[Sync design]]` | The note with that title |
+| `[[target\|shown text]]` | `target`. The note displays "shown text". |
+| `[[target#heading]]` | `target`. Cairn ignores the heading. |
+
+To find the target, Cairn compares the text with these values, in this
+order:
+
+1. The ids of all notes.
+2. The file names of all notes, without `.md`.
+3. The titles of all notes, without regard to case.
+
+The first match is the target. A wikilink with no match is a broken link. A
+broken link is valid.
+
+A wikilink in a code span or in a code block is not a link.
+
+A task refers to a note with the tag `note:<id>`.
+[Todo file format](todo-format.md) lists the tags.
+
+## Backlinks
+
+The backlinks of a note are the notes that link to it. Cairn computes
+backlinks from the wikilinks and does not store them.
