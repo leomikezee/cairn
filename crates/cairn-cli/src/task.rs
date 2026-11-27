@@ -11,8 +11,6 @@ use crate::cli::TaskCommand;
 
 /// The label for an overdue task in the agenda.
 const OVERDUE_LABEL: &str = "overdue";
-/// The number of days after today that the review looks at.
-const REVIEW_DAYS: i64 = 7;
 
 pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
@@ -207,14 +205,6 @@ fn open_in_project<'a>(vault: &'a Vault, name: &str) -> Vec<Entry<'a>> {
         .collect()
 }
 
-/// Returns the open tasks in the todo list that have the context `@name`.
-fn open_in_context<'a>(vault: &'a Vault, name: &str) -> Vec<Entry<'a>> {
-    open_tasks(vault, &ListKind::Todo)
-        .into_iter()
-        .filter(|entry| entry.task.has_context(name))
-        .collect()
-}
-
 /// Returns true if a word is a `+project` or an `@context`.
 fn is_project_or_context(word: &str) -> bool {
     word.starts_with([PROJECT_PREFIX, CONTEXT_PREFIX])
@@ -347,82 +337,35 @@ fn to_todo(vault: &mut Vault, index: usize) -> CliResult<()> {
 
 /// Prints the lists that a weekly review goes through.
 fn review(vault: &Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let inbox = open_tasks(vault, &ListKind::Inbox).len();
-    writeln!(ctx.out, "Inbox: {inbox} to process")?;
-
-    let Some(until) = ctx.today.add_days(REVIEW_DAYS) else {
+    let Some(review) = vault.review(ctx.today) else {
         return fail("the date is out of range");
     };
-    let agenda = vault.agenda(ctx.today, until);
-    let overdue: Vec<Entry<'_>> = agenda
-        .iter()
-        .filter(|(date, _)| *date < ctx.today)
-        .map(|(_, entry)| *entry)
-        .collect();
-    let due_soon: Vec<Entry<'_>> = agenda
-        .iter()
-        .filter(|(date, _)| *date >= ctx.today)
-        .map(|(_, entry)| *entry)
-        .collect();
-    section(ctx, "Overdue", &overdue)?;
-    section(
-        ctx,
-        &format!("Due in the next {REVIEW_DAYS} days"),
-        &due_soon,
-    )?;
-    // `cairn task next` hides the tasks with these contexts and tags, so the
-    // review is the place where they come back into view.
-    let hidden = vault.rules().next.clone();
-    for name in &hidden.contexts {
-        section(
-            ctx,
-            &format!("{CONTEXT_PREFIX}{name}"),
-            &open_in_context(vault, name),
-        )?;
-    }
-    // The same holds for the tasks that a tag hides today.
-    for key in &hidden.tags {
-        let entries: Vec<Entry<'_>> = open_tasks(vault, &ListKind::Todo)
-            .into_iter()
-            .filter(|entry| entry.task.hidden_by_tag(key, ctx.today))
-            .collect();
-        section(ctx, &format!("{key}{TAG_SEPARATOR}"), &entries)?;
-    }
-
-    let next = vault.next_actions(ctx.today);
-    let stalled: Vec<&str> = vault
-        .projects()
-        .into_iter()
-        .filter(|name| !next.iter().any(|entry| entry.task.has_project(name)))
-        .collect();
-    writeln!(ctx.out, "Projects with no next action: {}", stalled.len())?;
-    for name in stalled {
-        writeln!(ctx.out, "  {name}")?;
-    }
-
-    let completed = Filter {
-        show: Show::Completed,
-        ..Filter::default()
-    };
-    let unarchived = vault
-        .query(&completed)
-        .iter()
-        .filter(|entry| *entry.list != ListKind::Done)
-        .count();
-    writeln!(ctx.out, "Completed and not archived: {unarchived}")?;
-    Ok(())
-}
-
-fn section(ctx: &mut Ctx<'_>, title: &str, entries: &[Entry<'_>]) -> CliResult<()> {
-    writeln!(ctx.out, "{title}: {}", entries.len())?;
-    for entry in entries {
+    writeln!(ctx.out, "Inbox: {} to process", review.inbox)?;
+    for section in &review.sections {
         writeln!(
             ctx.out,
-            "  {}  {}",
-            task_ref(entry.list, entry.index),
-            entry.task
+            "{}: {}",
+            section.kind.title(),
+            section.entries.len()
         )?;
+        for entry in &section.entries {
+            writeln!(
+                ctx.out,
+                "  {}  {}",
+                task_ref(entry.list, entry.index),
+                entry.task
+            )?;
+        }
     }
+    writeln!(
+        ctx.out,
+        "Projects with no next action: {}",
+        review.stalled_projects.len()
+    )?;
+    for name in &review.stalled_projects {
+        writeln!(ctx.out, "  {name}")?;
+    }
+    writeln!(ctx.out, "Completed and not archived: {}", review.unarchived)?;
     Ok(())
 }
 

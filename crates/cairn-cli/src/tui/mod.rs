@@ -3,11 +3,13 @@
 //! - [`state`] holds the tab, the rows, and the selection. It does not know
 //!   about the terminal.
 //! - [`view`] computes the layout and draws the screen.
+//! - [`watch`] reports the files that another program changed.
 //! - This module owns the terminal. It reads the keys and the mouse and
 //!   calls the state.
 
 mod state;
 mod view;
+mod watch;
 
 use std::io;
 use std::time::Duration;
@@ -27,6 +29,7 @@ use crate::pomo;
 
 use self::state::{App, Mode, Prompt, Tab};
 use self::view::Areas;
+use self::watch::Watch;
 
 /// The longest time without a new drawing of the screen. The pomodoro timer
 /// in the status line counts down at this pace.
@@ -56,7 +59,17 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
 
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut list_state = ListState::default();
+    let mut watch = Watch::start(ctx.storage.root());
     while !app.quit {
+        // Read the files that another program changed. While the input
+        // line or a question is open, the change waits, so that the task
+        // of the question stays the task on the screen.
+        if let Some(watch) = &mut watch {
+            if matches!(app.mode(), Mode::Normal) && watch.poll() {
+                let pending = watch.take();
+                app.reload_changed(&ctx.storage, pending.lists, pending.notes)?;
+            }
+        }
         // The interface stays open, so it reads the clock for each drawing.
         // The date can change, and the timer needs the current time.
         if let Some(clock) = Clock::read() {
@@ -220,7 +233,8 @@ mod tests {
         assert_eq!(tab_for_digit('1'), Some(Tab::Inbox));
         assert_eq!(tab_for_digit('2'), Some(Tab::Next));
         assert_eq!(tab_for_digit('6'), Some(Tab::Notes));
-        for other in ['0', '7', '9', 'a'] {
+        assert_eq!(tab_for_digit('7'), Some(Tab::Review));
+        for other in ['0', '8', '9', 'a'] {
             assert_eq!(tab_for_digit(other), None, "{other}");
         }
     }

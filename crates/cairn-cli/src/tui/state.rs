@@ -20,8 +20,12 @@ const AGENDA_DAYS: i64 = 30;
 const PREVIEW_LINES: usize = 12;
 /// The line that starts and ends the front matter of a note.
 const FENCE: &str = "---";
+/// The text before a row that is below a title in the review.
+const REVIEW_INDENT: &str = "  ";
 /// The message when an action needs a task and the selected row is not one.
 const NEEDS_TASK: &str = "select a task first";
+/// The message after the file watcher reported a change.
+const RELOADED_AFTER_CHANGE: &str = "another program changed the vault. Reloaded.";
 /// The message when a file of the vault is not as the interface read it.
 const CHANGED_ON_DISK: &str =
     "another program changed the vault. The lists are reloaded. Do the action again.";
@@ -74,17 +78,19 @@ pub enum Tab {
     Agenda,
     Projects,
     Notes,
+    Review,
 }
 
 impl Tab {
     /// The tabs from left to right.
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Inbox,
         Tab::Next,
         Tab::All,
         Tab::Agenda,
         Tab::Projects,
         Tab::Notes,
+        Tab::Review,
     ];
 
     pub fn title(self) -> &'static str {
@@ -95,6 +101,7 @@ impl Tab {
             Tab::Agenda => "Agenda",
             Tab::Projects => "Projects",
             Tab::Notes => "Notes",
+            Tab::Review => "Review",
         }
     }
 
@@ -113,6 +120,8 @@ pub enum RowKind {
     Project(String),
     /// A note, by its position in the note index.
     Note(usize),
+    /// A title or a count in the review. No action works on it.
+    Heading,
 }
 
 /// One row of the list of a tab.
@@ -165,6 +174,36 @@ impl App {
         self.notes = NoteIndex::load(storage)?;
         self.refresh();
         self.message = "reloaded".to_string();
+        Ok(())
+    }
+
+    /// Reads the parts of the vault that another program changed, after a
+    /// report from the file watcher. `lists` is true for a change of a todo
+    /// file, and `notes` is true for a change of a note. Says nothing if the
+    /// lists on disk are the lists in memory, which is the case after a
+    /// write of the interface itself.
+    pub fn reload_changed<S: Storage + ?Sized>(
+        &mut self,
+        storage: &S,
+        lists: bool,
+        notes: bool,
+    ) -> CliResult<()> {
+        let mut changed = false;
+        if lists {
+            let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+            if on_disk != self.vault {
+                self.vault = on_disk;
+                changed = true;
+            }
+        }
+        if notes {
+            self.notes = NoteIndex::load(storage)?;
+            changed = true;
+        }
+        if changed {
+            self.refresh();
+            self.message = RELOADED_AFTER_CHANGE.to_string();
+        }
         Ok(())
     }
 
@@ -425,8 +464,10 @@ impl App {
             self.message = NEEDS_TASK.to_string();
             return Ok(());
         };
-        if self.tab == Tab::Agenda {
-            self.message = "the agenda is in the order of the due dates".to_string();
+        // These tabs do not show the tasks in the order of the file, so a
+        // move by one row has no clear meaning.
+        if matches!(self.tab, Tab::Agenda | Tab::Review) {
+            self.message = "this tab is not in the order of the file".to_string();
             return Ok(());
         }
         let neighbour = self
@@ -535,6 +576,10 @@ impl App {
                 return filter.matches(&entry, &self.vault.rules().tags);
             }
         }
+        // The titles of the review stay, so that the rows keep their place.
+        if row.kind == RowKind::Heading {
+            return true;
+        }
         let line = row.text.to_lowercase();
         self.filter
             .split_whitespace()
@@ -553,6 +598,7 @@ impl App {
                 Some(note) => self.note_detail(note),
                 None => Vec::new(),
             },
+            Some(RowKind::Heading) => Vec::new(),
             None => vec!["Nothing here.".to_string()],
         }
     }
@@ -573,6 +619,7 @@ impl App {
                 task_rows(&open)
             }
             Tab::Agenda => self.agenda_rows(),
+            Tab::Review => self.review_rows(),
             Tab::Projects => self.project_rows(),
             Tab::Notes => self
                 .notes
@@ -595,6 +642,42 @@ impl App {
         self.rows = rows;
         let selected = self.selected();
         self.select(selected);
+    }
+
+    /// Returns the rows of the weekly review: a title with a count for each
+    /// group, and the tasks or the projects of the group below it.
+    fn review_rows(&self) -> Vec<Row> {
+        let Some(review) = self.vault.review(self.today) else {
+            return Vec::new();
+        };
+        let heading = |text: String| Row {
+            text,
+            kind: RowKind::Heading,
+        };
+        let mut rows = vec![heading(format!("Inbox: {} to process", review.inbox))];
+        for section in &review.sections {
+            rows.push(heading(format!(
+                "{}: {}",
+                section.kind.title(),
+                section.entries.len()
+            )));
+            rows.extend(task_rows(&section.entries).into_iter().map(indented));
+        }
+        rows.push(heading(format!(
+            "Projects with no next action: {}",
+            review.stalled_projects.len()
+        )));
+        for name in &review.stalled_projects {
+            rows.push(indented(Row {
+                text: format!("{PROJECT_PREFIX}{name}"),
+                kind: RowKind::Project((*name).to_string()),
+            }));
+        }
+        rows.push(heading(format!(
+            "Completed and not archived: {}",
+            review.unarchived
+        )));
+        rows
     }
 
     fn agenda_rows(&self) -> Vec<Row> {
@@ -726,6 +809,14 @@ impl App {
             }
         }
         lines
+    }
+}
+
+/// Returns a row with its line moved to the right, for a row below a title.
+fn indented(row: Row) -> Row {
+    Row {
+        text: format!("{REVIEW_INDENT}{}", row.text),
+        kind: row.kind,
     }
 }
 
@@ -879,7 +970,7 @@ mod tests {
         // The tabs wrap at both ends.
         app.set_tab(Tab::Inbox);
         app.previous_tab();
-        assert_eq!(app.tab(), Tab::Notes);
+        assert_eq!(app.tab(), Tab::Review);
         app.next_tab();
         assert_eq!(app.tab(), Tab::Inbox);
     }
@@ -1077,6 +1168,71 @@ mod tests {
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:1");
         assert_eq!(todo(&storage), "x 2026-11-27 Task from a phone\n");
+    }
+
+    #[test]
+    fn the_review_tab_shows_each_group_below_its_title() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Review);
+        assert_eq!(
+            texts(&app),
+            vec![
+                "Inbox: 2 to process",
+                "Overdue: 1",
+                "  todo:3  Quote from Ann +kitchen @waiting due:2026-11-20",
+                "Due in the next 7 days: 1",
+                "  todo:1  (A) Call Bob @phone due:2026-11-28",
+                "@waiting: 1",
+                "  todo:3  Quote from Ann +kitchen @waiting due:2026-11-20",
+                "@someday: 0",
+                "t:: 1",
+                "  todo:4  Renew passport +travel t:2026-12-15",
+                "Projects with no next action: 1",
+                "  +travel",
+                "Completed and not archived: 0",
+            ]
+        );
+
+        // A title is not a task, and it has no details.
+        assert_eq!(app.current_task(), None);
+        assert!(app.detail().is_empty());
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, NEEDS_TASK);
+
+        // The actions work on a task of the review.
+        app.select(2);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 2)));
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, "completed todo:3");
+        assert_eq!(app.rows()[1].text, "Overdue: 0");
+
+        // The titles stay when a filter is set.
+        answer(&mut app, &mut storage, Prompt::Filter, "passport");
+        let rows = texts(&app);
+        assert!(rows.contains(&"Overdue: 0"), "{rows:?}");
+        assert!(rows.contains(&"  todo:4  Renew passport +travel t:2026-12-15"));
+        assert!(!rows.iter().any(|row| row.contains("Call Bob")), "{rows:?}");
+    }
+
+    #[test]
+    fn a_change_on_disk_shows_after_a_reload_from_the_watcher() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // A reload without a change says nothing.
+        app.reload_changed(&storage, true, false).unwrap();
+        assert_eq!(app.message, "");
+
+        storage.write("todo.txt", "Task from a phone\n").unwrap();
+        app.reload_changed(&storage, true, false).unwrap();
+        assert_eq!(texts(&app), vec!["todo:1  Task from a phone"]);
+        assert_eq!(app.message, RELOADED_AFTER_CHANGE);
+
+        storage.write("notes/new.md", "# A new note\n").unwrap();
+        app.set_tab(Tab::Notes);
+        assert_eq!(app.rows().len(), 2);
+        app.reload_changed(&storage, false, true).unwrap();
+        assert_eq!(app.rows().len(), 3);
     }
 
     #[test]

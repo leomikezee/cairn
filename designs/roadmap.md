@@ -60,16 +60,19 @@ has the numbers and the decision.
 The pomodoro timer is complete. These parts of the full-screen interface
 are complete:
 
-- The tabs except the review, the list, the details pane, and the status
-  line with the timer.
+- The tabs, the list, the details pane, and the status line with the
+  timer.
 - The keys to move the selection and to add, complete, edit, tag, delete,
   and move a task.
 - The input line and the filter.
 - The keys to start and stop the timer.
 - The mouse for tabs, rows, and the wheel.
+- The review tab. The review is in `cairn-core`, and `cairn task review`
+  and the review tab both use it.
+- The watcher that reloads the vault when another program changes a file.
 
-The review tab, the watcher, a click on a key in the status line, the drag
-that moves a task, and the look of the interface are not started.
+A click on a key in the status line, the drag that moves a task, and the
+look of the interface are not started.
 
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
   log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,

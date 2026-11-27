@@ -14,6 +14,7 @@ The repository has two crates. `cairn-core` is the core library, and
 | `recur.rs` | Repeating tasks |
 | `vault.rs` | The todo lists of a vault and the operations on them |
 | `query.rs` | The task filter |
+| `review.rs` | The lists of a weekly review |
 | `note.rs` | Notes, wikilinks, backlinks, and search |
 | `pomodoro.rs` | The pomodoro timer and the log of work sessions |
 | `storage.rs` | The `Storage` trait, with storage in memory and in a directory |
@@ -38,6 +39,7 @@ ls crates/cairn-core/src
 | `tui/mod.rs` | The full-screen interface: the terminal, the keys, and the mouse |
 | `tui/state.rs` | The tab, the rows, the selection, the input line, and the task actions of the interface |
 | `tui/view.rs` | The layout and the drawing of the interface |
+| `tui/watch.rs` | The file watcher of the interface |
 | `config.rs` | The config file and the choice of the vault folder |
 
 To list the files, run this command from the repository root:

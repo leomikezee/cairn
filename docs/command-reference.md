@@ -327,7 +327,7 @@ Next tab.
 
 | Part of the screen | Contents |
 |---|---|
-| Top row | The tabs: Inbox, Next, All, Agenda, Projects, and Notes |
+| Top row | The tabs: Inbox, Next, All, Agenda, Projects, Notes, and Review |
 | Left | The list of the tab |
 | Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list. |
 | Bottom row | The pomodoro timer, and the keys or a message about the last action |
@@ -340,6 +340,7 @@ Next tab.
 | Agenda | The open tasks that are due within 30 days, and the overdue tasks |
 | Projects | Each project with its number of open tasks and next actions |
 | Notes | The id and the title of each note |
+| Review | The lists of `cairn task review`: a title with a count for each group, and the tasks or the projects of the group below it. The keys for a task work on a task row. |
 
 | Key | Action |
 |---|---|
@@ -347,7 +348,7 @@ Next tab.
 | `k`, Up | Selects the previous row |
 | `g`, Home | Selects the first row |
 | `G`, End | Selects the last row |
-| `1` to `6` | Opens the tab with that number |
+| `1` to `7` | Opens the tab with that number |
 | Tab, `l`, Right | Opens the tab at the right |
 | Shift+Tab, `h`, Left | Opens the tab at the left |
 | `a` | Asks for the text of a new task and adds it to the inbox |
@@ -356,18 +357,22 @@ Next tab.
 | `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
 | `d` | Deletes the selected task after you press `y` |
-| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it |
+| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Does not work in the Agenda tab and the Review tab, which are not in the order of the file. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
 | `b` | Starts a break |
 | `P` | Stops the timer |
-| `r` | Reads the vault again |
+| `r` | Reads the vault again. The interface also does this by itself. |
 | Esc | Removes the filter. Quits if no filter is set. |
 | `q` | Quits |
 
 While the bottom row asks for text, Enter accepts the text and Esc cancels.
 The arrow keys, Home, End, Backspace, and Delete edit the text.
+
+The interface watches the vault folder. When another program changes a
+todo file or a note, the interface reads the file again and shows a
+message. If the operating system cannot watch the folder, press `r`.
 
 Before the interface writes a change, it reads the todo files again. If
 another program changed a file, the interface does not write. It shows the

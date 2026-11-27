@@ -12,6 +12,7 @@
 //! - [`date`]: the `YYYY-MM-DD` dates that the todo.txt format uses.
 //! - [`vault`]: the todo lists of a vault and the operations on them.
 //! - [`query`]: the task filter that all front ends share.
+//! - [`review`]: the lists of a weekly review.
 //! - [`note`]: Markdown notes, wikilinks, and backlinks.
 //! - [`pomodoro`]: the pomodoro timer and the log of work sessions.
 //! - [`storage`]: access to the files of a vault.
@@ -22,6 +23,7 @@ pub mod note;
 pub mod pomodoro;
 pub mod query;
 pub mod recur;
+pub mod review;
 pub mod storage;
 pub mod task;
 pub mod todo_file;
@@ -31,6 +33,7 @@ pub use date::Date;
 pub use error::{Error, Result};
 pub use note::{NewNote, Note, NoteIndex};
 pub use query::{Filter, Show};
+pub use review::{Review, Section, SectionKind};
 pub use storage::{MemoryStorage, Storage};
 pub use task::{TagKeys, Task};
 pub use todo_file::TodoFile;
