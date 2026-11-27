@@ -3,7 +3,7 @@
 
 use crate::date::Date;
 use crate::query::{Filter, Show};
-use crate::task::{CONTEXT_PREFIX, TAG_SEPARATOR};
+use crate::task::CONTEXT_PREFIX;
 use crate::vault::{Entry, ListKind, Vault};
 
 /// The number of days after today that a review looks at for due dates.
@@ -29,7 +29,9 @@ impl SectionKind {
             SectionKind::Overdue => "Overdue".to_string(),
             SectionKind::DueSoon(days) => format!("Due in the next {days} days"),
             SectionKind::Context(name) => format!("{CONTEXT_PREFIX}{name}"),
-            SectionKind::Tag(key) => format!("{key}{TAG_SEPARATOR}"),
+            // A front end writes a separator and a count after the title,
+            // so the title of a tag is the key alone.
+            SectionKind::Tag(key) => key.clone(),
         }
     }
 }
@@ -193,7 +195,7 @@ mod tests {
                 ("Overdue".to_string(), vec![0]),
                 ("Due in the next 7 days".to_string(), vec![3]),
                 ("@waiting".to_string(), vec![2]),
-                ("t:".to_string(), vec![4]),
+                ("t".to_string(), vec![4]),
             ]
         );
         assert_eq!(review.stalled_projects, vec!["kitchen", "travel"]);

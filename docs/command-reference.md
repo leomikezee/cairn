@@ -29,6 +29,23 @@ note = ["note"]
 
 [tui]
 mouse = true
+color = true
+preview_command = ""
+
+[tui.theme]
+project = "cyan"
+context = "magenta"
+note = "blue"
+priority_a = "red"
+priority_b = "yellow"
+priority_c = "green"
+overdue = "lightred"
+due_today = "lightyellow"
+border = "lightblue"
+key = "lightcyan"
+timer_work = "lightmagenta"
+timer_break = "lightgreen"
+weekday = "208"
 
 [pomo]
 work = 25
@@ -345,20 +362,24 @@ focus and work in it. The border of the pane that has the focus is bold.
 |---|---|
 | A task | Each project of the task, and the note of the task |
 | A project | Each open task of the project, and each note of the project |
-| A note | Each note that the note links to, each note that links to it, each project of the note, and each open task that refers to the note |
+| A note | Each note that the note links to, each note that links to it, each project of the note, and each open task that refers to the note. Each of them shows once, also when the note links to it in more than one way. |
 | A folder | Each folder and each note in the folder |
 | A day of a grid | Each task that is due or was completed on the day, and the journal note |
 
 | Key | Action |
 |---|---|
-| Enter, `o` | Gives the focus to the details pane. In a grid of days, only `o` does, because Enter opens the day. |
-| `j`, `k`, `g`, `G` | Move the selection in the pane that has the focus. In the details pane, the selection steps over the lines that are not tasks, notes, folders, or projects. |
-| `e`, `t`, `T`, `x`, `d`, `p` | Work on the selected task of the details pane, as in a list |
+| `o` | Gives the focus to the next pane of the tab. The round is the list, the preview of a note, the details pane, and the first column of the Notes tab. A pane that does not show, or that has nothing to select, is not in the round. |
+| `O` | Gives the focus to the pane before. From a pane next to the list, `o` or `O` gives the focus back to the list. |
+| Enter | From the list and from the preview, gives the focus to the next pane. In a grid of days and on a folder, Enter opens the day or the folder. |
+| `j`, `k` | Move the selection in the pane that has the focus. In the details pane, the selection steps over the lines that are not tasks, notes, folders, or projects. The preview of a note has no selection, so `j` and `k` scroll it. |
+| `e`, `t`, `T`, `x`, `X`, `d`, `p` | Work on the selected task of the details pane, as in a list |
 | Enter | In the details pane, goes to the selected note or folder in the Notes tab, or to the selected project in the Projects tab |
-| `o`, `h`, Left, Backspace, Esc | Gives the focus back to the list |
 
 With the mouse, a click on a row of the details pane selects it, and a
-second click on it does the action of Enter.
+second click on it does the action of Enter. A click on the border of a
+pane, or on a place of the pane without a row, only gives the pane the
+focus. The line where two panes meet is for the drag that moves the line,
+so a click there does not change the focus.
 
 The details pane does not wrap a long line. It cuts the line at the border.
 
@@ -369,8 +390,47 @@ one above the other.
 
 | Pane | Contents |
 |---|---|
-| Preview | The title, the type, the tags, and the text of the note. A long line goes on in the next row. |
+| Preview | The built-in preview shows the title, the type, the tags, and the text of the note as it is in the file. A long line goes on in the next row. A program of your choice can print the preview instead. |
 | Related | The things that belong to the note. This pane is the details pane, so you can give it the focus and work in it. |
+
+Both panes can have the focus. `o` goes from the list to the preview, then
+to the related things, and so on round the panes. A click on a pane gives
+it the focus.
+
+In the preview, `j` and `k` scroll by one line. The mouse wheel scrolls
+the preview too, also while another pane has the focus. The preview starts at the top again when you
+select another note.
+
+A preview with more rows than its pane has a scrollbar on its right
+border. A preview that fits in its pane has no scrollbar, and it does not
+scroll.
+
+#### A program for the preview
+
+The `preview_command` setting of the `[tui]` table names a program that
+prints the preview. The interface runs the program on the file of the
+selected note and shows what the program prints, with its colours.
+
+```toml
+[tui]
+preview_command = "bat --color=always --style=plain --paging=never"
+```
+
+- The program must print the note and stop. A program that waits for keys
+  does not work in a pane. Use the mode of the program that only prints.
+- Most programs print no colours when their output is not a terminal. Add
+  the option that forces the colours, such as `--color=always`.
+- Spaces separate the words of the command. No shell reads the command,
+  so quotes and pipes have no meaning. For those, name a script.
+- The path of the note is the last argument. To put the path at another
+  place, write `{path}` there.
+- `{width}` is the number of columns of the preview. The `COLUMNS`
+  environment variable has the same number, for a program that wraps its
+  lines to it.
+- The program runs when you select a note, and again when the note or the
+  width of the pane changes. A slow program makes the selection slow.
+- If the program cannot run or fails, the preview shows the reason and
+  then the text of the note.
 
 These things belong to a note:
 
@@ -379,7 +439,13 @@ These things belong to a note:
 - The projects of those tasks, and each project whose name is a tag of
   the note.
 
-The bottom rows are the one place for the keys. They show only the keys
+The bottom rows are the one place for the keys. Two keys that undo each
+other share one entry: `t/T tag` adds and removes words, `x/X done`
+completes a task and opens it again, `p/P timer` starts and stops the
+timer, and `o/O pane` goes to the next pane and to the pane before. In
+the Agenda tab, `[/]` goes one step earlier and later, and the word after
+it is the size of the step: `[/] day`, `[/] week`, `[/] month`, or
+`[/] year`. They show only the keys
 that can do something now. For example, the keys for a task show only
 while a task is selected, and the key that opens a folder shows only on a
 folder. The keys change with the tab, the view of the Agenda tab, the pane
@@ -402,8 +468,6 @@ The review shows the tasks that the next actions hide.
 |---|---|
 | `j`, Down | Selects the next row |
 | `k`, Up | Selects the previous row |
-| `g`, Home | Selects the first row |
-| `G`, End | Selects the last row |
 | `1` to `6` | Opens the tab with that number |
 | Tab | Opens the tab at the right |
 | Shift+Tab | Opens the tab at the left |
@@ -412,6 +476,7 @@ The review shows the tasks that the next actions hide.
 | `t` | Asks for words to add to the selected task: `+project`, `@context`, or `key:value` |
 | `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
+| `X` | Opens the selected completed task again. The views of the Agenda tab show the tasks that were completed on a day. |
 | `d` | Deletes the selected task after you press `y` |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
@@ -420,7 +485,7 @@ The review shows the tasks that the next actions hide.
 | `b` | Starts a break |
 | `P` | Stops the timer |
 | `r` | Reads the vault again. The interface also does this by itself. |
-| Esc | Removes the filter. Quits if no filter is set. |
+| Esc | Removes the filter. Quits if no filter is set. It does the same in every pane. |
 | `q` | Quits |
 
 ### The folders of the Notes tab
@@ -443,8 +508,13 @@ folder without notes does not appear.
 | `l`, Right, Enter | Opens the selected folder |
 | `h`, Left, Backspace | Goes to the folder above |
 
-A click on the selected folder opens it, and a click on the first column
-goes to the folder above.
+A click on the selected folder opens it.
+
+The first column can have the focus too: press `o` or `O` until its
+border stands out, or click one of its rows. Then `j` and `k` move the
+selection in it, and `l`, Right, or Enter opens the selected row. A folder
+becomes the shown folder, and a note becomes the selected note of the
+folder above. A second click on the selected row opens it too.
 
 ### The views of the Agenda tab
 
@@ -462,8 +532,13 @@ the tab opens with the schedule.
 The views show only the journal note of a day, `journal/YYYY-MM-DD.md`,
 if it exists. They do not show other notes.
 
+A task that was completed on a day shows as its whole line, which starts
+with an `x` and the date. The line is dim. A completed task stays in its
+list until `cairn task archive` moves it to the archive, so its reference
+can name the todo list.
+
 In the schedule, the day view, and the week view, each task is a row, and
-the keys for a task work on it: `x`, `e`, `t`, `T`, `d`, `p`. The day view
+the keys for a task work on it: `x`, `X`, `e`, `t`, `T`, `d`, `p`. The day view
 and the week view open with the first task selected. A journal note is a
 row too, and the details pane shows the note.
 
@@ -480,38 +555,45 @@ also press Enter until the day view opens.
 | `j`, `k`, Down, Up | In a grid, selects the day one week later or one week before. In the other views, selects the next row or the previous row. |
 | `.` | Selects today |
 | Enter | In a grid, opens the view with more detail: the month from the year, and the day from the month |
-| Backspace | Opens the view with less detail: the month from the day or the week, and the year from the month |
 
 | Mouse | Action |
 |---|---|
 | A click on the name of a view | Opens the view |
 | A click on a day of a grid | Selects the day |
 | A click on the selected day of a grid | Opens the view with more detail |
-| The wheel in a grid | Goes one month or one year earlier or later |
 
 A grid takes 65 percent of the width, and the details pane shows the
-selected day. In a grid, the selected day is reversed, today is bold, and
-a dot follows each day that has something. The week starts on Monday.
+selected day. In a grid, the selected day is reversed, today is bold and
+underlined, and a dot follows each day that has something. The week starts
+on Monday, and the names of the weekdays have three letters and their own
+colour.
 
 The month grid grows with the terminal. When a day can be 12 columns wide
-and 2 rows high, which needs a terminal of about 130 columns and 17 rows,
-the grid shows the contents of each day:
+and 2 rows high, which needs a terminal of about 130 columns and 20 rows,
+the grid draws a border around each day, with the number of the day in the
+top border. Two days that are next to each other share one line of their
+borders. The border of the selected day stands out. Inside the border, the
+grid shows the contents of the day:
 
 - The first line is the number of tasks that are due, such as `2 tasks`.
   The grid does not show the texts of the tasks. The details pane and the
   day view show them.
 - The next line is the number of tasks that were completed on the day,
   such as `2 done`.
-- The next line has the projects of the tasks of both lines, such as
-  `+garden +kitchen`. Each project shows once.
+- The next lines have the projects of the tasks of both lines, one
+  project on each line, such as `+garden` and then `+kitchen`. Each
+  project shows once.
 - A line that starts with `#` is the journal note.
 - The last line is the number of pomodoro work sessions that ran to their
   end, such as `4 pomodoros`. A break does not count.
 - If a day has more lines than rows, its last row shows how many lines do
   not fit.
 
-The year grid shows up to 4 months in a row. If the 12 months do not fit,
-the grid scrolls to the month of the selected day.
+The year grid draws a border around each month, with the name of the month
+in the top border. The border of the month of the selected day stands out.
+The grid shows up to 4 months in a row, and a month is 30 columns wide. If
+the 12 months do not fit, the grid scrolls to the month of the selected
+day.
 
 While the bottom row asks for text, Enter accepts the text and Esc cancels.
 The arrow keys, Home, End, Backspace, and Delete edit the text.
@@ -528,18 +610,92 @@ new lists and a message, and you do the action again.
 |---|---|
 | A click on a tab name | Opens the tab |
 | A click on a row | Selects the row |
-| The wheel | Moves the selection by 3 rows |
+| The wheel over a list | Scrolls the list by 3 rows, if the list has more rows than its pane. The selected row stays as it is, so it can go out of view. A key that moves the selection brings the list back to the selected row. |
+| The wheel over the preview of a note | Scrolls the preview by 3 lines, if the preview has more rows than its pane |
 | A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. |
 
 The lists, the grids of the Agenda tab, and the columns of the Notes tab
 each keep their own lines. The interface does not store the lines, so they
 are at their first places again when it starts.
 
-The `[tui]` table of the config file has one setting.
+The `[tui]` table of the config file has these settings.
 
 | Setting | Meaning | Default |
 |---|---|---|
 | `mouse` | The interface reads the mouse | `true` |
+| `color` | The interface uses colours | `true` |
+| `preview_command` | The command that prints the preview of a note. See [the preview of a note](#the-preview-of-a-note). | Empty, for the built-in preview |
+
+### The colours
+
+The interface marks the parts of a task line and the parts of the screen
+with colours and with bold, dim, underlined, and reversed text.
+
+Each colour has one purpose. With the default colours, no two purposes
+share a colour, so a colour on the screen always means the same thing.
+
+| Purpose | Setting | Default |
+|---|---|---|
+| A `+project` | `project` | `cyan` |
+| An `@context` | `context` | `magenta` |
+| A note and a folder | `note` | `blue` |
+| The priority `A` | `priority_a` | `red` |
+| The priority `B` | `priority_b` | `yellow` |
+| The priority `C` | `priority_c` | `green` |
+| A due date before today | `overdue` | `lightred` |
+| A due date of today | `due_today` | `lightyellow` |
+| The border of the pane that has the focus | `border` | `lightblue` |
+| A key in the bottom rows | `key` | `lightcyan` |
+| The timer in a work session | `timer_work` | `lightmagenta` |
+| The timer in a break | `timer_break` | `lightgreen` |
+| The name of a weekday in a grid of days | `weekday` | `208`, an orange from the 256 colours |
+
+The other things have no colour:
+
+| Thing | Style |
+|---|---|
+| The reference of a task, such as `todo:12` | Dim. The references of a list have one width, so the texts of the tasks start in one column. |
+| A priority, a due date before today, and a due date of today | Bold, with their colour |
+| A priority below `C` | Bold and dim |
+| A `key:value` tag that is not a near due date | Dim |
+| A completed task | Dim. Its projects and its contexts keep their colours. |
+| A pomodoro session below a day | Dim. The projects and the contexts of its task keep their colours. |
+| The numbers in a row of the Projects tab | Dim. Only the name of the project has the colour. |
+| The title of a group, in a list and in a details pane | Bold |
+| A line of the details of a task | A dim label, and the styles of a task for the words after it |
+| The border of a pane without the focus | Dim |
+| The word for the action of a key in the bottom rows | Dim |
+| The filter in the bottom rows | Bold |
+| Today in a grid of days | Bold and underlined |
+| The selected row, the selected day, the open tab, and the open view | Reversed |
+| The text of a note in the built-in preview | Plain. The title is bold, and the type and the tags are dim. |
+| The preview from another program | The colours and the styles of the program. The `[tui.theme]` table does not change them. Without colours, the text keeps its bold, italic, and underlined parts. |
+
+A task, a project, a context, and a tag look the same in every pane: in
+the list of each tab, in each view of the Agenda tab, and in each details
+pane.
+
+A list with more rows than its pane has a scrollbar on its right border.
+
+The `[tui.theme]` table sets the colour of each purpose. Set only the
+colours that you want to change. You can give two settings one colour.
+Then that colour has two purposes on your screen.
+
+A colour is one of these values:
+
+- The name of one of the 16 colours of the terminal: `black`, `red`,
+  `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `darkgray`,
+  `lightred`, `lightgreen`, `lightyellow`, `lightblue`, `lightmagenta`,
+  `lightcyan`, and `white`. The terminal decides how each name looks, so
+  these colours follow the theme of your terminal.
+- A number from `0` to `255`, for one of the 256 colours.
+- A colour as `#rrggbb`, for a terminal with true colour.
+
+`cairn` reports an error if a value is not a colour.
+
+To turn the colours off, set `color = false`, or set the `NO_COLOR`
+environment variable to a value that is not empty. Without colours, the
+interface still uses bold, dim, and reversed text.
 
 While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works

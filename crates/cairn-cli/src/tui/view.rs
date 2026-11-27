@@ -4,10 +4,14 @@
 //! mouse use the same function, so a click always lands on the thing that
 //! the screen shows at that place.
 
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Wrap,
+};
 use ratatui::Frame;
 
 use std::collections::BTreeMap;
@@ -17,13 +21,23 @@ use cairn_core::{Date, ListKind};
 
 use crate::app::task_ref;
 
-use super::calendar::{Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, WEEKDAY_LABELS};
+use super::calendar::{
+    Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER, WEEKDAY_LABELS,
+};
 use super::state::{AgendaView, App, Divider, Focus, Mode, RowKind, Splits, Tab};
+use super::theme::Theme;
 
 /// The details pane appears from this width of the terminal.
 const WIDE: u16 = 80;
-/// The text in the month grid at a place without a day.
-const EMPTY_CELL: &str = "   ";
+/// The text in the small month grid at a place without a day. It has the
+/// width of a day.
+const EMPTY_CELL: &str = "    ";
+/// The space after a day of the small month grid.
+const CELL_GAP: &str = " ";
+/// The text before the names of the weekdays of the large month grid. The
+/// names start below the numbers of the days, which are 2 columns inside
+/// the border of a day.
+const WEEKDAY_INDENT: &str = "  ";
 /// The character after a day of the month grid that has a due task, a
 /// note, or a pomodoro session.
 const DAY_MARK: &str = "•";
@@ -150,7 +164,7 @@ impl Areas {
         let mut detail_frame = detail_frame;
         let mut preview_frame = None;
         if let Some(whole) = detail_frame {
-            if app.is_some_and(|app| app.preview().is_some()) {
+            if app.is_some_and(|app| app.preview_note().is_some()) {
                 let [preview, related] = Layout::vertical([
                     Constraint::Percentage(PREVIEW_PERCENT),
                     Constraint::Percentage(100 - PREVIEW_PERCENT),
@@ -231,11 +245,31 @@ impl Areas {
             .min(Splits::WHOLE)
     }
 
-    /// Returns true if a place of the screen is in the frame of the folder
-    /// above.
-    pub fn in_parent(&self, column: u16, row: u16) -> bool {
-        self.parent_frame
+    /// Returns the pane whose frame is at a place of the screen.
+    pub fn pane_at(&self, column: u16, row: u16) -> Option<Focus> {
+        let inside = |area: Option<Rect>| area.is_some_and(|area| contains(area, column, row));
+        if inside(self.parent_frame) {
+            Some(Focus::Parent)
+        } else if inside(self.preview_frame) {
+            Some(Focus::Preview)
+        } else if inside(self.detail_frame) {
+            Some(Focus::Detail)
+        } else if inside(Some(self.list_frame)) {
+            Some(Focus::List)
+        } else {
+            None
+        }
+    }
+
+    /// Returns true if a place of the screen is in the preview of a note.
+    pub fn in_preview(&self, column: u16, row: u16) -> bool {
+        self.preview_frame
             .is_some_and(|area| contains(area, column, row))
+    }
+
+    /// Returns true if a place of the screen is in the frame of the list.
+    pub fn in_list(&self, column: u16, row: u16) -> bool {
+        contains(self.list_frame, column, row)
     }
 
     /// Returns the view of the Agenda tab whose name is at a place of the
@@ -279,6 +313,18 @@ impl Areas {
                 .date_at(selected.year(), across, down),
             _ => None,
         }
+    }
+
+    /// Returns the position of the row of the first column of the Notes tab
+    /// at a place of the screen. `count` is the number of rows of the
+    /// column.
+    pub fn parent_row_at(&self, column: u16, row: u16, app: &App, count: usize) -> Option<usize> {
+        let area = self.parent?;
+        if !contains(area, column, row) {
+            return None;
+        }
+        let index = parent_offset(app, area.height) + usize::from(row - area.y);
+        (index < count).then_some(index)
     }
 
     /// Returns the position of the row of the details pane at a place of the
@@ -352,15 +398,17 @@ fn width(text: &str) -> u16 {
 /// Draws the whole screen. `timer` is the line about the pomodoro timer.
 pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Option<&str>) {
     let areas = Areas::for_app(frame.area(), app);
-    let selected_style = Style::new().add_modifier(Modifier::REVERSED);
+    let theme = app.theme();
+    let (today, due_keys) = (app.today(), app.due_keys());
+    let selected_style = Theme::selected();
 
     let labels: Vec<Span> = Tab::ALL
         .into_iter()
         .map(|tab| {
             let style = if tab == app.tab() {
-                selected_style
+                selected_style.add_modifier(Modifier::BOLD)
             } else {
-                Style::new()
+                Theme::dim()
             };
             Span::styled(tab_label(tab), style)
         })
@@ -369,14 +417,9 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
 
     // Each pane has a border with a title, so that the panes are easy to
     // tell apart.
-    // The frame of the pane that has the focus is bold.
-    let frame_style = |focus: Focus| {
-        if app.focus() == focus {
-            Style::new().add_modifier(Modifier::BOLD)
-        } else {
-            Style::new()
-        }
-    };
+    // The frame of the pane that has the focus stands out, and the other
+    // frames are dim.
+    let frame_style = |focus: Focus| theme.border(app.focus() == focus);
     let list_frame = Block::bordered()
         .title(list_title(app))
         .border_style(frame_style(Focus::List));
@@ -388,11 +431,27 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
         frame.render_widget(detail_frame, area);
     }
     if let (Some(outer), Some(area)) = (areas.parent_frame, areas.parent) {
-        frame.render_widget(Block::bordered().title(PARENT_TITLE), outer);
+        let parent_frame = Block::bordered()
+            .title(PARENT_TITLE)
+            .border_style(frame_style(Focus::Parent));
+        frame.render_widget(parent_frame, outer);
         draw_parent(frame, app, area);
     }
 
-    let detail: Vec<Line<'static>> = app.detail().into_iter().map(Line::from).collect();
+    // The first line of the details is their title.
+    let detail: Vec<Line<'static>> = app
+        .detail_rows()
+        .iter()
+        .enumerate()
+        .map(|(position, row)| {
+            let line = theme.row(row, today, due_keys);
+            if position == 0 {
+                line.patch_style(Theme::bold())
+            } else {
+                line
+            }
+        })
+        .collect();
     if let (Some(bar), Some(open)) = (areas.views, app.agenda_view()) {
         let labels: Vec<Span> = AgendaView::ALL
             .into_iter()
@@ -421,28 +480,66 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
         let items: Vec<ListItem> = app
             .rows()
             .iter()
-            .map(|row| ListItem::new(row.text.as_str()))
+            .map(|row| ListItem::new(theme.row(row, today, due_keys)))
             .collect();
         let list = List::new(items)
             .highlight_symbol(SELECTED_MARK)
             .highlight_style(selected_style);
-        list_state.select(if app.rows().is_empty() {
-            None
-        } else {
-            Some(app.selected())
-        });
+        let height = usize::from(areas.list.height);
+        let selected = (!app.rows().is_empty()).then(|| app.selected());
+        match app.list_scroll() {
+            // The mouse wheel scrolled the list. The list stays where the
+            // wheel put it, and the selected row is marked only while it is
+            // in view. A list that marks a row scrolls to that row.
+            Some(offset) => {
+                let last = app.rows().len().saturating_sub(height);
+                let offset = offset.min(last);
+                *list_state.offset_mut() = offset;
+                list_state.select(selected.filter(|row| (offset..offset + height).contains(row)));
+            }
+            // The list follows the selected row.
+            None => list_state.select(selected),
+        }
         frame.render_stateful_widget(list, areas.list, list_state);
+        // A list with more rows than the pane gets a scrollbar on the
+        // right border of its frame. The scrollbar shows the rows in view.
+        if app.rows().len() > height {
+            let mut scroll = ScrollbarState::new(app.rows().len().saturating_sub(height))
+                .position(list_state.offset());
+            let track = areas.list_frame.inner(Margin::new(0, 1));
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight),
+                track,
+                &mut scroll,
+            );
+        }
     }
 
     if let (Some(outer), Some(area), Some(lines)) =
-        (areas.preview_frame, areas.preview, app.preview())
+        (areas.preview_frame, areas.preview, preview_lines(app))
     {
+        let preview_frame = Block::bordered()
+            .title(PREVIEW_TITLE)
+            .border_style(frame_style(Focus::Preview));
+        frame.render_widget(preview_frame, outer);
         // The preview is text to read, so a long line goes on in the next
-        // row.
-        frame.render_widget(Block::bordered().title(PREVIEW_TITLE), outer);
-        let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
-        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+        // row. The preview scrolls only as far as its last row.
+        let overflow = wrapped_rows(&lines, area.width).saturating_sub(usize::from(area.height));
+        let scroll = app.preview_scroll().min(overflow);
+        let text = Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0));
         frame.render_widget(text, area);
+        // A preview with more rows than its pane gets a scrollbar on the
+        // right border of its frame.
+        if overflow > 0 {
+            let mut bar = ScrollbarState::new(overflow).position(scroll);
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight),
+                outer.inner(Margin::new(0, 1)),
+                &mut bar,
+            );
+        }
     }
 
     if let Some(area) = areas.detail {
@@ -464,23 +561,104 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     draw_status(frame, app, areas.status, timer);
 }
 
+/// Returns the lines of the preview of a note. Returns `None` while the
+/// list shows no note.
+///
+/// - If the config file names a program for the preview, the lines are
+///   what the program printed, with its colours.
+/// - Without a program, the lines are the built-in preview: the title, the
+///   type, and the tags of the note, and then its text as it is in the
+///   file.
+fn preview_lines(app: &App) -> Option<Vec<Line<'static>>> {
+    if let Some(lines) = app.external_preview() {
+        return Some(app.theme().external(lines.to_vec()));
+    }
+    // The lines above the text: the title is bold, and the type and the
+    // tags are dim.
+    let mut lines: Vec<Line<'static>> = app
+        .preview_header()?
+        .into_iter()
+        .enumerate()
+        .map(|(position, line)| {
+            let style = if position == 0 {
+                Theme::bold()
+            } else {
+                Theme::dim()
+            };
+            Line::styled(line, style)
+        })
+        .collect();
+    lines.push(Line::default());
+    lines.extend(
+        app.preview_body()?
+            .lines()
+            .map(|line| Line::from(line.to_string())),
+    );
+    Some(lines)
+}
+
+/// Returns the number of rows that some lines take in a pane of a width,
+/// when a long line goes on in the next row. The number is an estimate: a
+/// line that breaks between two words can take one row more.
+fn wrapped_rows(lines: &[Line], width: u16) -> usize {
+    let width = usize::from(width.max(1));
+    lines
+        .iter()
+        .map(|line| line.width().div_ceil(width).max(1))
+        .sum()
+}
+
+/// Returns the number of rows of the preview of a note that do not fit in
+/// its pane. The preview can scroll down by this number of rows. The value
+/// is 0 if the whole preview is in view, and then the preview has no
+/// scrollbar and does not scroll.
+pub fn preview_overflow(app: &App, areas: &Areas) -> usize {
+    let (Some(area), Some(lines)) = (areas.preview, preview_lines(app)) else {
+        return 0;
+    };
+    wrapped_rows(&lines, area.width).saturating_sub(usize::from(area.height))
+}
+
 /// Draws the first column of the Notes tab: the folder above the shown
 /// folder, with the shown folder marked.
 fn draw_parent(frame: &mut Frame, app: &App, area: Rect) {
     let rows = app.parent_rows();
+    let theme = app.theme();
     let items: Vec<ListItem> = rows
         .iter()
-        .map(|row| ListItem::new(row.text.as_str()))
+        .map(|row| ListItem::new(theme.row(row, app.today(), app.due_keys())))
         .collect();
-    let list = List::new(items).highlight_style(Style::new().add_modifier(Modifier::BOLD));
-    let mut state = ListState::default();
-    state.select(app.parent_selected());
+    // While the column has the focus, the selected row is reversed, as in
+    // a list. Without the focus, the folder that the list shows is bold.
+    let focused = app.focus() == Focus::Parent;
+    let (selected, style) = if focused {
+        (Some(app.parent_cursor()), Theme::selected())
+    } else {
+        (app.parent_selected(), Theme::bold())
+    };
+    let list = List::new(items).highlight_style(style);
+    let mut state = ListState::default().with_offset(parent_offset(app, area.height));
+    state.select(selected);
     frame.render_stateful_widget(list, area, &mut state);
 }
 
+/// Returns the position of the first row that the first column of the
+/// Notes tab shows, for a pane with a number of rows. The column scrolls so
+/// that its marked row is in view. The drawing and the mouse use the same
+/// position.
+pub fn parent_offset(app: &App, height: u16) -> usize {
+    let marked = if app.focus() == Focus::Parent {
+        app.parent_cursor()
+    } else {
+        app.parent_selected().unwrap_or(0)
+    };
+    (marked + 1).saturating_sub(usize::from(height))
+}
+
 /// Draws the month grid in a part of the screen. A part that is large
-/// enough gets a grid with the tasks and the notes in each day. `below` is
-/// the text about the selected day, for a terminal without a details pane.
+/// enough gets a grid with a border around each day, and the contents of
+/// the day inside. `below` is the text about the selected day, for a
+/// terminal without a details pane.
 fn draw_calendar(
     frame: &mut Frame,
     app: &App,
@@ -488,6 +666,7 @@ fn draw_calendar(
     area: Rect,
     below: Option<Vec<Line<'static>>>,
 ) {
+    let theme = app.theme();
     let Some(month) = Month::of(day) else {
         return;
     };
@@ -499,7 +678,8 @@ fn draw_calendar(
     let weeks = month.weeks();
     let grid = Grid::fit(area.width, area.height, weeks.len());
     if grid.is_compact() {
-        let mut lines = month_lines(app, day, &month, &items);
+        let mut lines = vec![Line::styled(month.title(), Theme::bold())];
+        lines.extend(month_lines(app, day, &month, &items));
         if let Some(below) = below {
             lines.push(Line::default());
             lines.extend(below);
@@ -508,85 +688,101 @@ fn draw_calendar(
         return;
     }
 
-    let dim = Style::new().add_modifier(Modifier::DIM);
-    frame.render_widget(Paragraph::new(month.title()).style(dim), area);
-    let cell_width = usize::from(grid.cell_width);
-    let labels: String = WEEKDAY_LABELS
-        .iter()
-        .map(|label| format!("{label:<cell_width$}"))
-        .collect();
+    frame.render_widget(Paragraph::new(month.title()).style(Theme::bold()), area);
     let label_row = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
+    let labels = weekday_line(theme, usize::from(grid.cell_width), WEEKDAY_INDENT);
     frame.render_widget(Paragraph::new(labels), area.intersection(label_row));
 
-    // One column stays free between two days.
-    let text_width = usize::from(grid.cell_width.saturating_sub(1));
-    let item_rows = usize::from(grid.cell_height.saturating_sub(1));
+    // Two days that are next to each other share one line of their
+    // borders, so each box is one column wider and one row higher than the
+    // distance to the next day. The rows inside the border of a day:
+    let item_rows = usize::from(grid.cell_height.saturating_sub(SHARED_BORDER));
+    let mut cells: Vec<(Date, Rect)> = Vec::new();
     for (week_index, week) in (0u16..).zip(&weeks) {
         for (day_index, cell) in (0u16..).zip(week) {
             let Some(date) = cell else {
                 continue;
             };
-            let mut style = Style::new();
-            if *date == app.today() {
-                style = style.add_modifier(Modifier::BOLD);
-            }
-            if *date == day {
-                style = style.add_modifier(Modifier::REVERSED);
-            }
-            // The number fills the width of the day, so that the selected
-            // day shows as a bar.
-            let number = format!("{:<text_width$}", date.day());
-            let mut lines = vec![Line::styled(number, style)];
-            let texts = items.get(date).map_or(&[][..], Vec::as_slice);
-            lines.extend(day_lines(texts, item_rows));
             let cell_area = Rect::new(
                 area.x.saturating_add(day_index * grid.cell_width),
                 area.y
                     .saturating_add(HEADER_ROWS)
                     .saturating_add(week_index * grid.cell_height),
-                grid.cell_width.saturating_sub(1),
-                grid.cell_height,
+                grid.cell_width.saturating_add(SHARED_BORDER),
+                grid.cell_height.saturating_add(SHARED_BORDER),
             );
-            frame.render_widget(Paragraph::new(lines), area.intersection(cell_area));
+            cells.push((*date, area.intersection(cell_area)));
         }
+    }
+    // The selected day is drawn last, so that its border stands out on
+    // every side, also on the lines that it shares.
+    cells.sort_by_key(|(date, _)| *date == day);
+    for (date, cell_area) in cells {
+        // The number of the day is in the top border. Today is bold and
+        // underlined.
+        let mut number_style = Style::new();
+        if date == app.today() {
+            number_style = Theme::today();
+        }
+        if date == day {
+            number_style = number_style.add_modifier(Modifier::REVERSED);
+        }
+        let number = Span::styled(format!(" {} ", date.day()), number_style);
+        let border = Block::bordered()
+            .title(Line::from(number))
+            .border_style(theme.border(date == day))
+            .merge_borders(MergeStrategy::Exact);
+        let inside = border.inner(cell_area);
+        frame.render_widget(border, cell_area);
+        let texts = items.get(&date).map_or(&[][..], Vec::as_slice);
+        let lines = day_lines(theme, texts, item_rows);
+        frame.render_widget(Paragraph::new(lines), inside);
     }
 }
 
-/// Returns the lines of a day of a large grid, below its number. If the
+/// Returns the line with the names of the weekdays. Each name has the width
+/// of one day, after an indent.
+fn weekday_line(theme: Theme, cell_width: usize, indent: &str) -> Line<'static> {
+    let mut spans = vec![Span::raw(indent.to_string())];
+    for label in WEEKDAY_LABELS {
+        spans.push(Span::styled(
+            format!("{label:<cell_width$}"),
+            theme.weekday(),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// Returns the lines of a day of a large grid, inside its border. If the
 /// day has more lines than rows, the last row shows how many do not fit.
-fn day_lines(texts: &[String], rows: usize) -> Vec<Line<'static>> {
+fn day_lines(theme: Theme, texts: &[String], rows: usize) -> Vec<Line<'static>> {
+    let styled = |text: &String| theme.day_item(text);
     if texts.len() <= rows {
-        return texts.iter().cloned().map(Line::from).collect();
+        return texts.iter().map(styled).collect();
     }
     let shown = rows.saturating_sub(1);
-    let mut lines: Vec<Line<'static>> = texts.iter().take(shown).cloned().map(Line::from).collect();
+    let mut lines: Vec<Line<'static>> = texts.iter().take(shown).map(styled).collect();
     if rows > 0 {
         lines.push(Line::styled(
             format!("+{} more", texts.len() - shown),
-            Style::new().add_modifier(Modifier::DIM),
+            Theme::dim(),
         ));
     }
     lines
 }
 
-/// Returns the lines of the small month grid: the title, the names of the
+/// Returns the lines of the small grid of a month: the names of the
 /// weekdays, and one line for each week. The selected day is reversed,
-/// today is bold, and a mark follows a day that has something.
+/// today is bold and underlined, and a mark follows a day that has
+/// something.
 fn month_lines(
     app: &App,
     day: Date,
     month: &Month,
     items: &BTreeMap<Date, Vec<String>>,
 ) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        Line::from(month.title()),
-        Line::from(
-            WEEKDAY_LABELS
-                .iter()
-                .map(|label| format!("{label} "))
-                .collect::<String>(),
-        ),
-    ];
+    let cell_width = usize::from(Grid::COMPACT.cell_width);
+    let mut lines = vec![weekday_line(app.theme(), cell_width, "")];
     for week in month.weeks() {
         let mut spans = Vec::new();
         for cell in week {
@@ -596,7 +792,7 @@ fn month_lines(
             };
             let mut style = Style::new();
             if date == app.today() {
-                style = style.add_modifier(Modifier::BOLD);
+                style = Theme::today();
             }
             if date == day {
                 style = style.add_modifier(Modifier::REVERSED);
@@ -608,15 +804,19 @@ fn month_lines(
                 NO_MARK
             };
             spans.push(Span::raw(mark));
+            spans.push(Span::raw(CELL_GAP));
         }
         lines.push(Line::from(spans));
     }
     lines
 }
 
-/// Draws the 12 months of the year of a day, each as a small grid. The
-/// months that do not fit below the part of the screen do not show.
+/// Draws the 12 months of the year of a day, each as a small grid in a
+/// border with the name of the month. The border of the month of the
+/// selected day stands out. The months that do not fit below the part of
+/// the screen do not show.
 fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
+    let theme = app.theme();
     let year = day.year();
     let (Some(first), Some(last)) = (Date::new(year, 1, 1), Date::new(year, 12, 31)) else {
         return;
@@ -633,11 +833,23 @@ fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
         let place = Rect::new(
             area.x.saturating_add(across),
             area.y.saturating_add(down),
-            Grid::COMPACT.width(),
-            MONTH_HEIGHT.saturating_sub(1),
+            MONTH_WIDTH,
+            MONTH_HEIGHT,
         );
+        let place = area.intersection(place);
+        let selected = number == day.month();
+        let border = Block::bordered()
+            .title(format!(" {} ", month.title()))
+            .title_style(if selected {
+                Theme::bold()
+            } else {
+                Style::new()
+            })
+            .border_style(theme.border(selected));
+        let inside = border.inner(place);
+        frame.render_widget(border, place);
         let lines = month_lines(app, day, &month, &items);
-        frame.render_widget(Paragraph::new(lines), area.intersection(place));
+        frame.render_widget(Paragraph::new(lines), inside);
     }
 }
 
@@ -666,11 +878,7 @@ fn list_title(app: &App) -> String {
     if app.grid_day().is_some() {
         return format!(" {} ", app.tab().title());
     }
-    let count = app
-        .rows()
-        .iter()
-        .filter(|row| row.kind != RowKind::Heading)
-        .count();
+    let count = app.rows().iter().filter(|row| !row.kind.is_text()).count();
     format!(" {} ({count}) ", app.tab().title())
 }
 
@@ -678,7 +886,7 @@ fn list_title(app: &App) -> String {
 fn detail_title(app: &App) -> &'static str {
     if app.grid_day().is_some() {
         DAY_TITLE
-    } else if app.preview().is_some() {
+    } else if app.preview_note().is_some() {
         RELATED_TITLE
     } else if app.tab() == Tab::Notes {
         FOLDER_TITLE
@@ -691,6 +899,10 @@ fn detail_title(app: &App) -> &'static str {
 /// The keys depend on the tab, on the view, on the pane that has the focus,
 /// on the selected row, and on the open question. A key that would do
 /// nothing is not in the list.
+///
+/// One function builds the list for every pane, so a key has the same
+/// words and the same place in the list in every pane where it does the
+/// same thing.
 fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
     match app.mode() {
         Mode::Input { .. } => return vec![("Enter", "accept"), ("Esc", "cancel")],
@@ -698,68 +910,70 @@ fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Mode::Normal => {}
     }
     let tab = app.tab();
-    let detail = app.focus() == Focus::Detail;
-    // In the details pane, the keys that move the selection move it there,
-    // also next to a grid of days.
-    let grid = app.grid_day().is_some() && !detail;
+    let focus = app.focus();
+    let in_list = focus == Focus::List;
+    // A grid of days is the list pane of the month view and the year view.
+    let grid = app.grid_day().is_some() && in_list;
     let selected = app.current().map(|row| row.kind);
+    let folder = matches!(selected, Some(RowKind::Folder(_)));
     let task = match selected {
         Some(RowKind::Task(kind, _)) => Some(kind),
         _ => None,
     };
+    let more_panes = app.panes().len() > 1;
     let mut keys = vec![("Tab/1-6", "tab")];
 
-    // The keys that move the selection.
-    if grid {
+    // The keys that move the selection, or scroll a pane without rows.
+    if focus == Focus::Preview {
+        keys.push(("j/k", "scroll"));
+    } else if grid {
         keys.extend([("h/l", "day"), ("j/k", "week")]);
-    } else if detail || app.rows().len() > 1 {
-        keys.extend([("j/k", "move"), ("g/G", "first/last")]);
+    } else if !in_list || app.rows().len() > 1 {
+        keys.push(("j/k", "move"));
     }
 
-    // The keys that go into the selection and out of it.
-    if detail {
-        if matches!(
-            selected,
-            Some(RowKind::Note(_) | RowKind::Folder(_) | RowKind::Project(_))
-        ) {
+    // Enter, which goes into the thing under the selection.
+    match focus {
+        Focus::List if grid && app.agenda_view() == Some(AgendaView::Year) => {
+            keys.push(("Enter", "month"));
+        }
+        Focus::List if grid => keys.push(("Enter", "day")),
+        Focus::List if folder && app.browser() => keys.push(("l/Enter", "open folder")),
+        Focus::List | Focus::Preview if more_panes => keys.push(("Enter", "next pane")),
+        Focus::Parent => keys.push(("l/Enter", "open")),
+        Focus::Detail
+            if matches!(
+                selected,
+                Some(RowKind::Note(_) | RowKind::Folder(_) | RowKind::Project(_))
+            ) =>
+        {
             keys.push(("Enter", "go to"));
         }
-        keys.push(("o/h/Esc", "list"));
-    } else {
-        let folder = matches!(selected, Some(RowKind::Folder(_)));
-        if grid {
-            if app.agenda_view() == Some(AgendaView::Year) {
-                keys.push(("Enter", "month"));
-            } else {
-                keys.push(("Enter", "day"));
-            }
-        } else if folder && app.browser() {
-            keys.push(("l/Enter", "open folder"));
-        }
-        if app.browser() && !app.folder().is_empty() {
-            keys.push(("h/Bksp", "folder above"));
-        }
-        if app.can_focus_detail() {
-            keys.push(if grid || folder {
-                ("o", "details")
-            } else {
-                ("Enter/o", "details")
-            });
-        }
+        _ => {}
+    }
+    if in_list && app.browser() && !app.folder().is_empty() {
+        keys.push(("h/Bksp", "folder above"));
+    }
+
+    // The keys that go round the panes.
+    if more_panes {
+        keys.push(("o/O", "pane"));
     }
 
     // The keys of the views of the Agenda tab.
     if let Some(view) = app.agenda_view() {
         keys.push(("v/V", "view"));
-        if view != AgendaView::Schedule {
-            keys.extend([("[", "earlier"), ("]", "later"), (".", "today")]);
-        }
-        if !detail {
-            match view {
-                AgendaView::Day | AgendaView::Week => keys.push(("Bksp", "month")),
-                AgendaView::Month => keys.push(("Bksp", "year")),
-                AgendaView::Schedule | AgendaView::Year => {}
-            }
+        // The two keys go one step earlier and later. The word is the
+        // size of the step, which is the unit of the view.
+        let step = match view {
+            AgendaView::Schedule => None,
+            AgendaView::Day => Some("day"),
+            AgendaView::Week => Some("week"),
+            AgendaView::Month => Some("month"),
+            AgendaView::Year => Some("year"),
+        };
+        if let Some(step) = step {
+            keys.extend([("[/]", step), (".", "today")]);
         }
     }
 
@@ -768,12 +982,13 @@ fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
     if let Some(list) = task {
         keys.extend([
             ("e", "edit"),
-            ("t", "tag"),
-            ("T", "untag"),
-            ("x", "done"),
+            // The capital letter undoes the small letter: T removes words,
+            // and X opens a completed task again.
+            ("t/T", "tag"),
+            ("x/X", "done"),
             ("d", "delete"),
         ]);
-        if !detail && matches!(tab, Tab::Inbox | Tab::Next) && app.rows().len() > 1 {
+        if in_list && matches!(tab, Tab::Inbox | Tab::Next) && app.rows().len() > 1 {
             keys.push(("J/K", "move task"));
         }
         if list == ListKind::Inbox {
@@ -782,13 +997,13 @@ fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
     }
 
     keys.extend([
-        ("p", "start timer"),
+        // p starts the timer and P stops it.
+        ("p/P", "timer"),
         ("b", "break"),
-        ("P", "stop timer"),
         ("/", "filter"),
         ("r", "reload"),
     ]);
-    if !detail && !app.filter().is_empty() {
+    if !app.filter().is_empty() {
         keys.push(("Esc", "clear filter"));
     }
     keys.push(("q", "quit"));
@@ -799,20 +1014,40 @@ fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
 /// A key and its action stay on one line. The lines stop at a largest
 /// number, so that the keys cannot take the whole screen.
 pub fn key_lines(app: &App, width: u16) -> Vec<String> {
+    key_rows(app, width)
+        .iter()
+        .map(|row| {
+            let items: Vec<String> = row
+                .iter()
+                .map(|(key, action)| format!("{key} {action}"))
+                .collect();
+            format!("{KEY_INDENT}{}", items.join(KEY_GAP))
+        })
+        .collect()
+}
+
+/// Returns the keys of each bottom row, for a screen of a width.
+fn key_rows(app: &App, width: u16) -> Vec<Vec<(&'static str, &'static str)>> {
     let width = usize::from(width);
-    let mut lines: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<(&'static str, &'static str)>> = Vec::new();
+    // The number of columns that the last row has in use.
+    let mut used = 0;
     for (key, action) in keys(app) {
-        let item = format!("{key} {action}");
-        match lines.last_mut() {
-            Some(line) if line.chars().count() + KEY_GAP.len() + item.chars().count() <= width => {
-                line.push_str(KEY_GAP);
-                line.push_str(&item);
+        // A key, a space, and its action.
+        let item = key.chars().count() + 1 + action.chars().count();
+        match rows.last_mut() {
+            Some(row) if used + KEY_GAP.len() + item <= width => {
+                row.push((key, action));
+                used += KEY_GAP.len() + item;
             }
-            _ => lines.push(format!("{KEY_INDENT}{item}")),
+            _ => {
+                rows.push(vec![(key, action)]);
+                used = KEY_INDENT.len() + item;
+            }
         }
     }
-    lines.truncate(MAX_KEY_ROWS);
-    lines
+    rows.truncate(MAX_KEY_ROWS);
+    rows
 }
 
 /// Draws the bottom rows. The first row has the timer, the filter, and the
@@ -820,13 +1055,25 @@ pub fn key_lines(app: &App, width: u16) -> Vec<String> {
 /// before a task is deleted. The rows below it have every key that works
 /// now.
 fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
-    let dim = Style::new().add_modifier(Modifier::DIM);
+    let theme = app.theme();
+    let dim = Theme::dim();
     let [first, below] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    let lines: Vec<Line> = key_lines(app, area.width)
+    // Each key stands out from the word for its action.
+    let lines: Vec<Line> = key_rows(app, area.width)
         .into_iter()
-        .map(Line::from)
+        .map(|row| {
+            let mut spans = vec![Span::raw(KEY_INDENT)];
+            for (position, (key, action)) in row.into_iter().enumerate() {
+                if position > 0 {
+                    spans.push(Span::raw(KEY_GAP));
+                }
+                spans.push(Span::styled(key, theme.key()));
+                spans.push(Span::styled(format!(" {action}"), dim));
+            }
+            Line::from(spans)
+        })
         .collect();
-    frame.render_widget(Paragraph::new(lines).style(dim), below);
+    frame.render_widget(Paragraph::new(lines), below);
     match app.mode() {
         Mode::Input { prompt, input } => {
             let label = format!(" {}: ", prompt.label());
@@ -852,15 +1099,23 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
             frame.render_widget(Paragraph::new(question), first);
         }
         Mode::Normal => {
-            let mut status = format!(" {}", timer.unwrap_or(NO_TIMER));
+            // The timer has the colour of its phase.
+            let mut spans = vec![Span::raw(KEY_INDENT)];
+            spans.push(match timer {
+                Some(text) => Span::styled(text.to_string(), theme.timer(text)),
+                None => Span::styled(NO_TIMER, dim),
+            });
             if !app.filter().is_empty() {
-                status.push_str(&format!("   filter: {}", app.filter()));
+                // The filter has no colour of its own, so it is bold.
+                spans.push(Span::styled(
+                    format!("   filter: {}", app.filter()),
+                    Theme::bold(),
+                ));
             }
             if !app.message.is_empty() {
-                status.push_str("   ");
-                status.push_str(&app.message);
+                spans.push(Span::raw(format!("   {}", app.message)));
             }
-            frame.render_widget(Paragraph::new(status), first);
+            frame.render_widget(Paragraph::new(Line::from(spans)), first);
         }
     }
 }
@@ -966,7 +1221,7 @@ mod tests {
             // The frames have titles, and the bottom rows have the keys.
             " Next (2) ",
             " Details ",
-            "x done",
+            "x/X done",
             "q quit",
         ] {
             assert!(text.contains(part), "{part:?} is missing from:\n{text}");
@@ -1010,10 +1265,11 @@ mod tests {
             &[
                 "Tab/1-6 tab",
                 "j/k move",
-                "Enter/o details",
-                "x done",
+                "Enter next pane",
+                "o/O pane",
+                "x/X done",
                 "J/K move task",
-                "p start timer",
+                "p/P timer",
                 "q quit",
             ],
             &[
@@ -1021,12 +1277,12 @@ mod tests {
                 "open folder",
                 "clear filter",
                 "go to",
-                "o/h/Esc list",
+                "Bksp/Esc list",
             ],
         );
         // The second task has nothing to select in its details.
         app.move_by(1);
-        assert_keys(&app, &["x done"], &["details"]);
+        assert_keys(&app, &["x/X done"], &["next pane", "o/O pane"]);
 
         // In the details pane, the selected row is the project of the
         // task. It is not a task, so the keys for a task are gone.
@@ -1034,8 +1290,8 @@ mod tests {
         app.toggle_focus();
         assert_keys(
             &app,
-            &["Enter go to", "o/h/Esc list", "j/k move"],
-            &["x done", "J/K move task", "details"],
+            &["Enter go to", "o/O pane", "j/k move"],
+            &["x/X done", "J/K move task", "Enter next pane"],
         );
 
         // The Inbox tab has one task. It can go to the todo list, and it
@@ -1043,7 +1299,7 @@ mod tests {
         app.set_tab(Tab::Inbox);
         assert_keys(
             &app,
-            &["m to todo", "x done", "a add"],
+            &["m to todo", "x/X done", "a add"],
             &["J/K move task", "j/k move"],
         );
 
@@ -1051,31 +1307,54 @@ mod tests {
         app.set_tab(Tab::Notes);
         assert_keys(
             &app,
-            &["l/Enter open folder", "o details"],
-            &["x done", "folder above", "Enter/o"],
+            &["l/Enter open folder", "o/O pane"],
+            &["x/X done", "folder above", "Enter next pane"],
         );
         app.open_selected();
-        assert_keys(&app, &["h/Bksp folder above"], &["open folder", "x done"]);
+        assert_keys(
+            &app,
+            &["h/Bksp folder above", "Enter next pane", "o/O pane"],
+            &["open folder", "x/X done"],
+        );
+        // A key has the same words in every pane where it does the same
+        // thing. The preview and the first column have the keys that go
+        // round the panes and back to the list, as the details pane has.
+        for pane in [Focus::Preview, Focus::Parent] {
+            app.set_focus(pane);
+            assert_eq!(app.focus(), pane);
+            assert_keys(
+                &app,
+                &["o/O pane", "a add", "q quit"],
+                &["x/X done", "folder above"],
+            );
+        }
+        app.set_focus(Focus::Preview);
+        assert_keys(
+            &app,
+            &["j/k scroll", "Enter next pane"],
+            &["g/G", "j/k move"],
+        );
+        app.set_focus(Focus::Parent);
+        assert_keys(&app, &["j/k move", "l/Enter open"], &["scroll"]);
+        app.set_focus(Focus::List);
 
         // The schedule of the Agenda tab has no task here.
         app.set_tab(Tab::Agenda);
-        assert_keys(&app, &["v/V view"], &["] later", "x done", "Bksp"]);
+        assert_keys(&app, &["v/V view"], &["[/]", "x/X done", "Bksp"]);
         app.set_view(AgendaView::Month);
         assert_keys(
             &app,
-            &[
-                "h/l day",
-                "j/k week",
-                "Enter day",
-                "[ earlier",
-                "] later",
-                ". today",
-                "Bksp year",
-            ],
-            &["x done", "j/k move"],
+            &["h/l day", "j/k week", "Enter day", "[/] month", ". today"],
+            &["x/X done", "j/k move"],
         );
         app.set_view(AgendaView::Year);
-        assert_keys(&app, &["Enter month"], &["Bksp"]);
+        assert_keys(&app, &["Enter month", "[/] year"], &["Bksp", "[/] month"]);
+        // The word after the keys is the size of the step in each view.
+        app.set_view(AgendaView::Day);
+        assert_keys(&app, &["[/] day", ". today"], &["[/] week"]);
+        app.set_view(AgendaView::Week);
+        assert_keys(&app, &["[/] week"], &["[/] day"]);
+        app.set_view(AgendaView::Year);
 
         // No line is wider than the screen, and a narrow screen does not
         // give all its rows to the keys.
@@ -1089,10 +1368,10 @@ mod tests {
         assert_eq!(key_lines(&app, 250).len(), 1);
     }
 
-    /// Draws the screen of an app on a terminal of 100 by 16 and returns
+    /// Draws the screen of an app on a terminal of 100 by 20 and returns
     /// the text.
     fn drawn(app: &App) -> String {
-        drawn_at(app, 100, 16)
+        drawn_at(app, 100, 20)
     }
 
     /// Draws the screen of an app on a terminal of a size and returns the
@@ -1158,8 +1437,12 @@ mod tests {
         assert_eq!(areas.parent.map(columns), Some((1, 18)));
         assert_eq!(columns(areas.list), (21, 28));
         assert_eq!(areas.detail.map(columns), Some((51, 48)));
-        assert!(areas.in_parent(5, 5));
-        assert!(!areas.in_parent(25, 5));
+        // A place of the screen is in the frame of one pane.
+        assert_eq!(areas.pane_at(5, 5), Some(Focus::Parent));
+        assert_eq!(areas.pane_at(0, 1), Some(Focus::Parent));
+        assert_eq!(areas.pane_at(25, 5), Some(Focus::List));
+        assert_eq!(areas.pane_at(70, 5), Some(Focus::Detail));
+        assert_eq!(areas.pane_at(5, 0), None);
         // A narrow terminal shows only the folder.
         let narrow = Areas::for_app(screen(60, 20), &app);
         assert_eq!(narrow.parent_frame, None);
@@ -1199,8 +1482,8 @@ mod tests {
         for part in [
             " Schedule  Day  Week  Month  Year ",
             "November 2026",
-            "Mo Tu We Th Fr Sa Su",
-            "23 24 25 26 27•28 29",
+            "Mon Tue Wed Thu Fri Sat Sun",
+            "23  24  25  26  27• 28  29",
             "30•",
             "Friday 27 November 2026 (today)",
             "todo:1  Call Bob due:2026-11-27",
@@ -1223,9 +1506,9 @@ mod tests {
         assert_eq!(areas.view_at(60, 2), None);
         assert_eq!(areas.view_at(1, 3), None);
         let month = AgendaView::Month;
-        assert_eq!(areas.day_at(13, 9, month, today), Some(today));
-        assert_eq!(areas.day_at(22, 9, month, today), None);
-        assert_eq!(areas.day_at(13, 2, month, today), None);
+        assert_eq!(areas.day_at(1 + 16, 9, month, today), Some(today));
+        assert_eq!(areas.day_at(1 + 28, 9, month, today), None);
+        assert_eq!(areas.day_at(1 + 16, 2, month, today), None);
         // Another tab has no bar.
         app.set_tab(Tab::Next);
         assert_eq!(Areas::for_app(screen(120, 20), &app).views, None);
@@ -1238,33 +1521,42 @@ mod tests {
         let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
         app.set_tab(Tab::Agenda);
         app.set_view(AgendaView::Year);
-        // The grid has 104 of the 160 columns, which is room for 4 months
-        // in a row, and 37 rows, which is room for all 3 rows of months.
-        let text = drawn_at(&app, 160, 40);
+        // The grid has 130 of the 200 columns, which is room for 4 months
+        // in a row, and room for all 3 rows of months.
+        let text = drawn_at(&app, 200, 50);
         for part in [
             "January 2026",
             "April 2026",
             "December 2026",
-            "23 24 25 26 27•28 29",
+            "23  24  25  26  27• 28  29",
             "Friday 27 November 2026 (today)",
         ] {
             assert!(text.contains(part), "{part:?} is missing from:\n{text}");
         }
 
-        // November is the third month of the third row. The grid starts
+        // Each month has a border with its name.
+        assert!(text.contains("┌ November 2026 "), "{text}");
+
+        // November is the third month of the third row, so its border
+        // starts 60 columns and 18 rows into the grid. The grid starts
         // 1 column from the left side and 3 rows below the top of the
-        // screen: the tabs, the border, and the bar of the views.
-        let areas = Areas::for_app(screen(160, 40), &app);
+        // screen: the tabs, the border, and the bar of the views. Inside
+        // the border of a month, the names of the weekdays are the first
+        // row.
+        let areas = Areas::for_app(screen(200, 50), &app);
+        assert_eq!((areas.list.x, areas.list.y), (1, 3));
         let year = AgendaView::Year;
         assert_eq!(
-            areas.day_at(1 + 46 + 12, 3 + 18 + 6, year, today),
+            areas.day_at(1 + 60 + 1 + 16, 3 + 18 + 1 + 1 + 4, year, today),
             Some(today)
         );
+        // The first of January 2026 is a Thursday.
         assert_eq!(
-            areas.day_at(1 + 9, 3 + 2, year, today),
+            areas.day_at(1 + 1 + 12, 3 + 1 + 1, year, today),
             Date::new(2026, 1, 1)
         );
-        assert_eq!(areas.day_at(1 + 21, 3 + 2, year, today), None);
+        // The border of a month is no day.
+        assert_eq!(areas.day_at(1, 3 + 2, year, today), None);
     }
 
     #[test]
@@ -1283,7 +1575,7 @@ mod tests {
         let text = drawn_at(&app, 160, 40);
         // The grid has 104 of the 160 columns, so a day is 14 wide. A day
         // shows the number of its tasks and not their texts.
-        let weekdays = format!("{:<14}{:<14}We", "Mo", "Tu");
+        let weekdays = format!("  {:<14}{:<14}Wed", "Mon", "Tue");
         for part in [
             "November 2026",
             weekdays.as_str(),
@@ -1296,24 +1588,41 @@ mod tests {
         }
 
         // A click on a day of the large grid finds the day. The grid
-        // starts 2 rows below the top of the screen and has 2 rows of its
-        // own above the weeks. The 27th is the fifth day of the fifth
-        // week, and a week is 5 rows high.
+        // starts 1 column from the left side and 3 rows below the top of
+        // the screen, and it has 2 rows of its own above the weeks. The
+        // 27th is the fifth day of the fifth week.
         let areas = Areas::for_app(screen(160, 40), &app);
         assert_eq!((areas.list.x, areas.list.y, areas.list.width), (1, 3, 102));
         let month = AgendaView::Month;
-        assert_eq!(areas.day_at(57, 25, month, today), Some(today));
-        assert_eq!(areas.day_at(70, 29, month, today), Some(today));
-        assert_eq!(areas.day_at(71, 25, month, today), Date::new(2026, 11, 28));
-        assert_eq!(areas.day_at(57, 24, month, today), Date::new(2026, 11, 20));
-        assert_eq!(areas.day_at(101, 25, month, today), None);
+        // Two days share one line of their borders, so a day is 14
+        // columns from the next one. The height of a week depends on the
+        // number of bottom rows with keys.
+        let grid = Grid::fit(areas.list.width, areas.list.height, 6);
+        assert_eq!(grid.cell_width, 14);
+        assert!(!grid.is_compact());
+        let (left, top) = (1 + 4 * 14, 3 + 2 + 4 * grid.cell_height);
+        let below = top + grid.cell_height - 1;
+        assert_eq!(areas.day_at(left + 1, top + 1, month, today), Some(today));
+        assert_eq!(areas.day_at(left + 13, below, month, today), Some(today));
+        assert_eq!(
+            areas.day_at(left + 14, top + 1, month, today),
+            Date::new(2026, 11, 28)
+        );
+        assert_eq!(
+            areas.day_at(left + 1, top - 1, month, today),
+            Date::new(2026, 11, 20)
+        );
+        assert_eq!(areas.day_at(1 + 7 * 14, top + 1, month, today), None);
+        // The boxes of the days share their borders: the corner between
+        // four days is one character.
+        assert!(text.contains("┼"), "{text}");
     }
 
     #[test]
     fn a_day_with_too_many_lines_says_how_many_do_not_fit() {
         let texts = ["a", "b", "c"].map(str::to_string);
         let shown = |rows: usize| -> Vec<String> {
-            day_lines(&texts, rows)
+            day_lines(Theme::default(), &texts, rows)
                 .iter()
                 .map(ToString::to_string)
                 .collect()
@@ -1323,5 +1632,96 @@ mod tests {
         assert_eq!(shown(2), vec!["a", "+2 more"]);
         assert_eq!(shown(1), vec!["+3 more"]);
         assert!(shown(0).is_empty());
+    }
+
+    /// Draws the screen of an app on a terminal of 140 by 30 and returns
+    /// the cells, with their styles.
+    fn cells(app: &App) -> ratatui::buffer::Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        let mut list_state = ListState::default();
+        terminal
+            .draw(|frame| draw(frame, app, &mut list_state, None))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// Returns the place of the first cell of a text on the screen, at or
+    /// after a column. The texts of these tests have only ASCII
+    /// characters, so each character is one cell.
+    fn place_of(buffer: &ratatui::buffer::Buffer, text: &str, from: u16) -> Option<(u16, u16)> {
+        let area = buffer.area;
+        (area.y..area.y + area.height).find_map(|row| {
+            let line: String = (area.x + from..area.x + area.width)
+                .map(|column| buffer[(column, row)].symbol().to_string())
+                .collect();
+            let column = u16::try_from(line.find(text)?).ok()?;
+            Some((area.x + from + column, row))
+        })
+    }
+
+    /// Asserts that a task on the screen has the styles of an open task:
+    /// its text is not dim, and its project and its context have their
+    /// colours. `from` is the first column of the pane to look in.
+    fn assert_open_task_styles(app: &App, from: u16, place: &str) {
+        let buffer = cells(app);
+        let text = place_of(&buffer, "Pay rent", from)
+            .unwrap_or_else(|| panic!("{place}: the task is not on the screen:\n{buffer:?}"));
+        let cell = &buffer[text];
+        assert!(
+            !cell.modifier.contains(Modifier::DIM),
+            "{place}: the text of an open task is dim"
+        );
+        // The project is found together with the context after it, so
+        // that the title of a project and a day of a grid do not match.
+        for (word, style) in [
+            ("+home @bank", Style::new().fg(ratatui::style::Color::Cyan)),
+            ("@bank", Style::new().fg(ratatui::style::Color::Magenta)),
+        ] {
+            let found = place_of(&buffer, word, from)
+                .unwrap_or_else(|| panic!("{place}: {word} is not on the screen"));
+            let cell = &buffer[found];
+            assert_eq!(cell.fg, style.fg.unwrap(), "{place}: the colour of {word}");
+            assert!(
+                !cell.modifier.contains(Modifier::DIM),
+                "{place}: {word} is dim"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_task_has_its_styles_in_every_pane() {
+        // Two tasks are due today. The first one is the selected row in
+        // some views, and the selected row is reversed, so the tests look
+        // at the second one.
+        let storage = MemoryStorage::with_files(&[(
+            "todo.txt",
+            "Call Bob +work @phone due:2026-11-27\nPay rent +home @bank due:2026-11-27\n",
+        )]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        assert_open_task_styles(&app, 0, "the Next tab");
+
+        app.set_tab(Tab::Agenda);
+        assert_open_task_styles(&app, 0, "the schedule");
+        app.set_view(AgendaView::Day);
+        assert_open_task_styles(&app, 0, "the day view");
+        app.set_view(AgendaView::Week);
+        assert_open_task_styles(&app, 0, "the week view");
+
+        // Next to a grid of days, the tasks are in the pane of the day, at
+        // the right of the grid.
+        for view in [AgendaView::Month, AgendaView::Year] {
+            app.set_view(view);
+            let areas = Areas::for_app(screen(140, 30), &app);
+            let pane = areas.detail.expect("a wide screen has a pane for the day");
+            assert_open_task_styles(&app, pane.x, &format!("the day pane of {view:?}"));
+        }
+
+        // The details of a project have its tasks. The first project in
+        // the order of the names is +home.
+        app.set_tab(Tab::Projects);
+        let areas = Areas::for_app(screen(140, 30), &app);
+        let pane = areas.detail.expect("a wide screen has a details pane");
+        assert_open_task_styles(&app, pane.x, "the details of a project");
     }
 }

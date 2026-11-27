@@ -9,6 +9,7 @@ use cairn_core::pomodoro::Lengths;
 use cairn_core::{Date, DirStorage, Entry, ListKind, Rules};
 
 use crate::cli::Command;
+use crate::tui::theme::Theme;
 
 /// Everything that a command needs from outside `cairn-core`. Tests supply
 /// a fixed date, a buffer for the output, and a string for the input.
@@ -38,6 +39,12 @@ pub struct Ctx<'a> {
     /// True if the full-screen interface reads the mouse, from the `[tui]`
     /// table of the config file.
     pub mouse: bool,
+    /// The colours and the styles of the full-screen interface, from the
+    /// `[tui]` table of the config file and the environment.
+    pub theme: Theme,
+    /// The command that prints the preview of a note in the full-screen
+    /// interface, from the `[tui]` table of the config file.
+    pub preview_command: Option<String>,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
 }
@@ -254,6 +261,8 @@ pub mod testing {
             lengths: Lengths::default(),
             on_finish: None,
             mouse: false,
+            theme: Theme::default(),
+            preview_command: None,
             out: &mut out,
             input: &mut input,
         };

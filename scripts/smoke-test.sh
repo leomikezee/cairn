@@ -95,7 +95,7 @@ for name in inbox.txt todo.txt done.txt notes journal; do
 done
 exists "$config"
 settings="$(cat "$config")"
-for part in "[tags]" 'due = ["due"]' "[tui]" "mouse = true" "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[tags]" 'due = ["due"]' "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[tui.theme]" 'project = "cyan"' "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
     has "the config file has $part" "$settings" "$part"
 done
 
@@ -188,7 +188,7 @@ lines "agenda shows only tasks with a due date" "$out" 1
 out="$("$cairn" task review)"
 has "review counts the inbox" "$out" "Inbox: 1 to process"
 has "review has a section for a hidden context" "$out" "@waiting: 0"
-has "review has a section for a hidden tag" "$out" "t:: 1"
+has "review has a section for a hidden tag" "$out" "t: 1"
 
 echo
 echo "== done, repeat, and archive =="

@@ -519,7 +519,10 @@ fn is_tag_key(key: &str) -> bool {
 
 /// Splits a `key:value` word into the key and the value. Returns `None` for
 /// a word that is not a tag, such as `10:30` or `https://example.org`.
-fn split_tag(word: &str) -> Option<(&str, &str)> {
+///
+/// A front end uses this function to show a tag, so that it marks the same
+/// words as tags that the task operations read as tags.
+pub fn split_tag(word: &str) -> Option<(&str, &str)> {
     let (key, value) = word.split_once(TAG_SEPARATOR)?;
     if !is_tag_key(key) || value.is_empty() || value.starts_with(URL_VALUE_PREFIX) {
         return None;

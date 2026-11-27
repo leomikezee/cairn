@@ -5,27 +5,39 @@ use cairn_core::Date;
 
 /// The number of days in a week.
 const WEEK: usize = 7;
-/// The number of columns of the screen that one day of the grid takes: two
-/// digits and one mark.
-pub const CELL_WIDTH: u16 = 3;
+/// The number of columns of the screen that one day of the small grid
+/// takes: two digits, one mark, and one space. The name of a weekday has
+/// three letters, and it fits above a day.
+pub const CELL_WIDTH: u16 = 4;
 /// The number of days in a week, as a number of columns.
 const DAYS: u16 = 7;
 /// A day of a large grid is at least this wide. A narrower day has no room
 /// for a useful part of a task.
 const MIN_LARGE_WIDTH: u16 = 12;
-/// A day of a large grid has at least its number and one line of text.
+/// A day of a large grid has its number in its top border and at least
+/// one line of text below it. The bottom border is the top border of the
+/// next week.
 const MIN_LARGE_HEIGHT: u16 = 2;
+/// The number of columns and of rows of the border that two days share in
+/// a large grid.
+pub const SHARED_BORDER: u16 = 1;
 /// A day of the grid is at most this wide, so that the grid stays readable
 /// on a very wide screen.
 const MAX_CELL_WIDTH: u16 = 28;
 /// A day of the grid is at most this high.
 const MAX_CELL_HEIGHT: u16 = 7;
+/// The number of columns and of rows that the border of a month of the
+/// year takes on each side.
+pub const MONTH_BORDER: u16 = 1;
 /// The number of columns of one month of the year: the 7 days of the small
-/// grid and 2 columns before the next month.
-pub const MONTH_WIDTH: u16 = CELL_WIDTH * DAYS + 2;
-/// The number of rows of one month of the year: the title, the names of
-/// the weekdays, up to 6 weeks, and 1 row before the next month.
-pub const MONTH_HEIGHT: u16 = HEADER_ROWS + 6 + 1;
+/// grid inside a border.
+pub const MONTH_WIDTH: u16 = CELL_WIDTH * DAYS + 2 * MONTH_BORDER;
+/// The number of rows of one month of the year inside its border: the
+/// names of the weekdays and up to 6 weeks. The name of the month is in
+/// the top border.
+const MONTH_INNER_ROWS: u16 = 1 + 6;
+/// The number of rows of one month of the year, with its border.
+pub const MONTH_HEIGHT: u16 = MONTH_INNER_ROWS + 2 * MONTH_BORDER;
 /// The largest number of months in one row of the year.
 const MAX_YEAR_COLUMNS: u16 = 4;
 /// The rows of the grid above the first week: the title and the names of
@@ -33,7 +45,7 @@ const MAX_YEAR_COLUMNS: u16 = 4;
 pub const HEADER_ROWS: u16 = 2;
 /// The names of the weekdays at the top of the grid. The week starts on
 /// Monday.
-pub const WEEKDAY_LABELS: [&str; WEEK] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+pub const WEEKDAY_LABELS: [&str; WEEK] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /// The names of the weekdays, from Monday.
 const WEEKDAY_NAMES: [&str; WEEK] = [
     "Monday",
@@ -62,12 +74,18 @@ const MONTH_NAMES: [&str; 12] = [
 
 /// The size of one day of the grid on the screen. The grid grows with the
 /// screen. A small grid shows a number and a mark for each day. A large
-/// grid has room for the tasks and the notes of each day.
+/// grid has a border around each day, with room for the contents of the
+/// day inside.
+///
+/// In a large grid, two days that are next to each other share one line of
+/// their borders. So the size of a day is the distance from its border to
+/// the border of the next day, and the box of a day is one column wider and
+/// one row higher than this size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grid {
-    /// The number of columns of one day.
+    /// The number of columns from one day to the next day.
     pub cell_width: u16,
-    /// The number of rows of one day.
+    /// The number of rows from one week to the next week.
     pub cell_height: u16,
 }
 
@@ -84,8 +102,13 @@ impl Grid {
     /// too narrow or too low for a line of text below its number.
     pub fn fit(width: u16, height: u16, weeks: usize) -> Grid {
         let weeks = u16::try_from(weeks.max(1)).unwrap_or(u16::MAX);
-        let cell_width = (width / DAYS).min(MAX_CELL_WIDTH);
-        let cell_height = (height.saturating_sub(HEADER_ROWS) / weeks).min(MAX_CELL_HEIGHT);
+        // The last day of a week and the last week have a border of their
+        // own at the far side, which takes one column and one row.
+        let cell_width = (width.saturating_sub(SHARED_BORDER) / DAYS).min(MAX_CELL_WIDTH);
+        let rows = height
+            .saturating_sub(HEADER_ROWS)
+            .saturating_sub(SHARED_BORDER);
+        let cell_height = (rows / weeks).min(MAX_CELL_HEIGHT);
         if cell_width < MIN_LARGE_WIDTH || cell_height < MIN_LARGE_HEIGHT {
             return Grid::COMPACT;
         }
@@ -131,8 +154,8 @@ impl YearGrid {
         }
     }
 
-    /// Returns the column and the row of the top left corner of a month,
-    /// from the top left corner of the part of the screen. Returns `None`
+    /// Returns the column and the row of the top left corner of the border
+    /// of a month, from the top left corner of the part of the screen. Returns `None`
     /// for a month above the first row that shows. `month` counts from 1.
     pub fn origin(&self, month: u32) -> Option<(u16, u16)> {
         let index = month_index(month);
@@ -153,7 +176,17 @@ impl YearGrid {
         let down = row / MONTH_HEIGHT + self.first_row;
         let number = u32::from(down * self.columns + across) + 1;
         let month = Month::of(Date::new(year, number, 1)?)?;
-        month.date_at(column % MONTH_WIDTH, row % MONTH_HEIGHT, Grid::COMPACT)
+        // The place inside the border of the month. A place on the border
+        // is no day.
+        let inside = (column % MONTH_WIDTH).checked_sub(MONTH_BORDER)?;
+        let below = (row % MONTH_HEIGHT).checked_sub(MONTH_BORDER)?;
+        if inside >= Grid::COMPACT.width() || below >= MONTH_INNER_ROWS {
+            return None;
+        }
+        // Inside the border, the names of the weekdays are the only row
+        // above the weeks. The small grid of the month view has one row
+        // more, for its title.
+        month.date_at(inside, below + (HEADER_ROWS - 1), Grid::COMPACT)
     }
 }
 
@@ -287,23 +320,23 @@ mod tests {
         assert_eq!(month.date_at(0, 1, Grid::COMPACT), None);
         // The first week has only the Sunday.
         assert_eq!(month.date_at(0, 2, Grid::COMPACT), None);
-        assert_eq!(month.date_at(18, 2, Grid::COMPACT), Some(date(2026, 11, 1)));
-        assert_eq!(month.date_at(20, 2, Grid::COMPACT), Some(date(2026, 11, 1)));
+        assert_eq!(month.date_at(24, 2, Grid::COMPACT), Some(date(2026, 11, 1)));
+        assert_eq!(month.date_at(27, 2, Grid::COMPACT), Some(date(2026, 11, 1)));
         // Friday the 27th is in the fifth week.
         assert_eq!(
-            month.date_at(12, 6, Grid::COMPACT),
+            month.date_at(16, 6, Grid::COMPACT),
             Some(date(2026, 11, 27))
         );
         assert_eq!(
-            month.date_at(14, 6, Grid::COMPACT),
+            month.date_at(19, 6, Grid::COMPACT),
             Some(date(2026, 11, 27))
         );
         assert_eq!(
-            month.date_at(15, 6, Grid::COMPACT),
+            month.date_at(20, 6, Grid::COMPACT),
             Some(date(2026, 11, 28))
         );
         // Places after the grid are not days.
-        assert_eq!(month.date_at(21, 6, Grid::COMPACT), None);
+        assert_eq!(month.date_at(28, 6, Grid::COMPACT), None);
         assert_eq!(month.date_at(0, 8, Grid::COMPACT), None);
     }
 
@@ -313,11 +346,12 @@ mod tests {
         assert_eq!(Grid::fit(60, 20, 6), Grid::COMPACT);
         assert_eq!(Grid::fit(200, 8, 6), Grid::COMPACT);
         assert!(Grid::COMPACT.is_compact());
-        assert_eq!(Grid::COMPACT.width(), 21);
+        assert_eq!(Grid::COMPACT.width(), 28);
 
-        // 105 columns give 15 for each day, and 26 rows give 4 for each of
-        // the 6 weeks below the 2 rows of the header.
-        let grid = Grid::fit(105, 26, 6);
+        // The days share their borders. 106 columns give 15 for each day
+        // and 1 for the last border. 27 rows give 4 for each of the 6
+        // weeks, 2 for the header, and 1 for the last border.
+        let grid = Grid::fit(106, 27, 6);
         assert_eq!(
             grid,
             Grid {
@@ -328,7 +362,7 @@ mod tests {
         assert!(!grid.is_compact());
         assert_eq!(grid.width(), 105);
         // A month with fewer weeks has higher days.
-        assert_eq!(Grid::fit(105, 26, 4).cell_height, 6);
+        assert_eq!(Grid::fit(106, 27, 4).cell_height, 6);
         // A very large screen does not stretch the days without limit.
         assert_eq!(
             Grid::fit(400, 100, 5),
@@ -363,9 +397,9 @@ mod tests {
 
     #[test]
     fn the_months_of_a_year_fit_the_screen() {
-        // 100 columns have room for 4 months of 23 columns, and 30 rows
-        // for 3 rows of months of 9 rows.
-        let grid = YearGrid::fit(100, 30, 11);
+        // 130 columns have room for 4 months of 30 columns, and 40 rows
+        // for the 3 rows of months of 9 rows.
+        let grid = YearGrid::fit(130, 40, 11);
         assert_eq!(
             grid,
             YearGrid {
@@ -374,13 +408,13 @@ mod tests {
             }
         );
         assert_eq!(grid.origin(1), Some((0, 0)));
-        assert_eq!(grid.origin(4), Some((69, 0)));
+        assert_eq!(grid.origin(4), Some((90, 0)));
         assert_eq!(grid.origin(5), Some((0, 9)));
-        assert_eq!(grid.origin(11), Some((46, 18)));
+        assert_eq!(grid.origin(11), Some((60, 18)));
 
         // A narrow and low part of the screen shows one row of 2 months,
         // and it scrolls to the selected month.
-        let small = YearGrid::fit(50, 10, 11);
+        let small = YearGrid::fit(65, 10, 11);
         assert_eq!(
             small,
             YearGrid {
@@ -389,32 +423,37 @@ mod tests {
             }
         );
         assert_eq!(small.origin(11), Some((0, 0)));
-        assert_eq!(small.origin(12), Some((23, 0)));
+        assert_eq!(small.origin(12), Some((30, 0)));
         assert_eq!(small.origin(10), None);
-        assert_eq!(YearGrid::fit(50, 10, 1).first_row, 0);
+        assert_eq!(YearGrid::fit(65, 10, 1).first_row, 0);
         // A part that is too narrow for one month still shows one column.
         assert_eq!(YearGrid::fit(10, 5, 3).columns, 1);
     }
 
     #[test]
     fn a_place_of_the_year_gives_its_day() {
-        let grid = YearGrid::fit(100, 30, 11);
-        // November is the third month of the third row. The 27th is the
-        // fifth day of its fifth week.
+        let grid = YearGrid::fit(130, 40, 11);
+        // November is the third month of the third row. Its border starts
+        // at column 60 and row 18. Inside the border, the names of the
+        // weekdays are the first row. The 27th is the fifth day of the
+        // fifth week.
         assert_eq!(
-            grid.date_at(2026, 46 + 12, 18 + 6),
+            grid.date_at(2026, 60 + 1 + 16, 18 + 1 + 1 + 4),
             Some(date(2026, 11, 27))
         );
         // The first of January 2026 is a Thursday.
-        assert_eq!(grid.date_at(2026, 9, 2), Some(date(2026, 1, 1)));
-        // The title of a month, the gap between two months, and a place at
+        assert_eq!(grid.date_at(2026, 1 + 12, 2), Some(date(2026, 1, 1)));
+        // The border of a month, the names of the weekdays, and a place at
         // the right of the last month are not days.
-        assert_eq!(grid.date_at(2026, 9, 0), None);
-        assert_eq!(grid.date_at(2026, 21, 2), None);
-        assert_eq!(grid.date_at(2026, 95, 2), None);
+        assert_eq!(grid.date_at(2026, 13, 0), None);
+        assert_eq!(grid.date_at(2026, 13, 1), None);
+        assert_eq!(grid.date_at(2026, 0, 2), None);
+        assert_eq!(grid.date_at(2026, 29, 2), None);
+        assert_eq!(grid.date_at(2026, 13, 8), None);
+        assert_eq!(grid.date_at(2026, 125, 2), None);
         // In a year that scrolls, the first row that shows is not January.
-        let small = YearGrid::fit(50, 10, 11);
-        assert_eq!(small.date_at(2026, 12, 6), Some(date(2026, 11, 27)));
+        let small = YearGrid::fit(65, 10, 11);
+        assert_eq!(small.date_at(2026, 1 + 16, 6), Some(date(2026, 11, 27)));
     }
 
     #[test]

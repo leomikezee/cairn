@@ -77,9 +77,14 @@ are complete:
 - The notes of a project in the Projects tab.
 - A details pane that takes the focus, with rows that the keys work on.
 - A preview of a note above the things that belong to the note.
+- Every pane of a tab can have the focus, also the first column of the
+  Notes tab. `o` and `O` go round the panes.
+- The look of the interface: the colours, the `[tui.theme]` table, the
+  scrollbars, and the borders in the grids of days.
+- A program from the config file for the preview of a note.
 
-A click on a key in the status line, the drag that moves a task, and the
-look of the interface are not started.
+A click on a key in the bottom rows and the drag that moves a task are not
+started.
 
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
   log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,
@@ -108,8 +113,7 @@ look of the interface are not started.
     status line, and the wheel scrolls. A `[tui]` setting turns the mouse
     off. A drag that moves a task comes last.
 - A watcher that reloads the vault when another program changes a file.
-- The look of the interface. The interface has no colour now. This work
-  changes only the drawing code, and it has these parts:
+- The look of the interface, with these parts:
   - Colours for the parts of a task line: the priority, each `+project`,
     each `@context`, the `key:value` tags, and a due date that is overdue.
   - The task reference, such as `todo:12`, in a column of one width, so
@@ -118,10 +122,13 @@ look of the interface are not started.
     title, and a scrollbar for a long list.
   - A tab bar that marks the open tab, a timer in a colour for its phase,
     and the keys in the status line as pairs of a key and a label.
-  - A details pane with a bold title and dim field labels, and styles for
-    the headings and the links in the preview of a note.
-  - The 16 colours of the terminal, so that the interface follows the
-    theme of the terminal. A `[tui]` setting and the `NO_COLOR` environment
+  - A details pane with a bold title.
+  - A preview of a note that shows the text of the file, or what a
+    program from the config file prints for the note, such as `bat`.
+  - The 16 colours of the terminal by default, so that the interface
+    follows the theme of the terminal. Each colour has one purpose, and
+    the default colours are all different. A `[tui.theme]` table sets the
+    colour of each purpose. A `[tui]` setting and the `NO_COLOR` environment
     variable turn the colours off.
 
 ## Phase 4: sync engine

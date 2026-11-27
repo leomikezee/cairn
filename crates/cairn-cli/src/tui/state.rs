@@ -11,6 +11,7 @@ use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
     Date, Entry, Filter, ListKind, Note, NoteIndex, Position, Rules, Show, Storage, Task, Vault,
 };
+use ratatui::text::Line;
 use tui_input::Input;
 
 use crate::app::{task_ref, CliResult};
@@ -18,12 +19,15 @@ use crate::task::{add_word, remove_word};
 
 use super::browse::{self, Item};
 use super::calendar::{long_date, week_start};
+use super::theme::Theme;
 
 /// The character before a tag of a note in the details pane.
 const NOTE_TAG_MARK: char = '#';
 
 /// The number of days after today that the Agenda tab shows.
 const AGENDA_DAYS: i64 = 30;
+/// The character between two lines of a text.
+const LINE_BREAK: &str = "\n";
 /// The line of the details pane for a note that has no link, no project,
 /// and no task.
 const NOTHING_RELATED: &str = "Nothing belongs to this note.";
@@ -41,6 +45,8 @@ const DETAIL_INDENT: &str = "  ";
 const JOURNAL_TITLE: &str = "Journal";
 /// The text before a row that is below a title in the review.
 const REVIEW_INDENT: &str = "  ";
+/// The message when no other pane can take the focus.
+const NOTHING_TO_SELECT: &str = "the details have nothing to select";
 /// The message when an action needs a task and the selected row is not one.
 const NEEDS_TASK: &str = "select a task first";
 /// The message after the file watcher reported a change.
@@ -131,9 +137,16 @@ impl Tab {
 /// the keys for a task work on the pane that has the focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
+    /// The first column of the Notes tab: the folder above the shown
+    /// folder.
+    Parent,
     /// The list of the tab.
     List,
-    /// The details of the selected row of the list.
+    /// The preview of a note, above the details. A person reads it and
+    /// scrolls it. It has no rows to select.
+    Preview,
+    /// The details of the selected row of the list. Below the preview of a
+    /// note, the details are the things that belong to the note.
     Detail,
 }
 
@@ -226,10 +239,22 @@ pub enum RowKind {
     Project(String),
     /// A note, by its position in the note index.
     Note(usize),
-    /// A title or a count in the review. No action works on it.
+    /// A line of text. No action works on it.
     Heading,
+    /// The title of a group of rows, such as the name of a day or the
+    /// count of the tasks that are due. No action works on it.
+    Title,
     /// A folder of notes, by its path from the vault folder.
     Folder(String),
+}
+
+impl RowKind {
+    /// Returns true for a row that is only text: a line or a title. A
+    /// person cannot select such a row in the details pane, and no action
+    /// works on it.
+    pub fn is_text(&self) -> bool {
+        matches!(self, RowKind::Heading | RowKind::Title)
+    }
 }
 
 /// One row of the list of a tab.
@@ -259,10 +284,26 @@ pub struct App {
     day: Date,
     /// The pomodoro log, for the days of the month grid.
     sessions: Vec<Session>,
+    /// The colours and the styles.
+    theme: Theme,
     /// The pane that the keys work on.
     focus: Focus,
     /// The selected row of the details pane.
     detail_selected: usize,
+    /// The selected row of the first column of the Notes tab, while that
+    /// column has the focus.
+    parent_cursor: usize,
+    /// The number of lines that the preview of a note is scrolled down.
+    preview_scroll: usize,
+    /// The largest value of `preview_scroll`, from the size of the pane.
+    preview_limit: usize,
+    /// The preview of the selected note from the program that the config
+    /// file names. `None` for the built-in preview.
+    external_preview: Option<Vec<Line<'static>>>,
+    /// The first row that the list shows, after the mouse wheel scrolled
+    /// the list away from the selected row. `None` while the list follows
+    /// the selection.
+    list_scroll: Option<usize>,
     /// The places of the lines between the panes.
     splits: Splits,
     /// The line that the mouse drags, while a button is down on it.
@@ -288,8 +329,15 @@ impl App {
             view: AgendaView::Schedule,
             day: today,
             sessions: read_log(storage)?,
+            theme: Theme::default(),
             focus: Focus::List,
             detail_selected: 0,
+            parent_cursor: 0,
+            preview_scroll: 0,
+            // Without a screen, the text of the note is the only limit.
+            preview_limit: usize::MAX,
+            external_preview: None,
+            list_scroll: None,
             splits: Splits::default(),
             drag: None,
             message: String::new(),
@@ -380,7 +428,10 @@ impl App {
     /// this row.
     pub fn current(&self) -> Option<Row> {
         match self.focus {
+            Focus::Parent => self.parent_rows().into_iter().nth(self.parent_cursor()),
             Focus::List => self.list_row().cloned(),
+            // The preview has no rows.
+            Focus::Preview => None,
             Focus::Detail => self.detail_rows().into_iter().nth(self.detail_selected()),
         }
     }
@@ -402,7 +453,14 @@ impl App {
         self.focus = focus;
         self.settle_detail();
         if focus == Focus::Detail && self.focus != Focus::Detail {
-            self.message = "the details have nothing to select".to_string();
+            self.message = NOTHING_TO_SELECT.to_string();
+        }
+        if focus == Focus::Preview && self.focus != Focus::Preview {
+            self.message = "only a note has a preview".to_string();
+        }
+        // The first column starts on the folder that the list shows.
+        if self.focus == Focus::Parent {
+            self.parent_cursor = self.parent_selected().unwrap_or(0);
         }
     }
 
@@ -411,14 +469,19 @@ impl App {
     /// nearest such row above it, or else below it. If the details have no
     /// such row, the focus goes back to the list.
     fn settle_detail(&mut self) {
+        // The preview has the focus only while the list shows a note, and
+        // the first column of the Notes tab only while it has rows.
+        if self.focus == Focus::Preview && self.preview_note().is_none() {
+            self.focus = Focus::List;
+        }
+        if self.focus == Focus::Parent && self.parent_rows().is_empty() {
+            self.focus = Focus::List;
+        }
         if self.focus != Focus::Detail {
             return;
         }
         let rows = self.detail_rows();
-        let selectable = |index: &usize| {
-            rows.get(*index)
-                .is_some_and(|row| row.kind != RowKind::Heading)
-        };
+        let selectable = |index: &usize| rows.get(*index).is_some_and(|row| !row.kind.is_text());
         let from = self.detail_selected.min(rows.len().saturating_sub(1));
         let found = (0..=from)
             .rev()
@@ -433,12 +496,145 @@ impl App {
         }
     }
 
-    /// Gives the focus to the other pane.
+    /// Returns the panes that can have the focus now, in the order of the
+    /// round: the list, the preview of a note, the details, and the first
+    /// column of the Notes tab. A pane that does not show, or that has
+    /// nothing to select, is not in the round.
+    pub fn panes(&self) -> Vec<Focus> {
+        let mut panes = vec![Focus::List];
+        if self.preview_note().is_some() {
+            panes.push(Focus::Preview);
+        }
+        if self.can_focus_detail() {
+            panes.push(Focus::Detail);
+        }
+        if !self.parent_rows().is_empty() {
+            panes.push(Focus::Parent);
+        }
+        panes
+    }
+
+    /// Gives the focus to the next pane of the round.
     pub fn toggle_focus(&mut self) {
-        self.set_focus(match self.focus {
-            Focus::List => Focus::Detail,
-            Focus::Detail => Focus::List,
-        });
+        self.cycle_focus(1);
+    }
+
+    /// Gives the focus to the next pane of the round, or to the pane
+    /// before for a negative step. If the list is the only pane, the
+    /// message says why the focus stays.
+    pub fn cycle_focus(&mut self, step: isize) {
+        let panes = self.panes();
+        if panes.len() < 2 {
+            self.message = NOTHING_TO_SELECT.to_string();
+            return;
+        }
+        let count = panes.len();
+        let position = panes
+            .iter()
+            .position(|pane| *pane == self.focus)
+            .unwrap_or(0);
+        let next = (position + count).saturating_add_signed(step) % count;
+        self.set_focus(panes[next]);
+    }
+
+    /// Returns the position of the selected row of the first column of the
+    /// Notes tab.
+    pub fn parent_cursor(&self) -> usize {
+        let last = self.parent_rows().len().saturating_sub(1);
+        self.parent_cursor.min(last)
+    }
+
+    /// Opens the selected row of the first column of the Notes tab: a
+    /// folder becomes the shown folder, and a note becomes the selected
+    /// note of the folder above. The list has the focus after it.
+    fn open_parent_row(&mut self) {
+        let Some(row) = self.current() else {
+            return;
+        };
+        match row.kind {
+            RowKind::Folder(path) => {
+                self.focus = Focus::List;
+                self.folder = path;
+                self.selected[self.tab.index()] = 0;
+                self.message.clear();
+                self.refresh();
+            }
+            RowKind::Note(_) => {
+                let above = browse::parent(&self.folder)
+                    .unwrap_or(VAULT_ROOT)
+                    .to_string();
+                self.show_in_notes(above, &row.kind);
+            }
+            _ => {}
+        }
+    }
+
+    /// Returns the number of lines that the preview of a note is scrolled
+    /// down.
+    pub fn preview_scroll(&self) -> usize {
+        self.preview_scroll
+    }
+
+    /// Scrolls the preview of a note to a line. The preview stops at its
+    /// last line.
+    fn scroll_preview_to(&mut self, line: usize) {
+        let lines = match &self.external_preview {
+            // The lines that another program printed.
+            Some(lines) => lines.len(),
+            // The header, one empty line, and the text.
+            None => {
+                let header = self.preview_header().map_or(0, |lines| lines.len());
+                let body = self.preview_body().map_or(0, |text| text.lines().count());
+                header + 1 + body
+            }
+        };
+        let last = lines.saturating_sub(1);
+        // The screen knows how many rows do not fit in the pane, and the
+        // preview does not scroll past them.
+        self.preview_scroll = line.min(last).min(self.preview_limit);
+    }
+
+    /// Scrolls the preview of a note by a number of lines, down or up. The
+    /// mouse wheel uses it, also while another pane has the focus.
+    pub fn scroll_preview(&mut self, delta: isize) {
+        self.scroll_preview_to(self.preview_scroll.saturating_add_signed(delta));
+    }
+
+    /// Returns the preview of the selected note from another program, if
+    /// the config file names one.
+    pub fn external_preview(&self) -> Option<&[Line<'static>]> {
+        self.external_preview.as_deref()
+    }
+
+    /// Sets the preview of the selected note from another program. The
+    /// screen sets it for each drawing.
+    pub fn set_external_preview(&mut self, lines: Option<Vec<Line<'static>>>) {
+        self.external_preview = lines;
+    }
+
+    /// Sets the number of rows that the preview of a note can scroll down.
+    /// The screen sets it for each drawing, because it depends on the size
+    /// of the pane.
+    pub fn set_preview_limit(&mut self, limit: usize) {
+        self.preview_limit = limit;
+        self.preview_scroll = self.preview_scroll.min(limit);
+    }
+
+    /// Returns the first row that the list shows after the mouse wheel
+    /// scrolled it. Returns `None` while the list follows the selection.
+    pub fn list_scroll(&self) -> Option<usize> {
+        self.list_scroll
+    }
+
+    /// Scrolls the list by a number of rows, down or up, and keeps the
+    /// selected row as it is. `offset` is the first row that the list
+    /// shows now, and `height` is the number of rows of its pane. A list
+    /// that fits in its pane does not scroll.
+    pub fn scroll_list(&mut self, delta: isize, offset: usize, height: usize) {
+        let Some(last) = self.rows.len().checked_sub(height).filter(|last| *last > 0) else {
+            return;
+        };
+        self.list_scroll = Some(offset.saturating_add_signed(delta).min(last));
     }
 
     /// Returns the position of the selected row of the details pane.
@@ -454,6 +650,11 @@ impl App {
     pub fn enter(&mut self) {
         if self.focus == Focus::Detail {
             self.go_to_selected();
+        } else if self.focus == Focus::Parent {
+            self.open_parent_row();
+        } else if self.focus == Focus::Preview {
+            // From the preview, the next pane is the details.
+            self.toggle_focus();
         } else if self.grid_day().is_some() {
             self.zoom_in();
         } else if matches!(
@@ -462,7 +663,8 @@ impl App {
         ) {
             self.open_selected();
         } else {
-            self.set_focus(Focus::Detail);
+            // The next pane: the preview of a note, or the details.
+            self.toggle_focus();
         }
     }
 
@@ -498,7 +700,7 @@ impl App {
                     self.select_list(position);
                 }
             }
-            RowKind::Task(..) | RowKind::Heading => {}
+            RowKind::Task(..) | RowKind::Heading | RowKind::Title => {}
         }
     }
 
@@ -535,6 +737,8 @@ impl App {
         self.tab = tab;
         self.focus = Focus::List;
         self.detail_selected = 0;
+        self.preview_scroll = 0;
+        self.list_scroll = None;
         self.message.clear();
         self.refresh();
     }
@@ -555,7 +759,12 @@ impl App {
     /// last row selects the last row.
     pub fn select(&mut self, index: usize) {
         match self.focus {
+            Focus::Parent => {
+                let last = self.parent_rows().len().saturating_sub(1);
+                self.parent_cursor = index.min(last);
+            }
             Focus::List => self.select_list(index),
+            Focus::Preview => self.scroll_preview_to(index),
             Focus::Detail => {
                 let last = self.detail_rows().len().saturating_sub(1);
                 self.detail_selected = index.min(last);
@@ -570,6 +779,9 @@ impl App {
         let last = self.rows.len().saturating_sub(1);
         self.selected[self.tab.index()] = index.min(last);
         self.detail_selected = 0;
+        self.preview_scroll = 0;
+        // The list follows the selection again.
+        self.list_scroll = None;
     }
 
     /// Moves the selection of the pane that has the focus down by `delta`
@@ -579,6 +791,16 @@ impl App {
         if self.focus == Focus::List {
             let target = self.selected().saturating_add_signed(delta);
             self.select_list(target);
+            return;
+        }
+        // The preview has no rows, so the keys scroll it.
+        if self.focus == Focus::Preview {
+            self.scroll_preview(delta);
+            return;
+        }
+        if self.focus == Focus::Parent {
+            let target = self.parent_cursor().saturating_add_signed(delta);
+            self.select(target);
             return;
         }
         // In the details pane, the selection steps over the titles.
@@ -595,7 +817,7 @@ impl App {
                 break;
             };
             index = next;
-            if rows[index].kind != RowKind::Heading {
+            if !rows[index].kind.is_text() {
                 target = index;
                 left -= 1;
             }
@@ -603,10 +825,16 @@ impl App {
         self.detail_selected = target;
     }
 
+    /// Selects the first row of the pane that has the focus. No key does
+    /// this. The tests use it to set up a selection.
+    #[cfg(test)]
     pub fn select_first(&mut self) {
         self.select(0);
     }
 
+    /// Selects the last row of the pane that has the focus. No key does
+    /// this. The tests use it to set up a selection.
+    #[cfg(test)]
     pub fn select_last(&mut self) {
         self.select(usize::MAX);
     }
@@ -736,6 +964,31 @@ impl App {
         self.change(storage, |vault| {
             vault.complete(&kind, index, today)?;
             Ok(format!("completed {}", task_ref(&kind, index)))
+        })?;
+        Ok(())
+    }
+
+    /// Opens the selected completed task again and writes the change.
+    pub fn reopen<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        let Some((kind, index)) = self.current_task() else {
+            self.message = NEEDS_TASK.to_string();
+            return Ok(());
+        };
+        // An open task has nothing to open again. Say so in plain words,
+        // before the files are read for a change.
+        let completed = self
+            .vault
+            .list(&kind)
+            .file()
+            .get(index)
+            .is_some_and(Task::is_completed);
+        if !completed {
+            self.message = "the task is not completed".to_string();
+            return Ok(());
+        }
+        self.change(storage, |vault| {
+            vault.uncomplete(&kind, index)?;
+            Ok(format!("reopened {}", task_ref(&kind, index)))
         })?;
         Ok(())
     }
@@ -893,7 +1146,7 @@ impl App {
             }
         }
         // The titles of the review stay, so that the rows keep their place.
-        if row.kind == RowKind::Heading {
+        if row.kind.is_text() {
             return true;
         }
         let line = row.text.to_lowercase();
@@ -902,7 +1155,9 @@ impl App {
             .all(|word| line.contains(&word.to_lowercase()))
     }
 
-    /// Returns the lines of the details pane, as text.
+    /// Returns the lines of the details pane, as text. The tests compare
+    /// the text. The drawing uses the rows, which have styles.
+    #[cfg(test)]
     pub fn detail(&self) -> Vec<String> {
         self.detail_rows().into_iter().map(|row| row.text).collect()
     }
@@ -926,7 +1181,7 @@ impl App {
                 Some(note) => self.note_detail(note),
                 None => Vec::new(),
             },
-            Some(RowKind::Heading) => Vec::new(),
+            Some(RowKind::Heading | RowKind::Title) => Vec::new(),
             Some(RowKind::Folder(path)) => self.folder_detail(path),
             None => vec![heading("Nothing here.".to_string())],
         }
@@ -1082,12 +1337,24 @@ impl App {
     /// Returns the lines of the preview of a folder: its path and its
     /// contents.
     fn folder_detail(&self, path: &str) -> Vec<Row> {
-        let mut rows = vec![
-            heading(format!("{path}{SEPARATOR}")),
-            heading(String::new()),
-        ];
+        let mut rows = vec![title(format!("{path}{SEPARATOR}")), heading(String::new())];
         rows.extend(self.folder_rows(path));
         rows
+    }
+
+    /// Returns the colours and the styles.
+    pub fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Sets the colours and the styles, from the settings.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+    }
+
+    /// Returns the keys of the tag for a due date, from the settings.
+    pub fn due_keys(&self) -> &[String] {
+        &self.vault.rules().tags.due
     }
 
     /// Returns the places of the lines between the panes.
@@ -1140,6 +1407,7 @@ impl App {
         }
         self.view = view;
         self.focus = Focus::List;
+        self.list_scroll = None;
         self.message.clear();
         self.refresh();
         self.select_first_task();
@@ -1163,16 +1431,6 @@ impl App {
         match self.agenda_view() {
             Some(AgendaView::Year) => self.set_view(AgendaView::Month),
             Some(AgendaView::Month) => self.set_view(AgendaView::Day),
-            _ => {}
-        }
-    }
-
-    /// Opens the view with less detail: the month from the day or the week,
-    /// and the year from the month.
-    pub fn zoom_out(&mut self) {
-        match self.agenda_view() {
-            Some(AgendaView::Day | AgendaView::Week) => self.set_view(AgendaView::Month),
-            Some(AgendaView::Month) => self.set_view(AgendaView::Year),
             _ => {}
         }
     }
@@ -1300,22 +1558,22 @@ impl App {
     fn day_rows(&self, day: Date) -> Vec<Row> {
         let due = self.due_on(day);
         let mut rows = vec![
-            heading(self.day_title(day)),
-            heading(format!("Due: {}", due.len())),
+            title(self.day_title(day)),
+            title(format!("Due: {}", due.len())),
         ];
         rows.extend(task_rows(&due).into_iter().map(indented));
         let done = self.done_on(day);
-        rows.push(heading(format!("Done: {}", done.len())));
+        rows.push(title(format!("Done: {}", done.len())));
         rows.extend(task_rows(&done).into_iter().map(indented));
         if let Some((index, note)) = self.journal_of(day) {
-            rows.push(heading(JOURNAL_TITLE.to_string()));
+            rows.push(title(JOURNAL_TITLE.to_string()));
             rows.push(indented(Row {
                 text: note.title.clone(),
                 kind: RowKind::Note(index),
             }));
         }
         let sessions = self.sessions_of(day);
-        rows.push(heading(format!("Pomodoro: {}", session_count(&sessions))));
+        rows.push(title(format!("Pomodoro: {}", session_count(&sessions))));
         for session in sessions {
             rows.push(indented(heading(session.to_line())));
         }
@@ -1334,7 +1592,7 @@ impl App {
             let Some(date) = monday.add_days(offset) else {
                 continue;
             };
-            rows.push(heading(self.day_title(date)));
+            rows.push(title(self.day_title(date)));
             rows.extend(task_rows(&self.due_on(date)).into_iter().map(indented));
             // A completed line starts with the completion marker, so it
             // differs from a task that is due.
@@ -1360,7 +1618,7 @@ impl App {
     ///
     /// 1. One line with the number of tasks that are due.
     /// 2. One line with the number of tasks that were completed on the day.
-    /// 3. One line with the projects of the tasks of both lines, in the
+    /// 3. One line for each project of the tasks of both lines, in the
     ///    order of their names.
     /// 4. One line for the journal note of the day.
     /// 5. One line with the number of finished pomodoro work sessions.
@@ -1394,9 +1652,10 @@ impl App {
             if done > 0 {
                 lines.push(format!("{done} done"));
             }
-            if !projects.is_empty() {
-                let names: Vec<&str> = projects.into_iter().collect();
-                lines.push(prefixed(&names, PROJECT_PREFIX));
+            // Each project has its own line, so that a narrow day shows
+            // the whole name of each one.
+            for name in projects {
+                lines.push(format!("{PROJECT_PREFIX}{name}"));
             }
         }
         for note in self.notes.notes() {
@@ -1426,16 +1685,16 @@ impl App {
         let Some(review) = self.vault.review(self.today) else {
             return Vec::new();
         };
-        let mut rows = vec![heading(format!("Inbox: {} to process", review.inbox))];
+        let mut rows = vec![title(format!("Inbox: {} to process", review.inbox))];
         for section in &review.sections {
-            rows.push(heading(format!(
+            rows.push(title(format!(
                 "{}: {}",
                 section.kind.title(),
                 section.entries.len()
             )));
             rows.extend(task_rows(&section.entries).into_iter().map(indented));
         }
-        rows.push(heading(format!(
+        rows.push(title(format!(
             "Projects with no next action: {}",
             review.stalled_projects.len()
         )));
@@ -1445,7 +1704,7 @@ impl App {
                 kind: RowKind::Project((*name).to_string()),
             }));
         }
-        rows.push(heading(format!(
+        rows.push(title(format!(
             "Completed and not archived: {}",
             review.unarchived
         )));
@@ -1551,7 +1810,7 @@ impl App {
     /// its notes. The keys for a task work on a task row.
     fn project_detail(&self, name: &str) -> Vec<Row> {
         let mut rows = vec![
-            heading(format!("{PROJECT_PREFIX}{name}")),
+            title(format!("{PROJECT_PREFIX}{name}")),
             heading(String::new()),
         ];
         for entry in self.project_tasks(name) {
@@ -1567,7 +1826,7 @@ impl App {
         let notes = self.project_notes(name);
         if !notes.is_empty() {
             rows.push(heading(String::new()));
-            rows.push(heading(format!("Notes ({})", notes.len())));
+            rows.push(title(format!("Notes ({})", notes.len())));
             for note in notes {
                 rows.push(indented(self.note_row(note)));
             }
@@ -1603,14 +1862,39 @@ impl App {
     /// note: its title, its type, its tags, and its text. Returns `None`
     /// for another row. The preview is text to read. The details pane
     /// below it has the things that belong to the note.
+    #[cfg(test)]
     pub fn preview(&self) -> Option<Vec<String>> {
+        let mut lines = self.preview_header()?;
+        lines.push(String::new());
+        lines.extend(self.preview_body()?.lines().map(str::to_string));
+        Some(lines)
+    }
+
+    /// Returns the note of the preview: the note that the selected row of
+    /// the list shows. Returns `None` for another row and in a grid of
+    /// days.
+    pub fn preview_note(&self) -> Option<&Note> {
         if self.grid_day().is_some() {
             return None;
         }
         let RowKind::Note(index) = self.list_row()?.kind else {
             return None;
         };
-        let note = self.notes.notes().get(index)?;
+        self.notes.notes().get(index)
+    }
+
+    /// Returns the text of the note of the preview, in Markdown, without
+    /// its front matter.
+    pub fn preview_body(&self) -> Option<String> {
+        let note = self.preview_note()?;
+        let lines: Vec<&str> = body_lines(&note.text).collect();
+        Some(lines.join(LINE_BREAK))
+    }
+
+    /// Returns the lines above the text in the preview of a note: its
+    /// title, its type, and its tags.
+    pub fn preview_header(&self) -> Option<Vec<String>> {
+        let note = self.preview_note()?;
         let mut lines = vec![note.title.clone()];
         if let Some(kind) = &note.kind {
             lines.push(format!("type  {kind}"));
@@ -1623,16 +1907,12 @@ impl App {
                 .collect();
             lines.push(tags.join(" "));
         }
-        lines.push(String::new());
-        lines.extend(body_lines(&note.text).map(str::to_string));
         Some(lines)
     }
 
     /// Returns true if the details pane has a row that a person can select.
     pub fn can_focus_detail(&self) -> bool {
-        self.detail_rows()
-            .iter()
-            .any(|row| row.kind != RowKind::Heading)
+        self.detail_rows().iter().any(|row| !row.kind.is_text())
     }
 
     /// Returns the rows of the things that belong to a note: the notes that
@@ -1645,27 +1925,39 @@ impl App {
     ///   the project, or if one of those tasks is in the project.
     fn note_detail(&self, note: &Note) -> Vec<Row> {
         let mut rows = Vec::new();
-        if !note.links.is_empty() {
-            rows.push(heading(format!("Links to ({})", note.links.len())));
-            for link in &note.links {
-                rows.push(match self.notes.resolve(link) {
-                    Some(target) => Row {
-                        text: format!("{DETAIL_INDENT}{}", target.title),
-                        kind: self.note_row(target).kind,
-                    },
-                    None => heading(format!("{DETAIL_INDENT}{link} (no such note)")),
-                });
+        // A note can link to another note in more than one way: by its
+        // id, by its title, and by an alias. Each note shows once, and a
+        // link without a note shows once for each of its texts.
+        let mut links: Vec<Row> = Vec::new();
+        for link in &note.links {
+            let row = match self.notes.resolve(link) {
+                Some(target) => Row {
+                    text: format!("{DETAIL_INDENT}{}", target.title),
+                    kind: self.note_row(target).kind,
+                },
+                None => heading(format!("{DETAIL_INDENT}{link} (no such note)")),
+            };
+            if !links.contains(&row) {
+                links.push(row);
             }
         }
-        let backlinks = self.notes.backlinks(note);
-        if !backlinks.is_empty() {
-            rows.push(heading(format!("Linked from ({})", backlinks.len())));
-            for other in backlinks {
-                rows.push(Row {
-                    text: format!("{DETAIL_INDENT}{}", other.title),
-                    kind: self.note_row(other).kind,
-                });
+        if !links.is_empty() {
+            rows.push(title(format!("Links to ({})", links.len())));
+            rows.extend(links);
+        }
+        let mut backlinks: Vec<Row> = Vec::new();
+        for other in self.notes.backlinks(note) {
+            let row = Row {
+                text: format!("{DETAIL_INDENT}{}", other.title),
+                kind: self.note_row(other).kind,
+            };
+            if !backlinks.contains(&row) {
+                backlinks.push(row);
             }
+        }
+        if !backlinks.is_empty() {
+            rows.push(title(format!("Linked from ({})", backlinks.len())));
+            rows.extend(backlinks);
         }
 
         let keys = &self.vault.rules().tags;
@@ -1692,7 +1984,7 @@ impl App {
             projects.extend(entry.task.projects());
         }
         if !projects.is_empty() {
-            rows.push(heading(format!("Projects ({})", projects.len())));
+            rows.push(title(format!("Projects ({})", projects.len())));
             for name in projects {
                 rows.push(Row {
                     text: format!("{DETAIL_INDENT}{PROJECT_PREFIX}{name}"),
@@ -1701,7 +1993,7 @@ impl App {
             }
         }
         if !tasks.is_empty() {
-            rows.push(heading(format!("Tasks ({})", tasks.len())));
+            rows.push(title(format!("Tasks ({})", tasks.len())));
             rows.extend(task_rows(&tasks).into_iter().map(indented));
         }
         if rows.is_empty() {
@@ -1748,7 +2040,15 @@ fn pomodoro_count(count: usize) -> String {
     }
 }
 
-/// Returns a row that is a title. No action works on it.
+/// Returns a row that is the title of a group of rows.
+fn title(text: String) -> Row {
+    Row {
+        text,
+        kind: RowKind::Title,
+    }
+}
+
+/// Returns a row that is a line of text.
 fn heading(text: String) -> Row {
     Row {
         text,
@@ -1777,10 +2077,18 @@ fn indented(row: Row) -> Row {
 
 /// Returns one row for each task, with its reference and its text.
 fn task_rows(entries: &[Entry<'_>]) -> Vec<Row> {
+    // The references have one width, so that the texts of the tasks start
+    // in one column.
+    let references: Vec<String> = entries
+        .iter()
+        .map(|entry| task_ref(entry.list, entry.index))
+        .collect();
+    let width = references.iter().map(String::len).max().unwrap_or(0);
     entries
         .iter()
-        .map(|entry| Row {
-            text: format!("{}  {}", task_ref(entry.list, entry.index), entry.task),
+        .zip(references)
+        .map(|(entry, reference)| Row {
+            text: format!("{reference:<width$}  {}", entry.task),
             kind: RowKind::Task(*entry.list, entry.index),
         })
         .collect()
@@ -2147,7 +2455,7 @@ mod tests {
                 "@waiting: 1",
                 "  todo:3  Quote from Ann +kitchen @waiting due:2026-11-20",
                 "@someday: 0",
-                "t:: 1",
+                "t: 1",
                 "  todo:4  Renew passport +travel t:2026-12-15",
                 "Projects with no next action: 1",
                 "  +travel",
@@ -2334,7 +2642,7 @@ mod tests {
         assert_eq!(app.grid_day(), Date::new(2026, 11, 20));
         app.move_period(1);
         assert_eq!(app.grid_day(), Date::new(2026, 12, 20));
-        app.zoom_out();
+        app.set_view(AgendaView::Year);
         assert_eq!(app.agenda_view(), Some(AgendaView::Year));
         app.move_period(-1);
         assert_eq!(app.grid_day(), Date::new(2025, 12, 20));
@@ -2378,7 +2686,14 @@ mod tests {
         // a pomodoro.
         assert_eq!(
             items[&today()],
-            vec!["3 tasks", "1 done", "+garden +kitchen +work", "2 pomodoros"]
+            vec![
+                "3 tasks",
+                "1 done",
+                "+garden",
+                "+kitchen",
+                "+work",
+                "2 pomodoros"
+            ]
         );
         // A day without a project and without a work session has only its
         // number of tasks.
@@ -2470,8 +2785,6 @@ mod tests {
                 "  1 work sessions, 30 minutes",
             ]
         );
-        app.zoom_out();
-        assert_eq!(app.agenda_view(), Some(AgendaView::Month));
     }
 
     #[test]
@@ -2525,8 +2838,15 @@ mod tests {
             Some("202611271030  Tile choices".to_string())
         );
 
-        // The preview of a note has the notes that it links to. Enter
-        // follows a link.
+        // From a note, the next pane is its preview. The preview has no
+        // rows, and the keys scroll it.
+        app.enter();
+        assert_eq!(app.focus(), Focus::Preview);
+        assert_eq!(app.current(), None);
+        app.move_by(2);
+        assert_eq!(app.preview_scroll(), 2);
+        // The pane after the preview has the things that belong to the
+        // note, such as the notes that it links to. Enter follows a link.
         app.enter();
         assert_eq!(app.focus(), Focus::Detail);
         assert_eq!(
@@ -2578,6 +2898,194 @@ mod tests {
         // Another day gives the focus back to the grid.
         app.move_day(1);
         assert_eq!(app.focus(), Focus::List);
+    }
+
+    #[test]
+    fn the_texts_of_the_tasks_start_in_one_column() {
+        let lines: String = (1..=10).map(|number| format!("Task {number}\n")).collect();
+        let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
+        let app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        let rows = texts(&app);
+        assert_eq!(rows[0], "todo:1   Task 1");
+        assert_eq!(rows[8], "todo:9   Task 9");
+        assert_eq!(rows[9], "todo:10  Task 10");
+    }
+
+    #[test]
+    fn a_note_that_is_linked_in_two_ways_shows_once() {
+        let storage = MemoryStorage::with_files(&[
+            (
+                "notes/202611271030-habits.md",
+                "---\nid: \"202611271030\"\ntitle: Atomic Habits\naliases: [habits]\n---\n",
+            ),
+            (
+                "notes/reading.md",
+                "# Reading\n\n[[Atomic Habits]], [[202611271030]], and [[habits]].\n\
+                 Also [[Nonexistent note]].\n",
+            ),
+        ]);
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Notes);
+        app.open_selected();
+        // The second note links to the first one by its title, its id, and
+        // an alias. The count is the number of rows.
+        app.move_by(1);
+        assert_eq!(
+            app.detail(),
+            vec![
+                "Links to (2)",
+                "  Atomic Habits",
+                "  Nonexistent note (no such note)",
+            ]
+        );
+        // The first note has one note that links to it.
+        app.move_by(-1);
+        assert_eq!(app.detail(), vec!["Linked from (1)", "  Reading"]);
+    }
+
+    #[test]
+    fn the_focus_goes_round_the_panes_of_a_note() {
+        let storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // A task has no preview. Its details take the focus if they have a
+        // row to select.
+        app.select(1);
+        app.toggle_focus();
+        assert_eq!(app.focus(), Focus::Detail);
+        app.toggle_focus();
+        assert_eq!(app.focus(), Focus::List);
+        app.set_focus(Focus::Preview);
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.message, "only a note has a preview");
+
+        // A note has a preview and the things that belong to it.
+        app.set_tab(Tab::Notes);
+        app.open_selected();
+        // The round of the panes: the list, the preview, the things that
+        // belong to the note, and the folder above.
+        assert_eq!(
+            app.panes(),
+            vec![Focus::List, Focus::Preview, Focus::Detail, Focus::Parent]
+        );
+        for focus in [
+            Focus::Preview,
+            Focus::Detail,
+            Focus::Parent,
+            Focus::List,
+            Focus::Preview,
+        ] {
+            app.toggle_focus();
+            assert_eq!(app.focus(), focus);
+        }
+        // The round goes the other way too.
+        app.cycle_focus(-1);
+        assert_eq!(app.focus(), Focus::List);
+        app.cycle_focus(-1);
+        assert_eq!(app.focus(), Focus::Parent);
+        app.cycle_focus(2);
+        assert_eq!(app.focus(), Focus::Preview);
+        // Another note starts at the top of its preview, with the focus
+        // still on the preview.
+        app.move_by(3);
+        assert_eq!(app.preview_scroll(), 3);
+        app.set_focus(Focus::List);
+        app.move_by(1);
+        assert_eq!(app.preview_scroll(), 0);
+        // A tab without a note gives the focus back to the list.
+        app.set_focus(Focus::Preview);
+        app.set_tab(Tab::Next);
+        assert_eq!(app.focus(), Focus::List);
+    }
+
+    #[test]
+    fn the_folder_above_takes_the_focus_and_opens_its_rows() {
+        let storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Notes);
+        // The vault folder has no folder above it, so the first column
+        // does not take the focus.
+        app.set_focus(Focus::Parent);
+        assert_eq!(app.focus(), Focus::List);
+        assert!(!app.panes().contains(&Focus::Parent));
+
+        // In notes/, the first column shows the vault folder, and it
+        // starts on the folder that the list shows.
+        app.move_by(1);
+        app.open_selected();
+        app.set_focus(Focus::Parent);
+        assert_eq!(app.focus(), Focus::Parent);
+        assert_eq!(app.parent_cursor(), 1);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("notes/  (3)".to_string())
+        );
+        // The keys move the selection in the first column. Enter opens the
+        // selected folder, and the list has the focus again.
+        app.move_by(-1);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("journal/  (1)".to_string())
+        );
+        app.move_by(-1);
+        assert_eq!(app.parent_cursor(), 0);
+        app.enter();
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.folder(), "journal");
+        assert_eq!(texts(&app), vec!["2026-11-27  Friday"]);
+
+        app.set_focus(Focus::Parent);
+        app.select_last();
+        app.enter();
+        assert_eq!(app.folder(), "notes");
+
+        // A note in the first column opens in the folder above, as the
+        // selected note.
+        app.open_selected();
+        assert_eq!(app.folder(), "notes/projects");
+        app.set_focus(Focus::Parent);
+        app.move_by(1);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("202611271030  Tiles".to_string())
+        );
+        app.enter();
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.folder(), "notes");
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("202611271030  Tiles".to_string())
+        );
+    }
+
+    #[test]
+    fn a_completed_task_opens_again() {
+        let mut storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // An open task does not open again.
+        let before = todo(&storage);
+        app.reopen(&mut storage).unwrap();
+        assert_eq!(app.message, "the task is not completed");
+        assert_eq!(todo(&storage), before);
+
+        // The day view shows the completed task of the day, so it is the
+        // place to open the task again.
+        app.complete(&mut storage).unwrap();
+        app.set_tab(Tab::Agenda);
+        app.set_view(AgendaView::Day);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("  todo:1  x 2026-11-27 Call Bob due:2026-11-27".to_string())
+        );
+        app.reopen(&mut storage).unwrap();
+        assert_eq!(app.message, "reopened todo:1");
+        assert_eq!(todo(&storage), before);
+        assert_eq!(app.rows()[1].text, "Due: 1");
+        assert_eq!(app.rows()[3].text, "Done: 0");
+
+        // A row that is not a task has no task to open.
+        app.set_tab(Tab::Notes);
+        app.reopen(&mut storage).unwrap();
+        assert_eq!(app.message, NEEDS_TASK);
     }
 
     #[test]

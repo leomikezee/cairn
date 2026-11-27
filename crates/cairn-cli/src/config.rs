@@ -14,6 +14,23 @@
 //!
 //! [tui]
 //! mouse = true
+//! color = true
+//! preview_command = ""
+//!
+//! [tui.theme]
+//! project = "cyan"
+//! context = "magenta"
+//! note = "blue"
+//! priority_a = "red"
+//! priority_b = "yellow"
+//! priority_c = "green"
+//! overdue = "lightred"
+//! due_today = "lightyellow"
+//! border = "lightblue"
+//! key = "lightcyan"
+//! timer_work = "lightmagenta"
+//! timer_break = "lightgreen"
+//! weekday = "208"
 //!
 //! [pomo]
 //! work = 25
@@ -57,11 +74,16 @@ use cairn_core::task::{
 use cairn_core::{Hide, ListKind, Rules, TagKeys};
 
 use crate::app::{fail, CliError, CliResult};
+use crate::tui::theme::{color_name, parse_color, Palette, Theme};
 
 /// The folder of Cairn in the config directory of the platform.
 const CONFIG_DIR: &str = "cairn";
 /// The name of the config file.
 const CONFIG_FILE: &str = "config.toml";
+/// The name of the table of the config file for the full-screen interface.
+const TUI_TABLE: &str = "tui";
+/// The name of the table of the colours, in the table of the interface.
+const THEME_TABLE: &str = "theme";
 /// The environment variable that names the vault folder.
 pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
 
@@ -261,17 +283,130 @@ pub struct Tui {
     /// the interface reads the mouse, the terminal selects text only with
     /// the Shift key held down.
     pub mouse: Option<bool>,
+    /// True if the interface uses colours. The default is true. The
+    /// `NO_COLOR` environment variable also turns the colours off.
+    pub color: Option<bool>,
+    /// The command that prints the preview of a note, such as
+    /// `bat --color=always --style=plain --paging=never`. The interface
+    /// runs it on the file of the selected note and shows what it prints.
+    /// An empty value is the built-in preview, which shows the text of the
+    /// note as it is in the file.
+    pub preview_command: Option<String>,
+    /// The colours of the interface.
+    #[serde(default)]
+    pub theme: Colors,
+}
+
+/// The colours of the full-screen interface. Each colour has one purpose.
+/// A value is the name of one of the 16 colours of the terminal, a number
+/// from 0 to 255, or a colour as `#rrggbb`. A field that the config file
+/// does not set is `None` and takes its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Colors {
+    /// A `+project` word.
+    pub project: Option<String>,
+    /// An `@context` word.
+    pub context: Option<String>,
+    /// A note and a folder.
+    pub note: Option<String>,
+    /// The priority `A`.
+    pub priority_a: Option<String>,
+    /// The priority `B`.
+    pub priority_b: Option<String>,
+    /// The priority `C`.
+    pub priority_c: Option<String>,
+    /// A due date before today.
+    pub overdue: Option<String>,
+    /// A due date of today.
+    pub due_today: Option<String>,
+    /// The border of the pane that has the focus.
+    pub border: Option<String>,
+    /// A key in the bottom rows.
+    pub key: Option<String>,
+    /// The timer in a work session.
+    pub timer_work: Option<String>,
+    /// The timer in a break.
+    pub timer_break: Option<String>,
+    /// The name of a weekday in a grid of days.
+    pub weekday: Option<String>,
+}
+
+impl Colors {
+    /// Returns the colours with the default in every field that is not
+    /// set.
+    fn with_defaults(&self) -> Colors {
+        let default = Palette::default();
+        let or = |value: &Option<String>, color| {
+            Some(value.clone().unwrap_or_else(|| color_name(color)))
+        };
+        Colors {
+            project: or(&self.project, default.project),
+            context: or(&self.context, default.context),
+            note: or(&self.note, default.note),
+            priority_a: or(&self.priority_a, default.priority_a),
+            priority_b: or(&self.priority_b, default.priority_b),
+            priority_c: or(&self.priority_c, default.priority_c),
+            overdue: or(&self.overdue, default.overdue),
+            due_today: or(&self.due_today, default.due_today),
+            border: or(&self.border, default.border),
+            key: or(&self.key, default.key),
+            timer_work: or(&self.timer_work, default.timer_work),
+            timer_break: or(&self.timer_break, default.timer_break),
+            weekday: or(&self.weekday, default.weekday),
+        }
+    }
+
+    /// Returns the palette of these settings. A value that is not a colour
+    /// is an error that names the setting.
+    ///
+    /// The default colours are all different, so that a colour on the
+    /// screen means one thing. A person can give two settings one colour,
+    /// and that is not an error.
+    fn palette(&self) -> CliResult<Palette> {
+        let default = Palette::default();
+        let read = |name: &str, value: &Option<String>, color| {
+            match value {
+            None => Ok(color),
+            Some(text) => parse_color(text).ok_or_else(|| {
+                CliError::Message(format!(
+                    "the config file has no colour in [{TUI_TABLE}.{THEME_TABLE}] {name}: {text:?}. \
+                     Use a name such as red or lightblue, a number from 0 to 255, or #rrggbb."
+                ))
+            }),
+        }
+        };
+        Ok(Palette {
+            project: read("project", &self.project, default.project)?,
+            context: read("context", &self.context, default.context)?,
+            note: read("note", &self.note, default.note)?,
+            priority_a: read("priority_a", &self.priority_a, default.priority_a)?,
+            priority_b: read("priority_b", &self.priority_b, default.priority_b)?,
+            priority_c: read("priority_c", &self.priority_c, default.priority_c)?,
+            overdue: read("overdue", &self.overdue, default.overdue)?,
+            due_today: read("due_today", &self.due_today, default.due_today)?,
+            border: read("border", &self.border, default.border)?,
+            key: read("key", &self.key, default.key)?,
+            timer_work: read("timer_work", &self.timer_work, default.timer_work)?,
+            timer_break: read("timer_break", &self.timer_break, default.timer_break)?,
+            weekday: read("weekday", &self.weekday, default.weekday)?,
+        })
+    }
 }
 
 impl Tui {
     /// The value of `mouse` when the config file does not set it.
     const DEFAULT_MOUSE: bool = true;
+    /// The value of `color` when the config file does not set it.
+    const DEFAULT_COLOR: bool = true;
 
     /// Returns the settings with the default in every field that is not
     /// set.
     fn with_defaults(&self) -> Tui {
         Tui {
             mouse: Some(self.mouse.unwrap_or(Tui::DEFAULT_MOUSE)),
+            color: Some(self.color.unwrap_or(Tui::DEFAULT_COLOR)),
+            preview_command: Some(self.preview_command.clone().unwrap_or_default()),
+            theme: self.theme.with_defaults(),
         }
     }
 }
@@ -314,6 +449,25 @@ impl Config {
     /// Returns true if the full-screen interface reads the mouse.
     pub fn mouse(&self) -> bool {
         self.tui.mouse.unwrap_or(Tui::DEFAULT_MOUSE)
+    }
+
+    /// Returns the command that prints the preview of a note in the
+    /// full-screen interface. Returns `None` for the built-in preview.
+    pub fn preview_command(&self) -> Option<String> {
+        self.tui
+            .preview_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Returns the colours and the styles of the full-screen interface.
+    /// `no_color` is true if the environment asks for no colours. A value
+    /// of the `[tui.theme]` table that is not a colour is an error.
+    pub fn theme(&self, no_color: bool) -> CliResult<Theme> {
+        let color = self.tui.color.unwrap_or(Tui::DEFAULT_COLOR) && !no_color;
+        Ok(Theme::new(color, self.tui.theme.palette()?))
     }
 
     /// Returns the length of each pomodoro phase.
@@ -475,6 +629,13 @@ mod tests {
             "note = [\"note\"]",
             "[tui]",
             "mouse = true",
+            "color = true",
+            "preview_command = \"\"",
+            "[tui.theme]",
+            "project = \"cyan\"",
+            "priority_a = \"red\"",
+            "overdue = \"lightred\"",
+            "timer_break = \"lightgreen\"",
             "[pomo]",
             "work = 25",
             "long_break_every = 4",
@@ -506,6 +667,53 @@ mod tests {
             assert!(rules.agenda.tags.is_empty(), "{text:?}");
         }
         assert!(Config::parse("vault = 3").is_err());
+    }
+
+    #[test]
+    fn the_preview_command_comes_from_the_config() {
+        // Without the setting, and with an empty setting, the interface
+        // uses its built-in preview.
+        assert_eq!(Config::parse("").unwrap().preview_command(), None);
+        let empty = Config::parse("[tui]\npreview_command = \"  \"\n").unwrap();
+        assert_eq!(empty.preview_command(), None);
+        let bat = Config::parse("[tui]\npreview_command = \" bat --color=always \"\n").unwrap();
+        assert_eq!(
+            bat.preview_command(),
+            Some("bat --color=always".to_string())
+        );
+    }
+
+    #[test]
+    fn the_theme_comes_from_the_config_and_the_environment() {
+        let default = Theme::default();
+        let plain = Theme::new(false, Palette::default());
+        let theme = |text: &str, no_color: bool| Config::parse(text).unwrap().theme(no_color);
+        assert_eq!(theme("", false).unwrap(), default);
+        assert_eq!(theme("[tui]\nmouse = false\n", false).unwrap(), default);
+        // The setting and the environment each turn the colours off.
+        assert_eq!(theme("[tui]\ncolor = false\n", false).unwrap(), plain);
+        assert_eq!(theme("", true).unwrap(), plain);
+
+        // Each colour can change alone. A person can also give a setting
+        // the colour of another one: light green is the default colour of
+        // the timer in a break.
+        let custom = theme(
+            "[tui.theme]\nproject = \"lightgreen\"\npriority_a = \"#ff0080\"\n",
+            false,
+        )
+        .unwrap();
+        let palette = Palette {
+            project: ratatui::style::Color::LightGreen,
+            priority_a: ratatui::style::Color::Rgb(255, 0, 128),
+            ..Palette::default()
+        };
+        assert_eq!(custom, Theme::new(true, palette));
+
+        // A value that is not a colour is an error that names the setting.
+        let error = theme("[tui.theme]\nnote = \"bluish\"\n", false).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("[tui.theme] note"), "{message}");
+        assert!(message.contains("bluish"), "{message}");
     }
 
     #[test]

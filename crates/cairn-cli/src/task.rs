@@ -652,7 +652,7 @@ mod tests {
              Due in the next 7 days: 0\n\
              @waiting: 1\n  todo:3  Quote from Ann +kitchen @waiting\n\
              @someday: 1\n  todo:5  Learn to sail @someday\n\
-             t:: 1\n  todo:6  Renew passport +travel t:2026-12-15\n\
+             t: 1\n  todo:6  Renew passport +travel t:2026-12-15\n\
              Projects with no next action: 2\n  kitchen\n  travel\n\
              Completed and not archived: 1\n"
         );

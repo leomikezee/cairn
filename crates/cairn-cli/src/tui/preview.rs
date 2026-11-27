@@ -1,0 +1,247 @@
+//! The preview of a note from another program.
+//!
+//! A person can name a program in the config file, such as `bat`. The
+//! interface runs the program on the file of the selected note and shows
+//! what the program prints. The program must print and stop. A program that
+//! waits for keys does not work in a pane.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use ansi_to_tui::IntoText;
+use ratatui::text::Line;
+
+/// The text in the command that stands for the path of the note.
+const PATH_PLACEHOLDER: &str = "{path}";
+/// The text in the command that stands for the number of columns of the
+/// preview.
+const WIDTH_PLACEHOLDER: &str = "{width}";
+/// The environment variable that tells a program the number of columns.
+/// Many programs wrap their lines to this width.
+const COLUMNS_VARIABLE: &str = "COLUMNS";
+
+/// The program and the arguments of one run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invocation {
+    pub program: String,
+    pub arguments: Vec<String>,
+}
+
+/// Returns the program and the arguments for a command from the config
+/// file. Spaces separate the words of the command. No shell reads the
+/// command, so quotes and pipes have no meaning.
+///
+/// - `{path}` in a word becomes the path of the note. If no word has it,
+///   the path is the last argument.
+/// - `{width}` in a word becomes the number of columns of the preview.
+///
+/// Returns `None` for a command without a word.
+pub fn invocation(command: &str, path: &str, width: u16) -> Option<Invocation> {
+    let mut words = command.split_whitespace();
+    let program = words.next()?.to_string();
+    let mut has_path = false;
+    let mut arguments: Vec<String> = words
+        .map(|word| {
+            has_path |= word.contains(PATH_PLACEHOLDER);
+            word.replace(PATH_PLACEHOLDER, path)
+                .replace(WIDTH_PLACEHOLDER, &width.to_string())
+        })
+        .collect();
+    if !has_path {
+        arguments.push(path.to_string());
+    }
+    Some(Invocation { program, arguments })
+}
+
+/// Returns the lines of some text that a program printed for a terminal.
+/// The colours and the styles of the text come from its escape sequences.
+pub fn lines_of(output: &[u8]) -> Result<Vec<Line<'static>>, String> {
+    output
+        .into_text()
+        .map(|text| text.lines)
+        .map_err(|error| format!("the output is not text for a terminal: {error}"))
+}
+
+/// Runs the command on a file and returns the lines that it prints.
+fn run(command: &str, file: &Path, width: u16) -> Result<Vec<Line<'static>>, String> {
+    let path = file.to_string_lossy();
+    let Some(invocation) = invocation(command, &path, width) else {
+        return Err("the command is empty".to_string());
+    };
+    let output = Command::new(&invocation.program)
+        .args(&invocation.arguments)
+        .env(COLUMNS_VARIABLE, width.to_string())
+        // The program gets no keys, so a program that asks for input stops
+        // at once and does not hang the interface.
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run {}: {error}", invocation.program))?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        let reason = reason.lines().next().unwrap_or_default();
+        return Err(format!(
+            "{} failed ({}): {reason}",
+            invocation.program, output.status
+        ));
+    }
+    lines_of(&output.stdout)
+}
+
+/// The note and the width of the last run, with the lines that the program
+/// printed.
+struct Cached {
+    path: String,
+    text: String,
+    width: u16,
+    lines: Vec<Line<'static>>,
+}
+
+/// Runs the preview command and keeps the result of the last run. The
+/// interface draws the screen many times for one note, and the program runs
+/// only when the note, its text, or the width of the preview changes.
+pub struct Previewer {
+    /// The command from the config file. `None` for the built-in preview.
+    command: Option<String>,
+    cached: Option<Cached>,
+}
+
+impl Previewer {
+    pub fn new(command: Option<String>) -> Previewer {
+        Previewer {
+            command,
+            cached: None,
+        }
+    }
+
+    /// Returns the lines of the preview of a note from the program.
+    /// Returns `None` if the config file names no program. Then the
+    /// interface shows its built-in preview.
+    ///
+    /// `root` is the vault folder, `path` is the path of the note in the
+    /// vault, and `text` is the text of the note. If the program fails, the
+    /// lines are the reason and then the plain text of the note.
+    pub fn lines(
+        &mut self,
+        root: &Path,
+        path: &str,
+        text: &str,
+        width: u16,
+    ) -> Option<Vec<Line<'static>>> {
+        let command = self.command.as_deref()?;
+        let fresh = self.cached.as_ref().is_some_and(|cached| {
+            cached.path == path && cached.text == text && cached.width == width
+        });
+        if !fresh {
+            let lines = run(command, &root.join(path), width).unwrap_or_else(|reason| {
+                let mut lines = vec![
+                    Line::from(format!("preview_command: {reason}")),
+                    Line::default(),
+                ];
+                lines.extend(text.lines().map(|line| Line::from(line.to_string())));
+                lines
+            });
+            self.cached = Some(Cached {
+                path: path.to_string(),
+                text: text.to_string(),
+                width,
+                lines,
+            });
+        }
+        self.cached.as_ref().map(|cached| cached.lines.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::{Color, Modifier};
+
+    fn words(invocation: &Invocation) -> Vec<&str> {
+        std::iter::once(invocation.program.as_str())
+            .chain(invocation.arguments.iter().map(String::as_str))
+            .collect()
+    }
+
+    #[test]
+    fn the_path_of_the_note_is_the_last_argument_or_takes_its_place() {
+        let plain = invocation("bat --color=always --style=plain", "/v/notes/a.md", 60).unwrap();
+        assert_eq!(
+            words(&plain),
+            vec!["bat", "--color=always", "--style=plain", "/v/notes/a.md"]
+        );
+        // A command can say where the path and the width go.
+        let placed = invocation("tool --file={path} -w {width} --plain", "/v/a b.md", 72).unwrap();
+        assert_eq!(
+            words(&placed),
+            vec!["tool", "--file=/v/a b.md", "-w", "72", "--plain"]
+        );
+        // The width alone does not take the place of the path.
+        let width = invocation("tool --width {width}", "/v/a.md", 40).unwrap();
+        assert_eq!(words(&width), vec!["tool", "--width", "40", "/v/a.md"]);
+        assert_eq!(invocation("   ", "/v/a.md", 40), None);
+    }
+
+    #[test]
+    fn the_escape_sequences_of_a_program_become_styles() {
+        let lines = lines_of(b"\x1b[31mred\x1b[0m plain\n\x1b[1mbold\x1b[0m\n").unwrap();
+        assert!(lines.len() >= 2, "{lines:?}");
+        assert_eq!(lines[0].to_string(), "red plain");
+        assert_eq!(lines[0].spans[0].style.fg, Some(Color::Red));
+        assert_eq!(lines[1].to_string(), "bold");
+        assert!(lines[1].spans[0]
+            .style
+            .add_modifier
+            .contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn without_a_command_the_interface_uses_its_own_preview() {
+        let mut previewer = Previewer::new(None);
+        assert!(previewer
+            .lines(Path::new("/vault"), "notes/a.md", "text", 40)
+            .is_none());
+    }
+
+    #[test]
+    fn a_command_that_cannot_run_shows_the_reason_and_the_text() {
+        let mut previewer = Previewer::new(Some("cairn-no-such-program --flag".to_string()));
+        let lines = previewer
+            .lines(Path::new("/vault"), "notes/a.md", "one\ntwo", 40)
+            .unwrap();
+        let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert!(text[0].starts_with("preview_command: cannot run cairn-no-such-program"));
+        assert_eq!(text[1..], ["", "one", "two"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_program_runs_again_only_when_the_note_or_the_width_changes() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir(vault.path().join("notes")).unwrap();
+        let file = vault.path().join("notes/a.md");
+        std::fs::write(&file, "first\n").unwrap();
+        // `cat` prints the file, so the result shows which run it is from.
+        let mut previewer = Previewer::new(Some("cat".to_string()));
+        let shown = |previewer: &mut Previewer, text: &str, width: u16| -> String {
+            let lines = previewer
+                .lines(vault.path(), "notes/a.md", text, width)
+                .unwrap();
+            lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert_eq!(shown(&mut previewer, "first\n", 40), "first");
+        // The file changes, and the interface does not know it yet. The
+        // result of the last run stays.
+        std::fs::write(&file, "second\n").unwrap();
+        assert_eq!(shown(&mut previewer, "first\n", 40), "first");
+        // The text of the note changes after a reload, so the program runs
+        // again.
+        assert_eq!(shown(&mut previewer, "second\n", 40), "second");
+        // Another width runs the program again too.
+        std::fs::write(&file, "third\n").unwrap();
+        assert_eq!(shown(&mut previewer, "second\n", 60), "third");
+    }
+}

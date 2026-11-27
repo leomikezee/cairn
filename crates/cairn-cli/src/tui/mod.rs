@@ -4,6 +4,9 @@
 //!   about the terminal.
 //! - [`browse`] builds the folders of the notes, and [`calendar`] builds
 //!   the month grid.
+//! - [`preview`] runs the program that previews a note, if the config
+//!   file names one.
+//! - [`theme`] has the colours and the styles.
 //! - [`view`] computes the layout and draws the screen.
 //! - [`watch`] reports the files that another program changed.
 //! - This module owns the terminal. It reads the keys and the mouse and
@@ -11,7 +14,9 @@
 
 mod browse;
 mod calendar;
+mod preview;
 mod state;
+pub mod theme;
 mod view;
 mod watch;
 
@@ -31,6 +36,7 @@ use tui_input::backend::crossterm::EventHandler;
 use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
 
+use self::preview::Previewer;
 use self::state::{AgendaView, App, Focus, Mode, Prompt, Tab};
 use self::view::Areas;
 use self::watch::Watch;
@@ -49,6 +55,7 @@ const LINE_SEPARATOR: &str = "  ";
 /// Runs the interface until the person quits.
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut app = App::load(&ctx.storage, ctx.rules.clone(), ctx.today)?;
+    app.set_theme(ctx.theme);
     let mut terminal = ratatui::init();
     if ctx.mouse {
         // Without this call the terminal keeps the mouse for its own text
@@ -67,6 +74,7 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut list_state = ListState::default();
     let mut watch = Watch::start(ctx.storage.root());
+    let mut previewer = Previewer::new(ctx.preview_command.clone());
     while !app.quit {
         // Read the files that another program changed. While the input
         // line or a question is open, the change waits, so that the task
@@ -83,6 +91,21 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             ctx.set_clock(clock);
             app.set_today(clock.today);
         }
+        // The preview of a note scrolls only as far as its last row, and
+        // that depends on the size of its pane.
+        let size = terminal.size()?;
+        let areas = Areas::for_app(Rect::new(0, 0, size.width, size.height), app);
+        // If the config file names a program for the preview of a note,
+        // the preview is what the program prints for the selected note.
+        // The program runs only when the note or the width changes.
+        let external = match (app.preview_note(), areas.preview) {
+            (Some(note), Some(pane)) => {
+                previewer.lines(ctx.storage.root(), &note.path, &note.text, pane.width)
+            }
+            _ => None,
+        };
+        app.set_external_preview(external);
+        app.set_preview_limit(view::preview_overflow(app, &areas));
         let timer = pomo::summary(&ctx.state_dir, ctx.now);
         terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
         // Wait for an event, and draw again after a tick so that the timer
@@ -134,15 +157,15 @@ fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
     // tab. A dated view is every view of that tab except the schedule.
     // While the details pane has the focus, the keys that move the
     // selection work in that pane, and not on the grid or on the folders.
-    let detail = app.focus() == Focus::Detail;
+    // The same holds for the preview of a note.
+    let detail = app.focus() != Focus::List;
     let grid = app.grid_day().is_some() && !detail;
     let dated = matches!(app.agenda_view(), Some(view) if view != AgendaView::Schedule);
     let browser = app.browser() && !detail;
     match key.code {
         KeyCode::Char('q') => app.quit = true,
-        // Esc goes back from the details pane to the list. In the list, it
-        // removes the filter first, and quits when no filter is set.
-        KeyCode::Esc if detail => app.set_focus(Focus::List),
+        // Esc removes the filter first, and quits when no filter is set.
+        // It does the same in every pane.
         KeyCode::Esc => {
             if !app.clear_filter() {
                 app.quit = true;
@@ -152,11 +175,17 @@ fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
         // from the list, a folder, a day of a grid, or the note of a row of
         // the details pane.
         KeyCode::Enter => app.enter(),
-        KeyCode::Char('o') => app.toggle_focus(),
-        KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if detail => {
-            app.set_focus(Focus::List);
-        }
-        // The details pane has no place at its right.
+        // o goes to the next pane of the tab, and O to the pane before.
+        KeyCode::Char('o') => app.cycle_focus(1),
+        KeyCode::Char('O') => app.cycle_focus(-1),
+        // The keys that go to the left do nothing in a pane that is not
+        // the list. The keys that go round the panes give the focus back
+        // to the list.
+        KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if detail => {}
+        // In the first column of the Notes tab, these keys open the
+        // selected row, as they open a folder in the list. The other panes
+        // have no place at their right.
+        KeyCode::Char('l') | KeyCode::Right if app.focus() == Focus::Parent => app.enter(),
         KeyCode::Char('l') | KeyCode::Right if detail => {}
         KeyCode::Char('v') => app.cycle_view(1),
         KeyCode::Char('V') => app.cycle_view(-1),
@@ -173,15 +202,12 @@ fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
         KeyCode::Char('h') | KeyCode::Left if dated => app.move_period(-1),
         KeyCode::Char('l') | KeyCode::Right if dated => app.move_period(1),
         KeyCode::Char('.') if dated => app.go_today(),
-        KeyCode::Backspace if dated => app.zoom_out(),
         // In the folders of the Notes tab, these keys go into a folder and
         // out of a folder.
         KeyCode::Char('l') | KeyCode::Right if browser => app.open_selected(),
         KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if browser => app.go_up(),
         KeyCode::Char('j') | KeyCode::Down => app.move_by(1),
         KeyCode::Char('k') | KeyCode::Up => app.move_by(-1),
-        KeyCode::Char('g') | KeyCode::Home => app.select_first(),
-        KeyCode::Char('G') | KeyCode::End => app.select_last(),
         // Only Tab, Shift+Tab, and the numbers change the tab. The arrow
         // keys and h and l do other things in some tabs, so they change the
         // tab in none.
@@ -193,6 +219,8 @@ fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
         KeyCode::Char('T') => app.ask(Prompt::Untag),
         KeyCode::Char('/') => app.ask(Prompt::Filter),
         KeyCode::Char('x') => app.complete(&mut ctx.storage)?,
+        // The capital letter undoes the small letter.
+        KeyCode::Char('X') => app.reopen(&mut ctx.storage)?,
         KeyCode::Char('d') => app.ask_delete(),
         KeyCode::Char('J') => app.move_task(&mut ctx.storage, 1)?,
         KeyCode::Char('K') => app.move_task(&mut ctx.storage, -1)?,
@@ -251,12 +279,25 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
         MouseEventKind::Down(MouseButton::Left) => {
             let (column, row) = (mouse.column, mouse.row);
             let detail_rows = app.detail_rows().len();
+            // The day of a grid of days under the mouse, with the selected
+            // day. A click on another place of the grid, such as its border
+            // or the space next to the days, is a click on the pane.
+            let clicked_day = app
+                .grid_day()
+                .zip(app.agenda_view())
+                .and_then(|(day, view)| {
+                    areas
+                        .day_at(column, row, view, day)
+                        .map(|clicked| (clicked, day))
+                });
             if let Some(tab) = areas.tab_at(column, row) {
                 app.set_tab(tab);
             } else if let Some(divider) = areas.divider_at(column, row) {
                 app.set_drag(Some(divider));
             } else if let Some(view) = areas.view_at(column, row) {
                 app.set_view(view);
+            } else if areas.in_preview(column, row) {
+                app.set_focus(Focus::Preview);
             } else if let Some(index) = areas.detail_row_at(column, row, app, detail_rows) {
                 // A click on a row of the details pane selects it, and a
                 // second click on it goes to its note, folder, or project.
@@ -270,17 +311,27 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
                         app.select(index);
                     }
                 }
-            } else if let (Some(day), Some(view)) = (app.grid_day(), app.agenda_view()) {
+            } else if let Some((clicked, day)) = clicked_day {
                 // A click on a day of a grid selects the day, and a second
-                // click on it opens the view with more detail.
-                match areas.day_at(column, row, view, day) {
-                    Some(clicked) if clicked == day => app.zoom_in(),
-                    Some(clicked) => app.select_day(clicked),
-                    None => {}
-                }
-            } else if areas.in_parent(column, row) {
+                // click on it opens the view with more detail. The grid
+                // has the focus after the click.
                 app.set_focus(Focus::List);
-                app.go_up();
+                if clicked == day {
+                    app.zoom_in();
+                } else {
+                    app.select_day(clicked);
+                }
+            } else if let Some(index) =
+                areas.parent_row_at(column, row, app, app.parent_rows().len())
+            {
+                // A click on a row of the first column selects it, and a
+                // second click on it opens it.
+                if app.focus() == Focus::Parent && index == app.parent_cursor() {
+                    app.enter();
+                } else {
+                    app.set_focus(Focus::Parent);
+                    app.select(index);
+                }
             } else if let Some(index) = areas.row_at(column, row, offset, app.rows().len()) {
                 app.set_focus(Focus::List);
                 // A second click on a folder opens it.
@@ -289,14 +340,42 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
                 } else {
                     app.select(index);
                 }
+            } else if let Some(pane) = areas.pane_at(column, row) {
+                // A click on the border of a pane, or on a place of it
+                // without a row, only gives the pane the focus. A pane that
+                // cannot have the focus leaves the focus where it is.
+                if app.panes().contains(&pane) {
+                    app.set_focus(pane);
+                }
             }
         }
-        // In a grid of days, the wheel moves by one month or one year.
-        MouseEventKind::ScrollDown if app.grid_day().is_some() => app.move_period(1),
-        MouseEventKind::ScrollUp if app.grid_day().is_some() => app.move_period(-1),
-        MouseEventKind::ScrollDown => app.move_by(WHEEL_ROWS),
-        MouseEventKind::ScrollUp => app.move_by(-WHEEL_ROWS),
+        MouseEventKind::ScrollDown => on_wheel(1, mouse, areas, offset, app),
+        MouseEventKind::ScrollUp => on_wheel(-1, mouse, areas, offset, app),
         _ => {}
+    }
+}
+
+/// Does one step of the mouse wheel, down for 1 and up for -1. The wheel
+/// works on the pane under the mouse:
+///
+/// - The preview of a note scrolls, if it has more rows than its pane.
+/// - A list scrolls, if it has more rows than its pane. The selected row
+///   stays as it is, so the wheel can take it out of view.
+fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
+    let (column, row) = (mouse.column, mouse.row);
+    if areas.in_preview(column, row) {
+        // The preview scrolls only if it has more rows than its pane, which
+        // is when it has a scrollbar.
+        if view::preview_overflow(app, areas) > 0 {
+            app.scroll_preview(step * WHEEL_ROWS);
+        }
+    } else if !areas.in_list(column, row) || app.grid_day().is_some() {
+        // The other panes are short lists, and a grid of days has no
+        // scrollbar. They do not scroll, and the wheel does not go to
+        // another month or year.
+    } else {
+        let height = usize::from(areas.list.height);
+        app.scroll_list(step * WHEEL_ROWS, offset, height);
     }
 }
 
@@ -352,12 +431,12 @@ mod tests {
         on_mouse(mouse(click, 70, 1), &areas, 0, &mut app);
         assert_eq!(app.selected(), 2);
 
-        // The wheel moves the selection and stops at the ends.
+        // The list fits in its pane, so the wheel does nothing. It never
+        // changes the selected row.
         on_mouse(mouse(MouseEventKind::ScrollDown, 5, 3), &areas, 0, &mut app);
-        assert_eq!(app.selected(), 4);
         on_mouse(mouse(MouseEventKind::ScrollUp, 5, 3), &areas, 0, &mut app);
-        on_mouse(mouse(MouseEventKind::ScrollUp, 5, 3), &areas, 0, &mut app);
-        assert_eq!(app.selected(), 0);
+        assert_eq!(app.selected(), 2);
+        assert_eq!(app.list_scroll(), None);
 
         // A click on a tab name opens the tab.
         on_mouse(mouse(click, 2, 0), &areas, 0, &mut app);
@@ -386,9 +465,21 @@ mod tests {
         on_mouse(mouse(click, list.x + 1, list.y), &areas, 0, &mut app);
         assert_eq!(app.rows().len(), 2);
         assert_eq!(app.rows()[0].text, "projects/  (1)");
-        // A click on the first column goes back to the folder above.
+        // A click on the border of the first column only gives that
+        // column the focus. The shown folder stays.
+        let areas = Areas::for_app(screen, &app);
         on_mouse(mouse(click, 1, 1), &areas, 0, &mut app);
-        assert_eq!(app.rows()[0].text, "notes/  (2)");
+        assert_eq!(app.focus(), Focus::Parent);
+        assert_eq!(app.rows()[0].text, "projects/  (1)");
+        // A click on the border of the list gives the focus back to it.
+        let border = areas.list_frame;
+        on_mouse(mouse(click, border.x + 3, border.y), &areas, 0, &mut app);
+        assert_eq!(app.focus(), Focus::List);
+        // In the vault folder, the first column has no rows, so a click on
+        // it leaves the focus on the list.
+        app.go_up();
+        on_mouse(mouse(click, 1, 1), &areas, 0, &mut app);
+        assert_eq!(app.focus(), Focus::List);
 
         // In the Agenda tab, a click on the name of a view opens it. The
         // bar with the names is the first row inside the border of the list.
@@ -407,17 +498,135 @@ mod tests {
         // A click at the right of the grid changes nothing.
         on_mouse(mouse(click, 30, 5), &areas, 0, &mut app);
         assert_eq!(app.grid_day(), Date::new(2026, 11, 30));
-        // The wheel moves by one month.
-        on_mouse(mouse(MouseEventKind::ScrollDown, 5, 5), &areas, 0, &mut app);
-        assert_eq!(app.grid_day(), Date::new(2026, 12, 30));
-        // A second click on the selected day opens the day view. The 30th
-        // of December 2026 is a Wednesday in the fifth week.
-        on_mouse(mouse(click, 1 + 6, 3 + 2 + 4), &areas, 0, &mut app);
-        assert_eq!(app.agenda_view(), Some(AgendaView::Day));
-        assert_eq!(
-            app.rows()[0].text,
-            "Wednesday 30 December 2026 (in 33 days)"
+        // A click on the border of the pane of the day gives that pane the
+        // focus, and a click on the border of the grid gives the focus
+        // back to the grid. The task that is due on the 27th is a row of
+        // the pane of the day, so the pane can have the focus.
+        app.select_day(today);
+        let areas = Areas::for_app(screen, &app);
+        let day_pane = areas
+            .detail_frame
+            .expect("a wide screen has a pane for the day");
+        on_mouse(
+            mouse(click, day_pane.x + 3, day_pane.y),
+            &areas,
+            0,
+            &mut app,
         );
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(app.agenda_view(), Some(AgendaView::Month));
+        let grid = areas.list_frame;
+        on_mouse(mouse(click, grid.x + 3, grid.y), &areas, 0, &mut app);
+        assert_eq!(app.focus(), Focus::List);
+        // A click on a day gives the focus to the grid too.
+        app.set_focus(Focus::Detail);
+        on_mouse(mouse(click, 1, 3 + 2 + 5), &areas, 0, &mut app);
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.grid_day(), Date::new(2026, 11, 30));
+
+        // A grid has no scrollbar, so the wheel does nothing. It does not
+        // go to another month.
+        on_mouse(mouse(MouseEventKind::ScrollDown, 5, 5), &areas, 0, &mut app);
+        on_mouse(mouse(MouseEventKind::ScrollUp, 5, 5), &areas, 0, &mut app);
+        assert_eq!(app.grid_day(), Date::new(2026, 11, 30));
+        // A second click on the selected day opens the day view.
+        on_mouse(mouse(click, 1, 3 + 2 + 5), &areas, 0, &mut app);
+        assert_eq!(app.agenda_view(), Some(AgendaView::Day));
+        assert_eq!(app.rows()[0].text, "Monday 30 November 2026 (in 3 days)");
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_long_list_and_keeps_the_selected_row() {
+        let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
+        let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        // The pane of the list has 26 rows for the 60 tasks.
+        let areas = Areas::new(Rect::new(0, 0, 100, 30));
+        assert_eq!(areas.list.height, 26);
+        let down = MouseEventKind::ScrollDown;
+        let up = MouseEventKind::ScrollUp;
+
+        // The second argument of the wheel is the first row in view.
+        on_mouse(mouse(down, 5, 5), &areas, 0, &mut app);
+        assert_eq!(app.list_scroll(), Some(3));
+        assert_eq!(app.selected(), 0);
+        on_mouse(mouse(up, 5, 5), &areas, 3, &mut app);
+        assert_eq!(app.list_scroll(), Some(0));
+        // The list stops when its last row is in view.
+        on_mouse(mouse(down, 5, 5), &areas, 33, &mut app);
+        assert_eq!(app.list_scroll(), Some(34));
+        on_mouse(mouse(down, 5, 5), &areas, 34, &mut app);
+        assert_eq!(app.list_scroll(), Some(34));
+        assert_eq!(app.selected(), 0);
+        // The wheel over the details pane does not scroll the list.
+        on_mouse(mouse(up, 70, 5), &areas, 34, &mut app);
+        assert_eq!(app.list_scroll(), Some(34));
+
+        // A key that moves the selection brings the list back to it.
+        app.move_by(1);
+        assert_eq!(app.list_scroll(), None);
+        assert_eq!(app.selected(), 1);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_preview_of_a_note_only_if_it_does_not_fit() {
+        // The first note has 81 lines, and the second one has 1 line.
+        let mut long = String::from("# Plan\n");
+        for number in 1..=40 {
+            long.push_str(&format!("\nline {number}\n"));
+        }
+        let storage = MemoryStorage::with_files(&[
+            ("notes/plan.md", long.as_str()),
+            ("notes/short.md", "# Short\n"),
+        ]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.set_tab(Tab::Notes);
+        app.open_selected();
+        let screen = Rect::new(0, 0, 100, 30);
+        let areas = Areas::for_app(screen, &app);
+        let preview = areas.preview.expect("a note has a preview");
+        let (column, row) = (preview.x + 1, preview.y + 1);
+        let down = MouseEventKind::ScrollDown;
+        let up = MouseEventKind::ScrollUp;
+
+        // The long note does not fit in the pane, so it scrolls. The wheel
+        // works while the list has the focus.
+        assert!(view::preview_overflow(&app, &areas) > 0);
+        on_mouse(mouse(down, column, row), &areas, 0, &mut app);
+        assert_eq!(app.preview_scroll(), 3);
+        assert_eq!(app.focus(), Focus::List);
+        on_mouse(mouse(up, column, row), &areas, 0, &mut app);
+        on_mouse(mouse(up, column, row), &areas, 0, &mut app);
+        assert_eq!(app.preview_scroll(), 0);
+
+        // A click on the preview gives it the focus. The keys then scroll
+        // it. Without a screen, it stops at the last line of the note: 1
+        // line of the header, 1 empty line, and 81 lines of text.
+        let click = MouseEventKind::Down(MouseButton::Left);
+        on_mouse(mouse(click, column, row), &areas, 0, &mut app);
+        assert_eq!(app.focus(), Focus::Preview);
+        app.move_by(2);
+        assert_eq!(app.preview_scroll(), 2);
+        app.select_last();
+        assert_eq!(app.preview_scroll(), 82);
+        // The screen sets how far the preview scrolls: as far as the rows
+        // that do not fit in the pane.
+        let limit = view::preview_overflow(&app, &areas);
+        app.set_preview_limit(limit);
+        assert_eq!(app.preview_scroll(), limit);
+        app.select_first();
+        assert_eq!(app.preview_scroll(), 0);
+
+        // The short note fits in the pane. It has no scrollbar, and the
+        // wheel does nothing.
+        app.set_focus(Focus::List);
+        app.move_by(1);
+        let areas = Areas::for_app(screen, &app);
+        assert_eq!(view::preview_overflow(&app, &areas), 0);
+        on_mouse(mouse(down, column, row), &areas, 0, &mut app);
+        assert_eq!(app.preview_scroll(), 0);
     }
 
     #[test]

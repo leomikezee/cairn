@@ -25,6 +25,8 @@ use crate::cli::{Cli, Command};
 const EDITOR_VARIABLES: [&str; 2] = ["VISUAL", "EDITOR"];
 /// The name of the command, at the start of an error message.
 const COMMAND_NAME: &str = "cairn";
+/// The environment variable that turns the colours off.
+const NO_COLOR_VARIABLE: &str = "NO_COLOR";
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -65,12 +67,21 @@ fn run(cli: Cli) -> CliResult<()> {
                 lengths: config.lengths(),
                 on_finish: config.on_finish(),
                 mouse: config.mouse(),
+                theme: config.theme(no_color())?,
+                preview_command: config.preview_command(),
                 out: &mut out,
                 input: &mut input,
             };
             app::run(command, &mut ctx)
         }
     }
+}
+
+/// Returns true if the environment asks for no colours. The variable counts
+/// when it is set to a value that is not empty, as <https://no-color.org>
+/// says.
+fn no_color() -> bool {
+    std::env::var_os(NO_COLOR_VARIABLE).is_some_and(|value| !value.is_empty())
 }
 
 /// Returns the editor command from `$VISUAL`, or from `$EDITOR` if
