@@ -57,11 +57,19 @@ has the numbers and the decision.
 
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
-The pomodoro timer is complete. The first part of the full-screen
-interface is complete: the tabs except the review, the list, the details
-pane, the status line with the timer, the keys to move and to complete a
-task, and the mouse for tabs, rows, and the wheel. The other parts in the
-list below are not started.
+The pomodoro timer is complete. These parts of the full-screen interface
+are complete:
+
+- The tabs except the review, the list, the details pane, and the status
+  line with the timer.
+- The keys to move the selection and to add, complete, edit, tag, delete,
+  and move a task.
+- The input line and the filter.
+- The keys to start and stop the timer.
+- The mouse for tabs, rows, and the wheel.
+
+The review tab, the watcher, a click on a key in the status line, the drag
+that moves a task, and the look of the interface are not started.
 
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
   log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,
@@ -80,6 +88,21 @@ list below are not started.
     status line, and the wheel scrolls. A `[tui]` setting turns the mouse
     off. A drag that moves a task comes last.
 - A watcher that reloads the vault when another program changes a file.
+- The look of the interface. The interface has no colour now. This work
+  changes only the drawing code, and it has these parts:
+  - Colours for the parts of a task line: the priority, each `+project`,
+    each `@context`, the `key:value` tags, and a due date that is overdue.
+  - The task reference, such as `todo:12`, in a column of one width, so
+    that the task texts line up.
+  - A border and a title for each pane, with the number of rows in the
+    title, and a scrollbar for a long list.
+  - A tab bar that marks the open tab, a timer in a colour for its phase,
+    and the keys in the status line as pairs of a key and a label.
+  - A details pane with a bold title and dim field labels, and styles for
+    the headings and the links in the preview of a note.
+  - The 16 colours of the terminal, so that the interface follows the
+    theme of the terminal. A `[tui]` setting and the `NO_COLOR` environment
+    variable turn the colours off.
 
 ## Phase 4: sync engine
 

@@ -223,7 +223,7 @@ fn is_project_or_context(word: &str) -> bool {
 /// Adds a word to a task. A `+project` or an `@context` goes at the end of
 /// the task. A `key:value` word sets the tag `key`, and replaces its value
 /// if the task already has the tag.
-fn add_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
+pub fn add_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
     if is_project_or_context(word) {
         return task.add_word(word);
     }
@@ -237,7 +237,7 @@ fn add_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
 
 /// Removes a word from a task. For a tag, `word` is the key, with or
 /// without a value.
-fn remove_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
+pub fn remove_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
     if is_project_or_context(word) {
         task.remove_word(word);
         return Ok(());

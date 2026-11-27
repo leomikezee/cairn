@@ -24,34 +24,60 @@ use crate::cli::PomoCommand;
 const STATE_FILE: &str = "pomo.state";
 /// The character that makes a terminal ring its bell.
 const BELL: char = '\u{7}';
+/// The line that the commands show when no timer is stored.
+const NO_TIMER: &str = "no timer runs";
 
 pub fn run(command: PomoCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    match command {
+    let lines = match command {
         PomoCommand::Start { task, minutes } => {
-            settle(ctx)?;
             let task = match task {
                 Some(reference) => Some(task_text(ctx, &reference)?),
                 None => None,
             };
-            let minutes = minutes.unwrap_or(ctx.lengths.work);
-            start(ctx, Phase::Work, minutes, task.as_deref())
+            start_work(ctx, task.as_deref(), minutes)?
         }
-        PomoCommand::Break { long, minutes } => {
-            settle(ctx)?;
-            let phase = if long {
-                Phase::LongBreak
-            } else {
-                let done = sessions_on(&read_log(&ctx.storage)?, ctx.today);
-                ctx.lengths.next_break(done)
-            };
-            let minutes = minutes.unwrap_or(ctx.lengths.minutes(phase));
-            start(ctx, phase, minutes, None)
-        }
-        PomoCommand::Status { short } => status(ctx, short),
-        PomoCommand::Stop => stop(ctx),
-        PomoCommand::Wait => wait(ctx),
-        PomoCommand::Log { days } => log(ctx, days),
+        PomoCommand::Break { long, minutes } => start_break(ctx, long, minutes)?,
+        PomoCommand::Status { short } => return status(ctx, short),
+        PomoCommand::Stop => stop(ctx)?,
+        PomoCommand::Wait => return wait(ctx),
+        PomoCommand::Log { days } => return log(ctx, days),
+    };
+    for line in lines {
+        writeln!(ctx.out, "{line}")?;
     }
+    Ok(())
+}
+
+/// Starts a work session, on a task or on nothing. Without `minutes`, the
+/// session has the length from the settings. Returns the lines that tell
+/// the person what happened. The functions that change the timer return
+/// their lines and do not print, because the full-screen interface shows
+/// the lines in its status line.
+pub fn start_work(
+    ctx: &mut Ctx<'_>,
+    task: Option<&str>,
+    minutes: Option<u32>,
+) -> CliResult<Vec<String>> {
+    let mut lines = settle(ctx)?;
+    let minutes = minutes.unwrap_or(ctx.lengths.work);
+    lines.push(start(ctx, Phase::Work, minutes, task)?);
+    Ok(lines)
+}
+
+/// Starts a break. Without `long`, the number of work sessions of today
+/// selects a short break or a long break. Returns the lines that tell the
+/// person what happened.
+pub fn start_break(ctx: &mut Ctx<'_>, long: bool, minutes: Option<u32>) -> CliResult<Vec<String>> {
+    let mut lines = settle(ctx)?;
+    let phase = if long {
+        Phase::LongBreak
+    } else {
+        let done = sessions_on(&read_log(&ctx.storage)?, ctx.today);
+        ctx.lengths.next_break(done)
+    };
+    let minutes = minutes.unwrap_or(ctx.lengths.minutes(phase));
+    lines.push(start(ctx, phase, minutes, None)?);
+    Ok(lines)
 }
 
 fn state_file(ctx: &Ctx<'_>) -> PathBuf {
@@ -92,10 +118,11 @@ fn clear(ctx: &Ctx<'_>) -> CliResult<()> {
 
 /// Makes room for a new timer. A timer that still runs is an error. A phase
 /// that is over goes to the log, so a person who starts the next phase
-/// without `stop` does not lose the session.
-fn settle(ctx: &mut Ctx<'_>) -> CliResult<()> {
+/// without `stop` does not lose the session. Returns the line about the
+/// logged session, if there is one.
+fn settle(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
     let Some(timer) = load(ctx)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if !timer.is_finished(ctx.now) {
         return fail(format!(
@@ -104,18 +131,18 @@ fn settle(ctx: &mut Ctx<'_>) -> CliResult<()> {
             format_clock(timer.remaining(ctx.now))
         ));
     }
-    record(ctx, &timer)?;
-    clear(ctx)
+    let line = record(ctx, &timer)?;
+    clear(ctx)?;
+    Ok(vec![line])
 }
 
-/// Adds the session of a timer that is over to the log, and prints the
-/// line. A break goes to the log too, so the log shows the whole time of
-/// the pomodoro cycle.
-fn record(ctx: &mut Ctx<'_>, timer: &Timer) -> CliResult<()> {
+/// Adds the session of a timer that is over to the log, and returns the
+/// line for the person. A break goes to the log too, so the log shows the
+/// whole time of the pomodoro cycle.
+fn record(ctx: &mut Ctx<'_>, timer: &Timer) -> CliResult<String> {
     let session = timer.session();
     append_session(&mut ctx.storage, &session)?;
-    writeln!(ctx.out, "logged  {}", session.to_line())?;
-    Ok(())
+    Ok(format!("logged  {}", session.to_line()))
 }
 
 /// Returns the text of a task for the timer: the body, without the
@@ -129,7 +156,8 @@ fn task_text(ctx: &Ctx<'_>, reference: &str) -> CliResult<String> {
     }
 }
 
-fn start(ctx: &mut Ctx<'_>, phase: Phase, minutes: u32, task: Option<&str>) -> CliResult<()> {
+/// Stores a new timer and returns the line that describes it.
+fn start(ctx: &mut Ctx<'_>, phase: Phase, minutes: u32, task: Option<&str>) -> CliResult<String> {
     let local = LocalTime {
         date: ctx.today,
         hour: ctx.hour,
@@ -137,8 +165,7 @@ fn start(ctx: &mut Ctx<'_>, phase: Phase, minutes: u32, task: Option<&str>) -> C
     };
     let timer = Timer::start(phase, minutes, ctx.now, local, task)?;
     save(ctx, &timer)?;
-    writeln!(ctx.out, "{}", describe(&timer, ctx.now))?;
-    Ok(())
+    Ok(describe(&timer, ctx.now))
 }
 
 /// Returns one line that shows the phase, the time, and the task.
@@ -164,7 +191,7 @@ fn status(ctx: &mut Ctx<'_>, short: bool) -> CliResult<()> {
     let timer = load(ctx)?;
     match (timer, short) {
         (None, true) => {}
-        (None, false) => writeln!(ctx.out, "no timer runs")?,
+        (None, false) => writeln!(ctx.out, "{NO_TIMER}")?,
         (Some(timer), true) => {
             let remaining = timer.remaining(ctx.now);
             if remaining > 0 {
@@ -178,23 +205,24 @@ fn status(ctx: &mut Ctx<'_>, short: bool) -> CliResult<()> {
     Ok(())
 }
 
-fn stop(ctx: &mut Ctx<'_>) -> CliResult<()> {
+/// Stops the timer. A phase that is over goes to the log. Returns the lines
+/// that tell the person what happened.
+pub fn stop(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
     let Some(timer) = load(ctx)? else {
-        writeln!(ctx.out, "no timer runs")?;
-        return Ok(());
+        return Ok(vec![NO_TIMER.to_string()]);
     };
-    if timer.is_finished(ctx.now) {
-        record(ctx, &timer)?;
+    let line = if timer.is_finished(ctx.now) {
+        record(ctx, &timer)?
     } else {
         // A phase that a person stops early is not in the log.
-        writeln!(
-            ctx.out,
+        format!(
             "stopped the {} timer after {}. The log does not get a session.",
             timer.phase.name(),
             format_clock(timer.elapsed(ctx.now))
-        )?;
-    }
-    clear(ctx)
+        )
+    };
+    clear(ctx)?;
+    Ok(vec![line])
 }
 
 /// Sleeps until the end of the timer, then rings the bell of the terminal

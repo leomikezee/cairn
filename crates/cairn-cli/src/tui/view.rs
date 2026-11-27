@@ -10,7 +10,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::state::{App, Tab};
+use crate::app::task_ref;
+
+use super::state::{App, Mode, Tab};
 
 /// The details pane appears from this width of the terminal.
 const WIDE: u16 = 80;
@@ -20,7 +22,7 @@ const LIST_PERCENT: u16 = 55;
 /// The text before the selected row of the list.
 const SELECTED_MARK: &str = "> ";
 /// The keys that the status line shows.
-const HINTS: &str = "j/k move  1-6 tab  x done  r reload  q quit";
+const HINTS: &str = "a add  e edit  t tag  x done  d delete  / filter  p timer  q quit";
 /// The text of the status line when no timer runs.
 const NO_TIMER: &str = "no timer";
 
@@ -155,16 +157,51 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
         frame.render_widget(detail, area);
     }
 
-    let right = if app.message.is_empty() {
-        HINTS
-    } else {
-        app.message.as_str()
-    };
-    let status = format!(" {}   {right}", timer.unwrap_or(NO_TIMER));
-    frame.render_widget(
-        Paragraph::new(status).style(Style::new().add_modifier(Modifier::DIM)),
-        areas.status,
-    );
+    draw_status(frame, app, areas.status, timer);
+}
+
+/// Draws the bottom row: the input line while it is open, the question
+/// before a task is deleted, or the timer with the keys or a message.
+fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    match app.mode() {
+        Mode::Input { prompt, input } => {
+            let label = format!(" {}: ", prompt.label());
+            let [label_area, text_area] =
+                Layout::horizontal([Constraint::Length(width(&label)), Constraint::Min(1)])
+                    .areas(area);
+            frame.render_widget(Paragraph::new(label).style(dim), label_area);
+            // A long line scrolls so that the cursor stays in view. One
+            // column stays free for the cursor after the last character.
+            let columns = usize::from(text_area.width.saturating_sub(1));
+            let scroll = input.visual_scroll(columns);
+            let text = Paragraph::new(input.value())
+                .scroll((0, u16::try_from(scroll).unwrap_or(u16::MAX)));
+            frame.render_widget(text, text_area);
+            let cursor = input.visual_cursor().saturating_sub(scroll);
+            let column = text_area
+                .x
+                .saturating_add(u16::try_from(cursor).unwrap_or(u16::MAX));
+            frame.set_cursor_position((column, text_area.y));
+        }
+        Mode::ConfirmDelete(kind, index) => {
+            let question = format!(" delete {}? y yes  n no", task_ref(kind, *index));
+            frame.render_widget(Paragraph::new(question), area);
+        }
+        Mode::Normal => {
+            let mut status = format!(" {}", timer.unwrap_or(NO_TIMER));
+            if !app.filter().is_empty() {
+                status.push_str(&format!("   filter: {}", app.filter()));
+            }
+            status.push_str("   ");
+            status.push_str(if app.message.is_empty() {
+                HINTS
+            } else {
+                app.message.as_str()
+            });
+            frame.render_widget(Paragraph::new(status).style(dim), area);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -174,6 +211,9 @@ mod tests {
     use cairn_core::{Date, MemoryStorage};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use tui_input::Input;
+
+    use crate::tui::state::Prompt;
 
     fn screen(width: u16, height: u16) -> Rect {
         Rect::new(0, 0, width, height)
@@ -258,5 +298,43 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part:?} is missing from:\n{text}");
         }
+    }
+
+    /// Draws the screen of an app on a terminal of 100 by 10 and returns
+    /// the text.
+    fn drawn(app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 10)).unwrap();
+        let mut list_state = ListState::default();
+        terminal
+            .draw(|frame| draw(frame, app, &mut list_state, None))
+            .unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn the_bottom_row_shows_the_input_line_the_question_and_the_filter() {
+        let mut storage =
+            MemoryStorage::with_files(&[("todo.txt", "Call Bob @phone\nOrder tiles +kitchen\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+
+        app.ask(Prompt::Add);
+        *app.input_mut().unwrap() = Input::new("Buy grout".to_string());
+        let text = drawn(&app);
+        assert!(text.contains(" add to inbox: Buy grout"), "{text}");
+        app.cancel();
+
+        app.ask_delete();
+        let text = drawn(&app);
+        assert!(text.contains(" delete todo:1? y yes  n no"), "{text}");
+        app.cancel();
+
+        app.ask(Prompt::Filter);
+        *app.input_mut().unwrap() = Input::new("+kitchen".to_string());
+        app.submit(&mut storage).unwrap();
+        let text = drawn(&app);
+        assert!(text.contains("filter: +kitchen"), "{text}");
+        assert!(text.contains("> todo:2  Order tiles +kitchen"), "{text}");
+        assert!(!text.contains("Call Bob"), "{text}");
     }
 }

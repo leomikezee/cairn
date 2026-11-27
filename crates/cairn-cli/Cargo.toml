@@ -22,6 +22,9 @@ ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = "1"
+# The input line of the full-screen interface: the cursor and the editing
+# keys.
+tui-input = "0.15"
 
 [dev-dependencies]
 tempfile = "3"

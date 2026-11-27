@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cairn_core::pomodoro::Lengths;
 use cairn_core::{Date, DirStorage, Entry, ListKind, Rules};
@@ -39,6 +40,52 @@ pub struct Ctx<'a> {
     pub mouse: bool,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
+}
+
+/// One reading of the system clock, in the local time zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub today: Date,
+    pub hour: u32,
+    pub minute: u32,
+    /// The time in seconds after 1970-01-01 00:00 UTC.
+    pub now: i64,
+}
+
+impl Clock {
+    /// Reads the system clock. Returns `None` if the clock has a date that
+    /// Cairn does not support.
+    pub fn read() -> Option<Clock> {
+        let local = jiff::ZonedDateTime::now();
+        let today = Date::new(
+            i32::from(local.year()),
+            local.month() as u32,
+            local.day() as u32,
+        )?;
+        // A clock before 1970 gives 0. The timer then only shows a wrong
+        // time, and no command fails.
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        Some(Clock {
+            today,
+            hour: local.hour() as u32,
+            minute: local.minute() as u32,
+            now: i64::try_from(seconds).unwrap_or(i64::MAX),
+        })
+    }
+}
+
+impl Ctx<'_> {
+    /// Sets the date and the time of the context from a reading of the
+    /// clock. One command reads the clock once. The full-screen interface
+    /// stays open, so it reads the clock again and again.
+    pub fn set_clock(&mut self, clock: Clock) {
+        self.today = clock.today;
+        self.hour = clock.hour;
+        self.minute = clock.minute;
+        self.now = clock.now;
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

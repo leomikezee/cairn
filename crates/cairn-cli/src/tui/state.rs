@@ -1,11 +1,15 @@
 //! The state of the full-screen interface: the tab, the rows of its list,
-//! and the selected row. This module does not draw and does not read keys,
-//! so tests can drive it without a terminal.
+//! the selected row, and the line that a person types. This module does not
+//! draw and does not read keys, so tests can drive it without a terminal.
 
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
-use cairn_core::{Date, Entry, ListKind, Note, NoteIndex, Rules, Storage, Task, Vault};
+use cairn_core::{
+    Date, Entry, Filter, ListKind, Note, NoteIndex, Position, Rules, Show, Storage, Task, Vault,
+};
+use tui_input::Input;
 
 use crate::app::{task_ref, CliResult};
+use crate::task::{add_word, remove_word};
 
 /// The character before a tag of a note in the details pane.
 const NOTE_TAG_MARK: char = '#';
@@ -16,6 +20,50 @@ const AGENDA_DAYS: i64 = 30;
 const PREVIEW_LINES: usize = 12;
 /// The line that starts and ends the front matter of a note.
 const FENCE: &str = "---";
+/// The message when an action needs a task and the selected row is not one.
+const NEEDS_TASK: &str = "select a task first";
+/// The message when a file of the vault is not as the interface read it.
+const CHANGED_ON_DISK: &str =
+    "another program changed the vault. The lists are reloaded. Do the action again.";
+
+/// The question that the input line answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prompt {
+    /// The text of a new task for the inbox.
+    Add,
+    /// The new text of the selected task.
+    Edit,
+    /// Words to add to the selected task.
+    Tag,
+    /// Words to remove from the selected task.
+    Untag,
+    /// The words that the rows of every tab must match.
+    Filter,
+}
+
+impl Prompt {
+    /// The text before the input line.
+    pub fn label(self) -> &'static str {
+        match self {
+            Prompt::Add => "add to inbox",
+            Prompt::Edit => "edit",
+            Prompt::Tag => "tag",
+            Prompt::Untag => "untag",
+            Prompt::Filter => "filter",
+        }
+    }
+}
+
+/// The thing that the keys act on.
+#[derive(Debug, Clone)]
+pub enum Mode {
+    /// The keys move the selection and start the actions.
+    Normal,
+    /// The keys go to the input line.
+    Input { prompt: Prompt, input: Input },
+    /// The interface waits for a yes or a no before it deletes a task.
+    ConfirmDelete(ListKind, usize),
+}
 
 /// One tab of the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +131,9 @@ pub struct App {
     /// The selected row of each tab, so a tab keeps its place.
     selected: [usize; Tab::ALL.len()],
     rows: Vec<Row>,
+    mode: Mode,
+    /// The words that the rows must match. An empty value shows every row.
+    filter: String,
     /// A message for the status line, about the last action.
     pub message: String,
     pub quit: bool,
@@ -98,6 +149,8 @@ impl App {
             tab: Tab::Next,
             selected: [0; Tab::ALL.len()],
             rows: Vec::new(),
+            mode: Mode::Normal,
+            filter: String::new(),
             message: String::new(),
             quit: false,
         };
@@ -115,12 +168,30 @@ impl App {
         Ok(())
     }
 
+    /// Sets the date of today. The interface stays open, so the date can
+    /// change while it runs.
+    pub fn set_today(&mut self, today: Date) {
+        if today != self.today {
+            self.today = today;
+            self.refresh();
+        }
+    }
+
     pub fn tab(&self) -> Tab {
         self.tab
     }
 
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    pub fn mode(&self) -> &Mode {
+        &self.mode
+    }
+
+    /// Returns the words that the rows must match.
+    pub fn filter(&self) -> &str {
+        &self.filter
     }
 
     /// Returns the position of the selected row. The value is 0 for an
@@ -131,6 +202,23 @@ impl App {
 
     pub fn current(&self) -> Option<&Row> {
         self.rows.get(self.selected())
+    }
+
+    /// Returns the list and the line of the selected task. Returns `None`
+    /// if the selected row is not a task.
+    pub fn current_task(&self) -> Option<(ListKind, usize)> {
+        match self.current()?.kind {
+            RowKind::Task(kind, index) => Some((kind, index)),
+            _ => None,
+        }
+    }
+
+    /// Returns the text of the selected task for the pomodoro timer: the
+    /// body, without the priority and the dates at the start of the line.
+    pub fn current_task_text(&self) -> Option<String> {
+        let (kind, index) = self.current_task()?;
+        let task = self.vault.list(&kind).file().get(index)?;
+        Some(task.body().trim().to_string())
     }
 
     pub fn set_tab(&mut self, tab: Tab) {
@@ -172,28 +260,285 @@ impl App {
         self.select(usize::MAX);
     }
 
-    /// Completes the selected task and writes the change. Does nothing on a
-    /// row that is not a task.
-    pub fn complete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
-        let Some(Row {
-            kind: RowKind::Task(kind, index),
-            ..
-        }) = self.current().cloned()
-        else {
-            self.message = "select a task to complete it".to_string();
+    /// Opens the input line for a question. The questions about a task need
+    /// a selected task.
+    pub fn ask(&mut self, prompt: Prompt) {
+        let text = match prompt {
+            Prompt::Add | Prompt::Tag | Prompt::Untag => String::new(),
+            Prompt::Filter => self.filter.clone(),
+            // A person changes the line as it is in the file.
+            Prompt::Edit => match self.current_task() {
+                Some((kind, index)) => match self.vault.list(&kind).file().get(index) {
+                    Some(task) => task.to_string(),
+                    None => String::new(),
+                },
+                None => String::new(),
+            },
+        };
+        let needs_task = matches!(prompt, Prompt::Edit | Prompt::Tag | Prompt::Untag);
+        if needs_task && self.current_task().is_none() {
+            self.message = NEEDS_TASK.to_string();
+            return;
+        }
+        self.message.clear();
+        self.mode = Mode::Input {
+            prompt,
+            input: Input::new(text),
+        };
+    }
+
+    /// Returns the input line while it is open.
+    pub fn input_mut(&mut self) -> Option<&mut Input> {
+        match &mut self.mode {
+            Mode::Input { input, .. } => Some(input),
+            _ => None,
+        }
+    }
+
+    /// Closes the input line or the question without an action.
+    pub fn cancel(&mut self) {
+        self.mode = Mode::Normal;
+        self.message.clear();
+    }
+
+    /// Closes the input line and does the action with its text. An empty
+    /// line does nothing, except that an empty filter shows every row.
+    pub fn submit<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        let Mode::Input { prompt, input } = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return Ok(());
         };
-        // Keep the vault in memory as it is if the change fails.
-        let mut changed = self.vault.clone();
-        if let Err(error) = changed.complete(&kind, index, self.today) {
-            self.message = error.to_string();
+        let text = input.value().trim().to_string();
+        if prompt == Prompt::Filter {
+            self.filter = text;
+            self.refresh();
             return Ok(());
         }
-        changed.save(storage)?;
-        self.vault = changed;
-        self.message = format!("completed {}", task_ref(&kind, index));
-        self.refresh();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let today = self.today;
+        match prompt {
+            Prompt::Add => {
+                let kind = ListKind::Inbox;
+                self.change(storage, |vault| {
+                    vault.add(&kind, &text, Some(today), Position::Bottom)?;
+                    let index = vault.list(&kind).file().len().saturating_sub(1);
+                    Ok(format!("added {}", task_ref(&kind, index)))
+                })?;
+            }
+            Prompt::Edit => {
+                let Some((kind, index)) = self.current_task() else {
+                    return Ok(());
+                };
+                self.change(storage, |vault| {
+                    let replacement = Task::new(&text)?;
+                    if replacement.is_blank() {
+                        return Err(cairn_core::Error::Invalid("a task needs some text".into()));
+                    }
+                    vault.edit(&kind, index, |task| {
+                        *task = replacement;
+                        Ok(())
+                    })?;
+                    Ok(format!("edited {}", task_ref(&kind, index)))
+                })?;
+            }
+            Prompt::Tag | Prompt::Untag => {
+                let Some((kind, index)) = self.current_task() else {
+                    return Ok(());
+                };
+                let word: fn(&mut Task, &str) -> cairn_core::Result<()> = if prompt == Prompt::Tag {
+                    add_word
+                } else {
+                    remove_word
+                };
+                self.change(storage, |vault| {
+                    vault.edit(&kind, index, |task| {
+                        text.split_whitespace()
+                            .try_for_each(|item| word(task, item))
+                    })?;
+                    Ok(format!("changed {}", task_ref(&kind, index)))
+                })?;
+            }
+            Prompt::Filter => {}
+        }
         Ok(())
+    }
+
+    /// Removes the filter. Returns false if no filter was set.
+    pub fn clear_filter(&mut self) -> bool {
+        if self.filter.is_empty() {
+            return false;
+        }
+        self.filter.clear();
+        self.message.clear();
+        self.refresh();
+        true
+    }
+
+    /// Completes the selected task and writes the change.
+    pub fn complete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        let Some((kind, index)) = self.current_task() else {
+            self.message = NEEDS_TASK.to_string();
+            return Ok(());
+        };
+        let today = self.today;
+        self.change(storage, |vault| {
+            vault.complete(&kind, index, today)?;
+            Ok(format!("completed {}", task_ref(&kind, index)))
+        })?;
+        Ok(())
+    }
+
+    /// Asks for a yes or a no before the selected task is deleted.
+    pub fn ask_delete(&mut self) {
+        match self.current_task() {
+            Some((kind, index)) => {
+                self.message.clear();
+                self.mode = Mode::ConfirmDelete(kind, index);
+            }
+            None => self.message = NEEDS_TASK.to_string(),
+        }
+    }
+
+    /// Deletes the task that [`App::ask_delete`] asked about.
+    pub fn confirm_delete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        let Mode::ConfirmDelete(kind, index) = std::mem::replace(&mut self.mode, Mode::Normal)
+        else {
+            return Ok(());
+        };
+        self.change(storage, |vault| {
+            let removed = vault.remove(&kind, index)?;
+            Ok(format!("deleted  {}", removed.body().trim()))
+        })?;
+        Ok(())
+    }
+
+    /// Moves the selected task in its file to the place of the row above
+    /// it, for -1, or of the row below it, for 1. The selection follows the
+    /// task.
+    pub fn move_task<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        delta: isize,
+    ) -> CliResult<()> {
+        let Some((kind, index)) = self.current_task() else {
+            self.message = NEEDS_TASK.to_string();
+            return Ok(());
+        };
+        if self.tab == Tab::Agenda {
+            self.message = "the agenda is in the order of the due dates".to_string();
+            return Ok(());
+        }
+        let neighbour = self
+            .selected()
+            .checked_add_signed(delta)
+            .and_then(|position| self.rows.get(position));
+        let Some(Row {
+            kind: RowKind::Task(other_kind, other),
+            ..
+        }) = neighbour
+        else {
+            // The task is at the end of the list.
+            return Ok(());
+        };
+        let (other_kind, other) = (*other_kind, *other);
+        if other_kind != kind {
+            self.message =
+                "the next row is in another list. Use m to move an inbox task.".to_string();
+            return Ok(());
+        }
+        let moved = self.change(storage, |vault| {
+            vault.reorder(&kind, index, other)?;
+            Ok(format!("moved to {}", task_ref(&kind, other)))
+        })?;
+        if moved {
+            self.select_task(&kind, other);
+        }
+        Ok(())
+    }
+
+    /// Moves the selected task from the inbox to the end of the todo list.
+    pub fn move_to_todo<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        let Some((kind, index)) = self.current_task() else {
+            self.message = NEEDS_TASK.to_string();
+            return Ok(());
+        };
+        if kind != ListKind::Inbox {
+            self.message = "only an inbox task moves to the todo list".to_string();
+            return Ok(());
+        }
+        self.change(storage, |vault| {
+            let to = ListKind::Todo;
+            vault.move_to(&kind, index, &to, Position::Bottom)?;
+            let placed = vault.list(&to).file().len().saturating_sub(1);
+            Ok(format!("moved to {}", task_ref(&to, placed)))
+        })?;
+        Ok(())
+    }
+
+    /// Applies a change to the lists and writes it. `edit` returns the
+    /// message for the status line. Returns true if the change was written.
+    ///
+    /// The interface holds the lists in memory, and another program can
+    /// change a file in the meantime. A write of the lists in memory would
+    /// then remove the lines of the other program. So this function reads
+    /// the files first, and it does not write if they differ from the lists
+    /// in memory.
+    fn change<S, F>(&mut self, storage: &mut S, edit: F) -> CliResult<bool>
+    where
+        S: Storage + ?Sized,
+        F: FnOnce(&mut Vault) -> cairn_core::Result<String>,
+    {
+        let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+        if on_disk != self.vault {
+            self.vault = on_disk;
+            self.refresh();
+            self.message = CHANGED_ON_DISK.to_string();
+            return Ok(false);
+        }
+        // Keep the lists in memory as they are if the change fails.
+        let mut changed = self.vault.clone();
+        match edit(&mut changed) {
+            Ok(message) => {
+                changed.save(storage)?;
+                self.vault = changed;
+                self.message = message;
+                self.refresh();
+                Ok(true)
+            }
+            Err(error) => {
+                self.message = error.to_string();
+                Ok(false)
+            }
+        }
+    }
+
+    /// Selects the row of a task, if the tab shows the task.
+    fn select_task(&mut self, kind: &ListKind, index: usize) {
+        let wanted = RowKind::Task(*kind, index);
+        if let Some(position) = self.rows.iter().position(|row| row.kind == wanted) {
+            self.select(position);
+        }
+    }
+
+    /// Returns true if a row matches the filter. A task matches as it does
+    /// for `cairn task list`. Another row matches if its line contains
+    /// every word of the filter.
+    fn matches_filter(&self, filter: &Filter, row: &Row) -> bool {
+        if let RowKind::Task(kind, index) = &row.kind {
+            if let Some(task) = self.vault.list(kind).file().get(*index) {
+                let entry = Entry {
+                    list: kind,
+                    index: *index,
+                    task,
+                };
+                return filter.matches(&entry, &self.vault.rules().tags);
+            }
+        }
+        let line = row.text.to_lowercase();
+        self.filter
+            .split_whitespace()
+            .all(|word| line.contains(&word.to_lowercase()))
     }
 
     /// Returns the lines of the details pane for the selected row.
@@ -214,7 +559,7 @@ impl App {
 
     /// Builds the rows of the tab again and keeps the selection in range.
     fn refresh(&mut self) {
-        self.rows = match self.tab {
+        let mut rows = match self.tab {
             Tab::Inbox => task_rows(&self.vault.entries_in(&ListKind::Inbox)),
             Tab::Next => task_rows(&self.vault.next_actions(self.today)),
             Tab::All => {
@@ -240,6 +585,14 @@ impl App {
                 })
                 .collect(),
         };
+        if !self.filter.is_empty() {
+            let mut filter = Filter::from_query(&self.filter);
+            // The tab decides if it shows completed tasks. The filter only
+            // selects by the words.
+            filter.show = Show::All;
+            rows.retain(|row| self.matches_filter(&filter, row));
+        }
+        self.rows = rows;
         let selected = self.selected();
         self.select(selected);
     }
@@ -550,8 +903,191 @@ mod tests {
         // A row that is not a task changes nothing.
         app.set_tab(Tab::Notes);
         app.complete(&mut storage).unwrap();
-        assert_eq!(app.message, "select a task to complete it");
+        assert_eq!(app.message, NEEDS_TASK);
         assert_eq!(storage.read("todo.txt").unwrap().unwrap(), text);
+    }
+
+    /// Opens the input line for a question, types a text, and presses
+    /// Enter.
+    fn answer(app: &mut App, storage: &mut MemoryStorage, prompt: Prompt, text: &str) {
+        app.ask(prompt);
+        *app.input_mut().expect("the input line is open") = Input::new(text.to_string());
+        app.submit(storage).unwrap();
+    }
+
+    fn todo(storage: &MemoryStorage) -> String {
+        storage.read("todo.txt").unwrap().unwrap()
+    }
+
+    #[test]
+    fn adds_a_task_to_the_inbox() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        answer(&mut app, &mut storage, Prompt::Add, "Buy grout +kitchen");
+        assert_eq!(app.message, "added inbox:3");
+        assert!(matches!(app.mode(), Mode::Normal));
+        assert_eq!(
+            storage.read("inbox.txt").unwrap().unwrap(),
+            "An idea\nAnother idea\n2026-11-27 Buy grout +kitchen\n"
+        );
+
+        // An empty line adds nothing.
+        answer(&mut app, &mut storage, Prompt::Add, "   ");
+        assert_eq!(
+            storage.read("inbox.txt").unwrap().unwrap().lines().count(),
+            3
+        );
+    }
+
+    #[test]
+    fn edits_the_line_of_the_selected_task() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.ask(Prompt::Edit);
+        // The input line starts with the line of the file.
+        assert_eq!(
+            app.input_mut().unwrap().value(),
+            "(A) Call Bob @phone due:2026-11-28"
+        );
+        app.cancel();
+        answer(&mut app, &mut storage, Prompt::Edit, "(B) Call Bob at noon");
+        assert_eq!(app.message, "edited todo:1");
+        assert!(todo(&storage).starts_with("(B) Call Bob at noon\nOrder tiles"));
+    }
+
+    #[test]
+    fn tags_and_untags_the_selected_task() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        answer(
+            &mut app,
+            &mut storage,
+            Prompt::Tag,
+            "@errand due:2026-12-01",
+        );
+        let text = todo(&storage);
+        let line = text.lines().next().unwrap();
+        assert!(line.contains("@errand"), "{line}");
+        assert!(line.contains("due:2026-12-01"), "{line}");
+        assert!(!line.contains("due:2026-11-28"), "{line}");
+
+        answer(&mut app, &mut storage, Prompt::Untag, "@phone due");
+        let text = todo(&storage);
+        let line = text.lines().next().unwrap();
+        assert!(!line.contains("@phone"), "{line}");
+        assert!(!line.contains("due:"), "{line}");
+        assert!(line.contains("@errand"), "{line}");
+
+        // A word that is not a project, a context, or a tag changes nothing.
+        answer(&mut app, &mut storage, Prompt::Tag, "plain");
+        assert!(app.message.contains("plain"), "{}", app.message);
+        assert_eq!(todo(&storage), text);
+
+        // A question about a task needs a task.
+        app.set_tab(Tab::Notes);
+        app.ask(Prompt::Tag);
+        assert!(matches!(app.mode(), Mode::Normal));
+        assert_eq!(app.message, NEEDS_TASK);
+    }
+
+    #[test]
+    fn deletes_a_task_only_after_a_yes() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        let before = todo(&storage);
+        app.ask_delete();
+        assert!(matches!(app.mode(), Mode::ConfirmDelete(ListKind::Todo, 0)));
+        app.cancel();
+        assert_eq!(todo(&storage), before);
+
+        app.ask_delete();
+        app.confirm_delete(&mut storage).unwrap();
+        assert_eq!(app.message, "deleted  Call Bob @phone due:2026-11-28");
+        assert!(todo(&storage).starts_with("Order tiles"));
+        assert_eq!(todo(&storage).lines().count(), 3);
+    }
+
+    #[test]
+    fn moves_a_task_in_its_file_and_from_the_inbox() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The All tab shows the two inbox tasks and then the todo tasks.
+        app.set_tab(Tab::All);
+        app.select(2);
+        app.move_task(&mut storage, -1).unwrap();
+        assert!(app.message.contains("another list"), "{}", app.message);
+
+        app.move_task(&mut storage, 1).unwrap();
+        assert_eq!(app.message, "moved to todo:2");
+        assert!(todo(&storage).starts_with("Order tiles +kitchen note:202611271030\n(A) Call Bob"));
+        // The selection follows the task.
+        assert_eq!(app.selected(), 3);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+
+        // The agenda keeps its order.
+        app.set_tab(Tab::Agenda);
+        let before = todo(&storage);
+        app.move_task(&mut storage, 1).unwrap();
+        assert_eq!(todo(&storage), before);
+
+        app.set_tab(Tab::Inbox);
+        app.move_to_todo(&mut storage).unwrap();
+        assert_eq!(app.message, "moved to todo:5");
+        assert_eq!(
+            storage.read("inbox.txt").unwrap().unwrap(),
+            "Another idea\n"
+        );
+        assert!(todo(&storage).ends_with("\nAn idea\n"));
+    }
+
+    #[test]
+    fn the_filter_selects_rows_in_every_tab() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        answer(&mut app, &mut storage, Prompt::Filter, "+kitchen");
+        assert_eq!(app.filter(), "+kitchen");
+        assert_eq!(
+            texts(&app),
+            vec!["todo:2  Order tiles +kitchen note:202611271030"]
+        );
+        app.set_tab(Tab::All);
+        assert_eq!(app.rows().len(), 2);
+
+        // A row that is not a task matches by the words of its line.
+        answer(&mut app, &mut storage, Prompt::Filter, "GROUT");
+        app.set_tab(Tab::Notes);
+        assert_eq!(texts(&app), vec!["grout  Grout"]);
+
+        assert!(app.clear_filter());
+        assert_eq!(app.rows().len(), 2);
+        assert!(!app.clear_filter());
+    }
+
+    #[test]
+    fn a_change_from_another_program_stops_the_write() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        storage.write("todo.txt", "Task from a phone\n").unwrap();
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, CHANGED_ON_DISK);
+        assert_eq!(todo(&storage), "Task from a phone\n");
+        assert_eq!(texts(&app), vec!["todo:1  Task from a phone"]);
+
+        // The second try works on the lists as they are now.
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, "completed todo:1");
+        assert_eq!(todo(&storage), "x 2026-11-27 Task from a phone\n");
+    }
+
+    #[test]
+    fn the_timer_gets_the_body_of_the_selected_task() {
+        let mut app = app();
+        assert_eq!(
+            app.current_task_text().as_deref(),
+            Some("Call Bob @phone due:2026-11-28")
+        );
+        app.set_tab(Tab::Projects);
+        assert_eq!(app.current_task_text(), None);
     }
 
     #[test]

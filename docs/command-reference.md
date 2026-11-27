@@ -350,9 +350,28 @@ Next tab.
 | `1` to `6` | Opens the tab with that number |
 | Tab, `l`, Right | Opens the tab at the right |
 | Shift+Tab, `h`, Left | Opens the tab at the left |
+| `a` | Asks for the text of a new task and adds it to the inbox |
+| `e` | Asks for the new line of the selected task |
+| `t` | Asks for words to add to the selected task: `+project`, `@context`, or `key:value` |
+| `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
+| `d` | Deletes the selected task after you press `y` |
+| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it |
+| `m` | Moves the selected task from the inbox to the end of the todo list |
+| `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
+| `p` | Starts a work session on the selected task |
+| `b` | Starts a break |
+| `P` | Stops the timer |
 | `r` | Reads the vault again |
-| `q`, Esc | Quits |
+| Esc | Removes the filter. Quits if no filter is set. |
+| `q` | Quits |
+
+While the bottom row asks for text, Enter accepts the text and Esc cancels.
+The arrow keys, Home, End, Backspace, and Delete edit the text.
+
+Before the interface writes a change, it reads the todo files again. If
+another program changed a file, the interface does not write. It shows the
+new lists and a message, and you do the action again.
 
 | Mouse | Action |
 |---|---|
@@ -370,6 +389,6 @@ While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
-The interface does not yet add, edit, tag, move, or delete a task, and it
-does not start a timer. Use the `cairn task` and `cairn pomo` commands for
-those actions, then press `r`.
+The interface does not yet create or open a note, reopen a completed task,
+or archive the completed tasks. Use the `cairn note` and `cairn task`
+commands for those actions, then press `r`.

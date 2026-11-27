@@ -10,21 +10,22 @@ mod state;
 mod view;
 
 use std::io;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, MouseButton,
-    MouseEvent, MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 use ratatui::DefaultTerminal;
+use tui_input::backend::crossterm::EventHandler;
 
-use crate::app::{CliResult, Ctx};
+use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
 
-use self::state::{App, Tab};
+use self::state::{App, Mode, Prompt, Tab};
 use self::view::Areas;
 
 /// The longest time without a new drawing of the screen. The pomodoro timer
@@ -32,6 +33,8 @@ use self::view::Areas;
 const TICK: Duration = Duration::from_millis(500);
 /// The number of rows that one step of the mouse wheel moves the selection.
 const WHEEL_ROWS: isize = 3;
+/// The text between two lines of a timer command in the status line.
+const LINE_SEPARATOR: &str = "  ";
 
 /// Runs the interface until the person quits.
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
@@ -54,7 +57,13 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut list_state = ListState::default();
     while !app.quit {
-        let timer = pomo::summary(&ctx.state_dir, now());
+        // The interface stays open, so it reads the clock for each drawing.
+        // The date can change, and the timer needs the current time.
+        if let Some(clock) = Clock::read() {
+            ctx.set_clock(clock);
+            app.set_today(clock.today);
+        }
+        let timer = pomo::summary(&ctx.state_dir, ctx.now);
         terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
         // Wait for an event, and draw again after a tick so that the timer
         // counts down.
@@ -64,8 +73,10 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         match event::read()? {
             // A terminal can report the release of a key too. Act only on
             // the press.
-            Event::Key(key) if key.kind == KeyEventKind::Press => on_key(key.code, app, ctx)?,
-            Event::Mouse(mouse) => {
+            Event::Key(key) if key.kind == KeyEventKind::Press => on_key(key, app, ctx)?,
+            // The mouse does nothing while the input line or a question is
+            // open.
+            Event::Mouse(mouse) if matches!(app.mode(), Mode::Normal) => {
                 let size = terminal.size()?;
                 let areas = Areas::new(Rect::new(0, 0, size.width, size.height));
                 on_mouse(mouse, &areas, list_state.offset(), app);
@@ -76,25 +87,65 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
     Ok(())
 }
 
-/// Returns the current time in seconds after 1970-01-01 00:00 UTC. The
-/// interface stays open, so it reads the clock for each drawing.
-fn now() -> i64 {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    i64::try_from(seconds).unwrap_or(i64::MAX)
-}
-
-fn on_key(key: KeyCode, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    match key {
-        KeyCode::Char('q') | KeyCode::Esc => app.quit = true,
+fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
+    if matches!(app.mode(), Mode::Input { .. }) {
+        match key.code {
+            KeyCode::Enter => app.submit(&mut ctx.storage)?,
+            KeyCode::Esc => app.cancel(),
+            // The input line handles the characters, the arrow keys,
+            // Backspace, Delete, Home, End, and the Ctrl keys of a shell.
+            _ => {
+                if let Some(input) = app.input_mut() {
+                    input.handle_event(&Event::Key(key));
+                }
+            }
+        }
+        return Ok(());
+    }
+    if matches!(app.mode(), Mode::ConfirmDelete(..)) {
+        match key.code {
+            KeyCode::Char('y') => app.confirm_delete(&mut ctx.storage)?,
+            _ => app.cancel(),
+        }
+        return Ok(());
+    }
+    match key.code {
+        KeyCode::Char('q') => app.quit = true,
+        // Esc removes the filter first, and quits when no filter is set.
+        KeyCode::Esc => {
+            if !app.clear_filter() {
+                app.quit = true;
+            }
+        }
         KeyCode::Char('j') | KeyCode::Down => app.move_by(1),
         KeyCode::Char('k') | KeyCode::Up => app.move_by(-1),
         KeyCode::Char('g') | KeyCode::Home => app.select_first(),
         KeyCode::Char('G') | KeyCode::End => app.select_last(),
         KeyCode::Tab | KeyCode::Char('l') | KeyCode::Right => app.next_tab(),
         KeyCode::BackTab | KeyCode::Char('h') | KeyCode::Left => app.previous_tab(),
+        KeyCode::Char('a') => app.ask(Prompt::Add),
+        KeyCode::Char('e') => app.ask(Prompt::Edit),
+        KeyCode::Char('t') => app.ask(Prompt::Tag),
+        KeyCode::Char('T') => app.ask(Prompt::Untag),
+        KeyCode::Char('/') => app.ask(Prompt::Filter),
         KeyCode::Char('x') => app.complete(&mut ctx.storage)?,
+        KeyCode::Char('d') => app.ask_delete(),
+        KeyCode::Char('J') => app.move_task(&mut ctx.storage, 1)?,
+        KeyCode::Char('K') => app.move_task(&mut ctx.storage, -1)?,
+        KeyCode::Char('m') => app.move_to_todo(&mut ctx.storage)?,
+        KeyCode::Char('p') => {
+            let task = app.current_task_text();
+            let result = pomo::start_work(ctx, task.as_deref(), None);
+            show_timer_result(app, result);
+        }
+        KeyCode::Char('b') => {
+            let result = pomo::start_break(ctx, false, None);
+            show_timer_result(app, result);
+        }
+        KeyCode::Char('P') => {
+            let result = pomo::stop(ctx);
+            show_timer_result(app, result);
+        }
         KeyCode::Char('r') => app.reload(&ctx.storage)?,
         KeyCode::Char(digit) => {
             if let Some(tab) = tab_for_digit(digit) {
@@ -104,6 +155,16 @@ fn on_key(key: KeyCode, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// Shows the lines of a timer command in the status line. An error, for
+/// example a timer that still runs, is a message and does not close the
+/// interface.
+fn show_timer_result(app: &mut App, result: CliResult<Vec<String>>) {
+    app.message = match result {
+        Ok(lines) => lines.join(LINE_SEPARATOR),
+        Err(error) => error.to_string(),
+    };
 }
 
 /// Returns the tab for a number key. The key `1` is the first tab.

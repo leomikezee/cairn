@@ -14,12 +14,11 @@ mod tui;
 
 use std::io;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use cairn_core::{Date, DirStorage};
+use cairn_core::DirStorage;
 use clap::Parser;
 
-use crate::app::{fail, CliResult, Ctx};
+use crate::app::{fail, CliResult, Clock, Ctx};
 use crate::cli::{Cli, Command};
 
 /// The environment variables that name the editor, in the order of use.
@@ -48,28 +47,20 @@ fn run(cli: Cli) -> CliResult<()> {
         command => {
             let config = config::load_config()?;
             let vault = config::resolve_vault(cli.vault, &config)?;
-            let now = jiff::ZonedDateTime::now();
-            let Some(today) =
-                Date::new(i32::from(now.year()), now.month() as u32, now.day() as u32)
-            else {
+            let Some(clock) = Clock::read() else {
                 return fail("the system clock has a date that Cairn does not support");
             };
             let Some(state_dir) = config::state_dir() else {
                 return fail("this platform has no folder for the state of Cairn");
             };
-            // A clock before 1970 gives 0. The timer then only shows a
-            // wrong time, and no command fails.
-            let seconds = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs());
             let mut ctx = Ctx {
                 storage: DirStorage::new(vault),
-                today,
-                hour: now.hour() as u32,
-                minute: now.minute() as u32,
+                today: clock.today,
+                hour: clock.hour,
+                minute: clock.minute,
                 editor: editor(),
                 rules: config.rules(),
-                now: i64::try_from(seconds).unwrap_or(i64::MAX),
+                now: clock.now,
                 state_dir,
                 lengths: config.lengths(),
                 on_finish: config.on_finish(),
