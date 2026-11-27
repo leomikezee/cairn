@@ -327,19 +327,75 @@ Next tab.
 
 | Part of the screen | Contents |
 |---|---|
-| Top row | The tabs: Inbox, Next, All, Agenda, Projects, Notes, and Review |
+| Top row | The tabs: Inbox, Next, Agenda, Projects, Notes, and Review |
 | Left | The list of the tab |
 | Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list. |
-| Bottom row | The pomodoro timer, and the keys or a message about the last action |
+| Bottom rows | The first row has the pomodoro timer, the filter, and a message about the last action. The rows below it have every key that works now. |
+
+Each pane has a border with a title. The title of the list has the name of
+the tab and the number of its tasks, notes, or projects. The number does
+not count the titles in a list, such as the name of a day.
+
+### The details pane
+
+The details pane shows the selected row of the list. You can give it the
+focus and work in it. The border of the pane that has the focus is bold.
+
+| The list shows | The details pane has these rows to select |
+|---|---|
+| A task | Each project of the task, and the note of the task |
+| A project | Each open task of the project, and each note of the project |
+| A note | Each note that the note links to, each note that links to it, each project of the note, and each open task that refers to the note |
+| A folder | Each folder and each note in the folder |
+| A day of a grid | Each task that is due or was completed on the day, and the journal note |
+
+| Key | Action |
+|---|---|
+| Enter, `o` | Gives the focus to the details pane. In a grid of days, only `o` does, because Enter opens the day. |
+| `j`, `k`, `g`, `G` | Move the selection in the pane that has the focus. In the details pane, the selection steps over the lines that are not tasks, notes, folders, or projects. |
+| `e`, `t`, `T`, `x`, `d`, `p` | Work on the selected task of the details pane, as in a list |
+| Enter | In the details pane, goes to the selected note or folder in the Notes tab, or to the selected project in the Projects tab |
+| `o`, `h`, Left, Backspace, Esc | Gives the focus back to the list |
+
+With the mouse, a click on a row of the details pane selects it, and a
+second click on it does the action of Enter.
+
+The details pane does not wrap a long line. It cuts the line at the border.
+
+### The preview of a note
+
+While the list shows a note, the place of the details pane has two panes,
+one above the other.
+
+| Pane | Contents |
+|---|---|
+| Preview | The title, the type, the tags, and the text of the note. A long line goes on in the next row. |
+| Related | The things that belong to the note. This pane is the details pane, so you can give it the focus and work in it. |
+
+These things belong to a note:
+
+- The notes that the note links to, and the notes that link to it.
+- The open tasks that refer to the note with a `note:` tag.
+- The projects of those tasks, and each project whose name is a tag of
+  the note.
+
+The bottom rows are the one place for the keys. They show only the keys
+that can do something now. For example, the keys for a task show only
+while a task is selected, and the key that opens a folder shows only on a
+folder. The keys change with the tab, the view of the Agenda tab, the pane
+that has the focus, the selected row, and an open question. They take at
+most 4 rows.
+
+The inbox, the next actions, and the review together show every open task.
+The review shows the tasks that the next actions hide.
 
 | Tab | Rows |
 |---|---|
 | Inbox | The tasks in the inbox |
 | Next | The next actions, as `cairn task next` shows them |
-| All | The open tasks in the inbox and in the todo list |
-| Agenda | The open tasks that are due within 30 days, and the overdue tasks |
-| Projects | Each project with its number of open tasks and next actions |
-| Notes | The id and the title of each note |
+| Agenda | The tasks by their due dates, in five views: a schedule, a day, a week, a month, and a year. See [the views of the Agenda tab](#the-views-of-the-agenda-tab). |
+| Projects | Each project with its number of open tasks and next actions. The details pane shows the open tasks of the project and its notes. A note belongs to a project if it has a tag with the name of the project, or if an open task of the project refers to it with a `note:` tag. |
+| Notes | The folders and the notes of one folder. With a filter, the id and the title of each note that matches, from every folder. |
 | Review | The lists of `cairn task review`: a title with a count for each group, and the tasks or the projects of the group below it. The keys for a task work on a task row. |
 
 | Key | Action |
@@ -348,16 +404,16 @@ Next tab.
 | `k`, Up | Selects the previous row |
 | `g`, Home | Selects the first row |
 | `G`, End | Selects the last row |
-| `1` to `7` | Opens the tab with that number |
-| Tab, `l`, Right | Opens the tab at the right |
-| Shift+Tab, `h`, Left | Opens the tab at the left |
+| `1` to `6` | Opens the tab with that number |
+| Tab | Opens the tab at the right |
+| Shift+Tab | Opens the tab at the left |
 | `a` | Asks for the text of a new task and adds it to the inbox |
 | `e` | Asks for the new line of the selected task |
 | `t` | Asks for words to add to the selected task: `+project`, `@context`, or `key:value` |
 | `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
 | `d` | Deletes the selected task after you press `y` |
-| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Does not work in the Agenda tab and the Review tab, which are not in the order of the file. |
+| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
@@ -366,6 +422,96 @@ Next tab.
 | `r` | Reads the vault again. The interface also does this by itself. |
 | Esc | Removes the filter. Quits if no filter is set. |
 | `q` | Quits |
+
+### The folders of the Notes tab
+
+Cairn does not prescribe how you file your notes. A note can be in any
+folder below `notes/` and `journal/`, and the Notes tab shows the folders
+as they are. A wide terminal shows three columns.
+
+| Column | Contents |
+|---|---|
+| First | The folder above, with the shown folder in bold. Empty in the vault folder. |
+| Second | The folders and then the notes of the shown folder. A folder shows the number of notes in it and below it. |
+| Third | The preview of the selected note, or the contents of the selected folder |
+
+A terminal with fewer than 80 columns shows only the second column. A
+folder without notes does not appear.
+
+| Key | Action |
+|---|---|
+| `l`, Right, Enter | Opens the selected folder |
+| `h`, Left, Backspace | Goes to the folder above |
+
+A click on the selected folder opens it, and a click on the first column
+goes to the folder above.
+
+### The views of the Agenda tab
+
+The Agenda tab has five views. A bar below the tabs shows their names, and
+the tab opens with the schedule.
+
+| View | Contents |
+|---|---|
+| Schedule | The list of the open tasks that are due within 30 days, and the overdue tasks, in the order of the dates |
+| Day | For the selected day: the tasks that are due, the tasks that were completed on that day, the journal note, and the pomodoro sessions |
+| Week | The same for each day of the week of the selected day, from Monday to Sunday |
+| Month | A grid of the days of the month of the selected day |
+| Year | A grid of the days of each month of the year of the selected day |
+
+The views show only the journal note of a day, `journal/YYYY-MM-DD.md`,
+if it exists. They do not show other notes.
+
+In the schedule, the day view, and the week view, each task is a row, and
+the keys for a task work on it: `x`, `e`, `t`, `T`, `d`, `p`. The day view
+and the week view open with the first task selected. A journal note is a
+row too, and the details pane shows the note.
+
+The month view and the year view are grids of days. They have no task
+rows in the grid. To work on the tasks of a day, select the day and press
+`o`. The details pane then has the focus, and its tasks are rows. You can
+also press Enter until the day view opens.
+
+| Key | Action |
+|---|---|
+| `v`, `V` | Opens the next view, or the view before |
+| `[`, `]` | Goes one step earlier or later. A step is a day in the day view, a week in the week view, a month in the month view, and a year in the year view. |
+| `h`, `l`, Left, Right | In the day view and the week view, the same as `[` and `]`. In a grid, selects the day before or the next day. |
+| `j`, `k`, Down, Up | In a grid, selects the day one week later or one week before. In the other views, selects the next row or the previous row. |
+| `.` | Selects today |
+| Enter | In a grid, opens the view with more detail: the month from the year, and the day from the month |
+| Backspace | Opens the view with less detail: the month from the day or the week, and the year from the month |
+
+| Mouse | Action |
+|---|---|
+| A click on the name of a view | Opens the view |
+| A click on a day of a grid | Selects the day |
+| A click on the selected day of a grid | Opens the view with more detail |
+| The wheel in a grid | Goes one month or one year earlier or later |
+
+A grid takes 65 percent of the width, and the details pane shows the
+selected day. In a grid, the selected day is reversed, today is bold, and
+a dot follows each day that has something. The week starts on Monday.
+
+The month grid grows with the terminal. When a day can be 12 columns wide
+and 2 rows high, which needs a terminal of about 130 columns and 17 rows,
+the grid shows the contents of each day:
+
+- The first line is the number of tasks that are due, such as `2 tasks`.
+  The grid does not show the texts of the tasks. The details pane and the
+  day view show them.
+- The next line is the number of tasks that were completed on the day,
+  such as `2 done`.
+- The next line has the projects of the tasks of both lines, such as
+  `+garden +kitchen`. Each project shows once.
+- A line that starts with `#` is the journal note.
+- The last line is the number of pomodoro work sessions that ran to their
+  end, such as `4 pomodoros`. A break does not count.
+- If a day has more lines than rows, its last row shows how many lines do
+  not fit.
+
+The year grid shows up to 4 months in a row. If the 12 months do not fit,
+the grid scrolls to the month of the selected day.
 
 While the bottom row asks for text, Enter accepts the text and Esc cancels.
 The arrow keys, Home, End, Backspace, and Delete edit the text.
@@ -383,6 +529,11 @@ new lists and a message, and you do the action again.
 | A click on a tab name | Opens the tab |
 | A click on a row | Selects the row |
 | The wheel | Moves the selection by 3 rows |
+| A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. |
+
+The lists, the grids of the Agenda tab, and the columns of the Notes tab
+each keep their own lines. The interface does not store the lines, so they
+are at their first places again when it starts.
 
 The `[tui]` table of the config file has one setting.
 

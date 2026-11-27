@@ -66,10 +66,17 @@ are complete:
   and move a task.
 - The input line and the filter.
 - The keys to start and stop the timer.
-- The mouse for tabs, rows, and the wheel.
+- The mouse for tabs, rows, days, and the wheel.
 - The review tab. The review is in `cairn-core`, and `cairn task review`
   and the review tab both use it.
 - The watcher that reloads the vault when another program changes a file.
+- The folders of the Notes tab in three columns.
+- The five views of the Agenda tab.
+- The drag of the line between two panes.
+- The borders of the panes, and the bottom rows with every key.
+- The notes of a project in the Projects tab.
+- A details pane that takes the focus, with rows that the keys work on.
+- A preview of a note above the things that belong to the note.
 
 A click on a key in the status line, the drag that moves a task, and the
 look of the interface are not started.
@@ -79,12 +86,22 @@ look of the interface are not started.
   `break`, `status`, `stop`, `wait`, and `log`. `cairn pomo wait` runs a
   command from the config file when a session ends, for a notification.
 - A full-screen interface that uses the `ratatui` crate, with these parts:
-  - Tabs for the inbox, the next actions, all tasks, the agenda, the
-    projects, the notes, and the review. The interface opens on the next
-    actions.
+  - Tabs for the inbox, the next actions, the agenda, the projects, the
+    notes, and the review. The interface opens on the next actions. Only
+    Tab, Shift+Tab, and the numbers change the tab.
   - A list on the left and the details of the selected item on the right.
     A narrow terminal shows only the list.
-  - A status line that shows the pomodoro timer and the main keys.
+  - Three columns in the notes tab: the folder above, the shown folder,
+    and the preview. Cairn does not prescribe how a person files notes, so
+    the tab shows the folders as they are.
+  - Five views in the agenda tab: a schedule, a day, a week, a month,
+    and a year. The schedule is a list and is the default. The day and
+    the week show the due tasks, the journal note, and the pomodoro
+    sessions, and the keys for a task work there. The month and the year
+    are grids of days, and the month grid grows with the terminal.
+  - Bottom rows that show the pomodoro timer and every key that works
+    in the tab.
+  - A border with a title around each pane.
   - Keys in the style of vim, `j` and `k`, and the arrow keys. You can add,
     complete, edit, tag, move, and delete a task, and start a timer on it.
   - The mouse: a click selects a tab, a task, a note, or a key in the

@@ -2,6 +2,11 @@
 //! the selected row, and the line that a person types. This module does not
 //! draw and does not read keys, so tests can drive it without a terminal.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use cairn_core::note::JOURNAL_DIR;
+use cairn_core::pomodoro::{read_log, Session};
+use cairn_core::storage::{SEPARATOR, VAULT_ROOT};
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
     Date, Entry, Filter, ListKind, Note, NoteIndex, Position, Rules, Show, Storage, Task, Vault,
@@ -11,15 +16,29 @@ use tui_input::Input;
 use crate::app::{task_ref, CliResult};
 use crate::task::{add_word, remove_word};
 
+use super::browse::{self, Item};
+use super::calendar::{long_date, week_start};
+
 /// The character before a tag of a note in the details pane.
 const NOTE_TAG_MARK: char = '#';
 
 /// The number of days after today that the Agenda tab shows.
 const AGENDA_DAYS: i64 = 30;
-/// The number of lines of a note that the details pane shows.
-const PREVIEW_LINES: usize = 12;
+/// The line of the details pane for a note that has no link, no project,
+/// and no task.
+const NOTHING_RELATED: &str = "Nothing belongs to this note.";
 /// The line that starts and ends the front matter of a note.
 const FENCE: &str = "---";
+/// The text before a note, in a day of a large month grid.
+const NOTE_ITEM_MARK: &str = "# ";
+/// The number of days in a week.
+const DAYS_IN_WEEK: i64 = 7;
+/// The number of months in a year.
+const MONTHS_IN_YEAR: i64 = 12;
+/// The text before a line that is below a title in the details pane.
+const DETAIL_INDENT: &str = "  ";
+/// The title above the journal note in the day view.
+const JOURNAL_TITLE: &str = "Journal";
 /// The text before a row that is below a title in the review.
 const REVIEW_INDENT: &str = "  ";
 /// The message when an action needs a task and the selected row is not one.
@@ -74,7 +93,6 @@ pub enum Mode {
 pub enum Tab {
     Inbox,
     Next,
-    All,
     Agenda,
     Projects,
     Notes,
@@ -83,10 +101,9 @@ pub enum Tab {
 
 impl Tab {
     /// The tabs from left to right.
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 6] = [
         Tab::Inbox,
         Tab::Next,
-        Tab::All,
         Tab::Agenda,
         Tab::Projects,
         Tab::Notes,
@@ -97,7 +114,6 @@ impl Tab {
         match self {
             Tab::Inbox => "Inbox",
             Tab::Next => "Next",
-            Tab::All => "All",
             Tab::Agenda => "Agenda",
             Tab::Projects => "Projects",
             Tab::Notes => "Notes",
@@ -108,6 +124,96 @@ impl Tab {
     /// Returns the position of the tab, from 0 at the left.
     pub fn index(self) -> usize {
         Tab::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+}
+
+/// A pane that can have the focus. The keys that move the selection and
+/// the keys for a task work on the pane that has the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The list of the tab.
+    List,
+    /// The details of the selected row of the list.
+    Detail,
+}
+
+/// A line between two panes that a person can drag with the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Divider {
+    /// The line at the left of the details pane.
+    Detail,
+    /// The line at the right of the first column of the Notes tab.
+    Parent,
+}
+
+/// The places of the lines between the panes, in thousandths of the width
+/// of the screen from its left side. A person moves a line with the mouse.
+/// Each kind of layout has its own lines, so a wide month grid does not
+/// change the width of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Splits {
+    /// The right side of the list, in a tab with a list and a details pane.
+    pub list: u16,
+    /// The right side of a grid of days, in the Agenda tab.
+    pub grid: u16,
+    /// The right side of the first column of the Notes tab.
+    pub parent: u16,
+    /// The right side of the second column of the Notes tab.
+    pub folder: u16,
+}
+
+impl Splits {
+    /// The whole width of the screen.
+    pub const WHOLE: u16 = 1000;
+    /// The smallest width of a pane. A line stops here, so that a drag
+    /// cannot close a pane.
+    const MIN_PANE: u16 = 100;
+}
+
+impl Default for Splits {
+    fn default() -> Splits {
+        Splits {
+            list: 550,
+            grid: 650,
+            parent: 200,
+            folder: 500,
+        }
+    }
+}
+
+/// One view of the Agenda tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgendaView {
+    /// The list of the tasks with a due date, in the order of the dates.
+    Schedule,
+    /// The tasks, the journal note, and the pomodoro sessions of one day.
+    Day,
+    /// The same for each day of one week.
+    Week,
+    /// A grid of the days of one month.
+    Month,
+    /// A grid of the days of each month of one year.
+    Year,
+}
+
+impl AgendaView {
+    /// The views in the order of the bar below the tabs.
+    pub const ALL: [AgendaView; 5] = [
+        AgendaView::Schedule,
+        AgendaView::Day,
+        AgendaView::Week,
+        AgendaView::Month,
+        AgendaView::Year,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            AgendaView::Schedule => "Schedule",
+            AgendaView::Day => "Day",
+            AgendaView::Week => "Week",
+            AgendaView::Month => "Month",
+            AgendaView::Year => "Year",
+        }
     }
 }
 
@@ -122,6 +228,8 @@ pub enum RowKind {
     Note(usize),
     /// A title or a count in the review. No action works on it.
     Heading,
+    /// A folder of notes, by its path from the vault folder.
+    Folder(String),
 }
 
 /// One row of the list of a tab.
@@ -143,6 +251,22 @@ pub struct App {
     mode: Mode,
     /// The words that the rows must match. An empty value shows every row.
     filter: String,
+    /// The folder that the Notes tab shows, as a path from the vault folder.
+    folder: String,
+    /// The view of the Agenda tab.
+    view: AgendaView,
+    /// The selected day of the views of the Agenda tab.
+    day: Date,
+    /// The pomodoro log, for the days of the month grid.
+    sessions: Vec<Session>,
+    /// The pane that the keys work on.
+    focus: Focus,
+    /// The selected row of the details pane.
+    detail_selected: usize,
+    /// The places of the lines between the panes.
+    splits: Splits,
+    /// The line that the mouse drags, while a button is down on it.
+    drag: Option<Divider>,
     /// A message for the status line, about the last action.
     pub message: String,
     pub quit: bool,
@@ -160,6 +284,14 @@ impl App {
             rows: Vec::new(),
             mode: Mode::Normal,
             filter: String::new(),
+            folder: VAULT_ROOT.to_string(),
+            view: AgendaView::Schedule,
+            day: today,
+            sessions: read_log(storage)?,
+            focus: Focus::List,
+            detail_selected: 0,
+            splits: Splits::default(),
+            drag: None,
             message: String::new(),
             quit: false,
         };
@@ -172,6 +304,7 @@ impl App {
         let rules = self.vault.rules().clone();
         self.vault = Vault::load(storage)?.with_rules(rules);
         self.notes = NoteIndex::load(storage)?;
+        self.sessions = read_log(storage)?;
         self.refresh();
         self.message = "reloaded".to_string();
         Ok(())
@@ -190,6 +323,9 @@ impl App {
     ) -> CliResult<()> {
         let mut changed = false;
         if lists {
+            // The pomodoro log changes when the interface itself logs a
+            // session, so a new log needs no message.
+            self.sessions = read_log(storage)?;
             let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
             if on_disk != self.vault {
                 self.vault = on_disk;
@@ -239,8 +375,143 @@ impl App {
         self.selected[self.tab.index()]
     }
 
-    pub fn current(&self) -> Option<&Row> {
+    /// Returns the selected row of the pane that has the focus: a row of
+    /// the list, or a row of the details pane. The keys for a task work on
+    /// this row.
+    pub fn current(&self) -> Option<Row> {
+        match self.focus {
+            Focus::List => self.list_row().cloned(),
+            Focus::Detail => self.detail_rows().into_iter().nth(self.detail_selected()),
+        }
+    }
+
+    /// Returns the selected row of the list.
+    fn list_row(&self) -> Option<&Row> {
         self.rows.get(self.selected())
+    }
+
+    /// Returns the pane that has the focus.
+    pub fn focus(&self) -> Focus {
+        self.focus
+    }
+
+    /// Gives the focus to a pane. The details pane takes the focus only if
+    /// it has a row that a key can work on.
+    pub fn set_focus(&mut self, focus: Focus) {
+        self.message.clear();
+        self.focus = focus;
+        self.settle_detail();
+        if focus == Focus::Detail && self.focus != Focus::Detail {
+            self.message = "the details have nothing to select".to_string();
+        }
+    }
+
+    /// Keeps the selection of the details pane on a row that a key can
+    /// work on. A title is not such a row. The selection goes to the
+    /// nearest such row above it, or else below it. If the details have no
+    /// such row, the focus goes back to the list.
+    fn settle_detail(&mut self) {
+        if self.focus != Focus::Detail {
+            return;
+        }
+        let rows = self.detail_rows();
+        let selectable = |index: &usize| {
+            rows.get(*index)
+                .is_some_and(|row| row.kind != RowKind::Heading)
+        };
+        let from = self.detail_selected.min(rows.len().saturating_sub(1));
+        let found = (0..=from)
+            .rev()
+            .find(selectable)
+            .or_else(|| (from..rows.len()).find(selectable));
+        match found {
+            Some(index) => self.detail_selected = index,
+            None => {
+                self.focus = Focus::List;
+                self.detail_selected = 0;
+            }
+        }
+    }
+
+    /// Gives the focus to the other pane.
+    pub fn toggle_focus(&mut self) {
+        self.set_focus(match self.focus {
+            Focus::List => Focus::Detail,
+            Focus::Detail => Focus::List,
+        });
+    }
+
+    /// Returns the position of the selected row of the details pane.
+    pub fn detail_selected(&self) -> usize {
+        let last = self.detail_rows().len().saturating_sub(1);
+        self.detail_selected.min(last)
+    }
+
+    /// Does the action of the Enter key. In the details pane, it goes to
+    /// the selected note, folder, or project. In a grid of days, it opens
+    /// the view with more detail. On a folder, it opens the folder. On
+    /// another row of the list, it gives the focus to the details pane.
+    pub fn enter(&mut self) {
+        if self.focus == Focus::Detail {
+            self.go_to_selected();
+        } else if self.grid_day().is_some() {
+            self.zoom_in();
+        } else if matches!(
+            self.list_row().map(|row| &row.kind),
+            Some(RowKind::Folder(_))
+        ) {
+            self.open_selected();
+        } else {
+            self.set_focus(Focus::Detail);
+        }
+    }
+
+    /// Goes to the thing that the selected row of the details pane shows: a
+    /// note or a folder in the Notes tab, or a project in the Projects tab.
+    /// A task has no other place, so nothing happens on a task.
+    fn go_to_selected(&mut self) {
+        let Some(row) = self.current() else {
+            return;
+        };
+        match row.kind {
+            RowKind::Note(index) => {
+                let Some(note) = self.notes.notes().get(index) else {
+                    return;
+                };
+                let folder = note
+                    .path
+                    .rsplit_once(SEPARATOR)
+                    .map_or(VAULT_ROOT, |(folder, _)| folder)
+                    .to_string();
+                self.show_in_notes(folder, &RowKind::Note(index));
+            }
+            RowKind::Folder(path) => {
+                let above = browse::parent(&path).unwrap_or(VAULT_ROOT).to_string();
+                self.show_in_notes(above, &RowKind::Folder(path));
+            }
+            RowKind::Project(name) => {
+                self.focus = Focus::List;
+                self.filter.clear();
+                self.set_tab(Tab::Projects);
+                let wanted = RowKind::Project(name);
+                if let Some(position) = self.rows.iter().position(|row| row.kind == wanted) {
+                    self.select_list(position);
+                }
+            }
+            RowKind::Task(..) | RowKind::Heading => {}
+        }
+    }
+
+    /// Opens a folder in the Notes tab and selects a row of it. A filter
+    /// would show one list of notes and no folders, so the filter goes.
+    fn show_in_notes(&mut self, folder: String, wanted: &RowKind) {
+        self.focus = Focus::List;
+        self.filter.clear();
+        self.folder = folder;
+        self.set_tab(Tab::Notes);
+        if let Some(position) = self.rows.iter().position(|row| row.kind == *wanted) {
+            self.select_list(position);
+        }
     }
 
     /// Returns the list and the line of the selected task. Returns `None`
@@ -262,6 +533,8 @@ impl App {
 
     pub fn set_tab(&mut self, tab: Tab) {
         self.tab = tab;
+        self.focus = Focus::List;
+        self.detail_selected = 0;
         self.message.clear();
         self.refresh();
     }
@@ -278,17 +551,56 @@ impl App {
         self.set_tab(Tab::ALL[previous]);
     }
 
-    /// Selects a row. A position after the last row selects the last row.
+    /// Selects a row of the pane that has the focus. A position after the
+    /// last row selects the last row.
     pub fn select(&mut self, index: usize) {
-        let last = self.rows.len().saturating_sub(1);
-        self.selected[self.tab.index()] = index.min(last);
+        match self.focus {
+            Focus::List => self.select_list(index),
+            Focus::Detail => {
+                let last = self.detail_rows().len().saturating_sub(1);
+                self.detail_selected = index.min(last);
+                self.settle_detail();
+            }
+        }
     }
 
-    /// Moves the selection down by `delta` rows, or up for a negative
-    /// number. The selection stops at the first row and at the last row.
+    /// Selects a row of the list. The details pane then shows another
+    /// thing, so its selection starts again at the top.
+    fn select_list(&mut self, index: usize) {
+        let last = self.rows.len().saturating_sub(1);
+        self.selected[self.tab.index()] = index.min(last);
+        self.detail_selected = 0;
+    }
+
+    /// Moves the selection of the pane that has the focus down by `delta`
+    /// rows, or up for a negative number. The selection stops at the first
+    /// row and at the last row.
     pub fn move_by(&mut self, delta: isize) {
-        let target = self.selected().saturating_add_signed(delta);
-        self.select(target);
+        if self.focus == Focus::List {
+            let target = self.selected().saturating_add_signed(delta);
+            self.select_list(target);
+            return;
+        }
+        // In the details pane, the selection steps over the titles.
+        let rows = self.detail_rows();
+        let step = delta.signum();
+        let mut left = delta.unsigned_abs();
+        let mut index = self.detail_selected();
+        let mut target = index;
+        while left > 0 {
+            let Some(next) = index
+                .checked_add_signed(step)
+                .filter(|next| *next < rows.len())
+            else {
+                break;
+            };
+            index = next;
+            if rows[index].kind != RowKind::Heading {
+                target = index;
+                left -= 1;
+            }
+        }
+        self.detail_selected = target;
     }
 
     pub fn select_first(&mut self) {
@@ -464,8 +776,12 @@ impl App {
             self.message = NEEDS_TASK.to_string();
             return Ok(());
         };
-        // These tabs do not show the tasks in the order of the file, so a
-        // move by one row has no clear meaning.
+        // The details pane and these tabs do not show the tasks in the
+        // order of the file, so a move by one row has no clear meaning.
+        if self.focus == Focus::Detail {
+            self.message = "move a task in the Inbox tab or the Next tab".to_string();
+            return Ok(());
+        }
         if matches!(self.tab, Tab::Agenda | Tab::Review) {
             self.message = "this tab is not in the order of the file".to_string();
             return Ok(());
@@ -558,7 +874,7 @@ impl App {
     fn select_task(&mut self, kind: &ListKind, index: usize) {
         let wanted = RowKind::Task(*kind, index);
         if let Some(position) = self.rows.iter().position(|row| row.kind == wanted) {
-            self.select(position);
+            self.select_list(position);
         }
     }
 
@@ -586,9 +902,21 @@ impl App {
             .all(|word| line.contains(&word.to_lowercase()))
     }
 
-    /// Returns the lines of the details pane for the selected row.
+    /// Returns the lines of the details pane, as text.
     pub fn detail(&self) -> Vec<String> {
-        match self.current().map(|row| &row.kind) {
+        self.detail_rows().into_iter().map(|row| row.text).collect()
+    }
+
+    /// Returns the rows of the details pane for the selected row of the
+    /// list. A row is a title, or a task, a note, a folder, or a project
+    /// that a person can select and work on.
+    pub fn detail_rows(&self) -> Vec<Row> {
+        // A grid has no selected row. Its details pane shows the selected
+        // day.
+        if let Some(day) = self.grid_day() {
+            return self.day_rows(day);
+        }
+        match self.list_row().map(|row| &row.kind) {
             Some(RowKind::Task(kind, index)) => match self.vault.list(kind).file().get(*index) {
                 Some(task) => self.task_detail(kind, *index, task),
                 None => Vec::new(),
@@ -599,7 +927,22 @@ impl App {
                 None => Vec::new(),
             },
             Some(RowKind::Heading) => Vec::new(),
-            None => vec!["Nothing here.".to_string()],
+            Some(RowKind::Folder(path)) => self.folder_detail(path),
+            None => vec![heading("Nothing here.".to_string())],
+        }
+    }
+
+    /// Returns the row of a note, with its id and its title.
+    fn note_row(&self, note: &Note) -> Row {
+        let position = self
+            .notes
+            .notes()
+            .iter()
+            .position(|other| std::ptr::eq(other, note));
+        Row {
+            text: format!("{}  {}", note.id, note.title),
+            // Every note comes from the note index, so it has a position.
+            kind: position.map_or(RowKind::Heading, RowKind::Note),
         }
     }
 
@@ -608,29 +951,30 @@ impl App {
         let mut rows = match self.tab {
             Tab::Inbox => task_rows(&self.vault.entries_in(&ListKind::Inbox)),
             Tab::Next => task_rows(&self.vault.next_actions(self.today)),
-            Tab::All => {
-                let open: Vec<Entry<'_>> = self
-                    .vault
-                    .entries()
-                    .into_iter()
-                    .filter(|entry| *entry.list != ListKind::Done)
-                    .filter(|entry| !entry.task.is_completed())
-                    .collect();
-                task_rows(&open)
-            }
-            Tab::Agenda => self.agenda_rows(),
+            Tab::Agenda => match self.view {
+                AgendaView::Schedule => self.agenda_rows(),
+                AgendaView::Day => self.day_rows(self.day),
+                AgendaView::Week => self.week_rows(self.day),
+                // A grid has no rows. The keys move the selected day.
+                AgendaView::Month | AgendaView::Year => Vec::new(),
+            },
             Tab::Review => self.review_rows(),
             Tab::Projects => self.project_rows(),
-            Tab::Notes => self
-                .notes
-                .notes()
-                .iter()
-                .enumerate()
-                .map(|(index, note)| Row {
-                    text: format!("{}  {}", note.id, note.title),
-                    kind: RowKind::Note(index),
-                })
+            // A filter looks in every folder, so it shows one list of notes.
+            Tab::Notes if !self.filter.is_empty() => (0..self.notes.notes().len())
+                .map(|index| self.item_row(&Item::Note(index)))
                 .collect(),
+            Tab::Notes => {
+                // A reload can remove the folder. Show the nearest folder
+                // above it that still has notes.
+                while browse::items(self.notes.notes(), &self.folder).is_empty() {
+                    match browse::parent(&self.folder) {
+                        Some(above) => self.folder = above.to_string(),
+                        None => break,
+                    }
+                }
+                self.folder_rows(&self.folder)
+            }
         };
         if !self.filter.is_empty() {
             let mut filter = Filter::from_query(&self.filter);
@@ -640,8 +984,440 @@ impl App {
             rows.retain(|row| self.matches_filter(&filter, row));
         }
         self.rows = rows;
-        let selected = self.selected();
-        self.select(selected);
+        // Keep the selections in range. The selected row of the details
+        // pane stays near its place, so that an action on it does not move
+        // the selection to the top.
+        let last = self.rows.len().saturating_sub(1);
+        let selected = self.selected().min(last);
+        self.selected[self.tab.index()] = selected;
+        self.settle_detail();
+    }
+
+    /// Returns true if the Notes tab shows the folders, in three columns.
+    /// With a filter, the tab shows one list of the notes that match.
+    pub fn browser(&self) -> bool {
+        self.tab == Tab::Notes && self.filter.is_empty()
+    }
+
+    /// Returns the folder that the Notes tab shows, as a path from the
+    /// vault folder.
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Opens the selected folder. Does nothing on a row that is not a
+    /// folder.
+    pub fn open_selected(&mut self) {
+        if let Some(RowKind::Folder(path)) = self.list_row().map(|row| row.kind.clone()) {
+            self.folder = path;
+            self.selected[self.tab.index()] = 0;
+            self.message.clear();
+            self.refresh();
+        }
+    }
+
+    /// Goes to the folder above the folder that the Notes tab shows, and
+    /// selects the folder that it comes from. Does nothing in the vault
+    /// folder.
+    pub fn go_up(&mut self) {
+        if !self.browser() {
+            return;
+        }
+        let Some(above) = browse::parent(&self.folder).map(str::to_string) else {
+            return;
+        };
+        let from = RowKind::Folder(std::mem::replace(&mut self.folder, above));
+        self.message.clear();
+        self.refresh();
+        if let Some(position) = self.rows.iter().position(|row| row.kind == from) {
+            self.select_list(position);
+        }
+    }
+
+    /// Returns the rows of the folder above the folder that the Notes tab
+    /// shows, for the first column. The value is empty in the vault folder.
+    pub fn parent_rows(&self) -> Vec<Row> {
+        if !self.browser() {
+            return Vec::new();
+        }
+        match browse::parent(&self.folder) {
+            Some(above) => self.folder_rows(above),
+            None => Vec::new(),
+        }
+    }
+
+    /// Returns the position of the shown folder in [`App::parent_rows`].
+    pub fn parent_selected(&self) -> Option<usize> {
+        let shown = RowKind::Folder(self.folder.clone());
+        self.parent_rows().iter().position(|row| row.kind == shown)
+    }
+
+    /// Returns one row for each folder and each note of a folder.
+    fn folder_rows(&self, folder: &str) -> Vec<Row> {
+        browse::items(self.notes.notes(), folder)
+            .iter()
+            .map(|item| self.item_row(item))
+            .collect()
+    }
+
+    fn item_row(&self, item: &Item) -> Row {
+        match item {
+            Item::Folder { name, path, notes } => Row {
+                text: format!("{name}{SEPARATOR}  ({notes})"),
+                kind: RowKind::Folder(path.clone()),
+            },
+            Item::Note(index) => {
+                let text = match self.notes.notes().get(*index) {
+                    Some(note) => format!("{}  {}", note.id, note.title),
+                    None => String::new(),
+                };
+                Row {
+                    text,
+                    kind: RowKind::Note(*index),
+                }
+            }
+        }
+    }
+
+    /// Returns the lines of the preview of a folder: its path and its
+    /// contents.
+    fn folder_detail(&self, path: &str) -> Vec<Row> {
+        let mut rows = vec![
+            heading(format!("{path}{SEPARATOR}")),
+            heading(String::new()),
+        ];
+        rows.extend(self.folder_rows(path));
+        rows
+    }
+
+    /// Returns the places of the lines between the panes.
+    pub fn splits(&self) -> Splits {
+        self.splits
+    }
+
+    /// Returns the line that the mouse drags.
+    pub fn drag(&self) -> Option<Divider> {
+        self.drag
+    }
+
+    /// Starts or ends the drag of a line between two panes.
+    pub fn set_drag(&mut self, divider: Option<Divider>) {
+        self.drag = divider;
+    }
+
+    /// Moves a line between two panes to a place, in thousandths of the
+    /// width of the screen from its left side. The line stops where a pane
+    /// would get narrower than the smallest width.
+    pub fn move_divider(&mut self, divider: Divider, place: u16) {
+        let (low, high) = (Splits::MIN_PANE, Splits::WHOLE - Splits::MIN_PANE);
+        let browser = self.browser();
+        let grid = self.grid_day().is_some();
+        let splits = &mut self.splits;
+        match divider {
+            Divider::Parent => {
+                splits.parent = place.clamp(low, splits.folder - Splits::MIN_PANE);
+            }
+            Divider::Detail if browser => {
+                splits.folder = place.clamp(splits.parent + Splits::MIN_PANE, high);
+            }
+            Divider::Detail if grid => {
+                splits.grid = place.clamp(low, high);
+            }
+            Divider::Detail => splits.list = place.clamp(low, high),
+        }
+    }
+
+    /// Returns the view of the Agenda tab. Returns `None` in another tab.
+    pub fn agenda_view(&self) -> Option<AgendaView> {
+        (self.tab == Tab::Agenda).then_some(self.view)
+    }
+
+    /// Opens a view of the Agenda tab.
+    pub fn set_view(&mut self, view: AgendaView) {
+        if self.tab != Tab::Agenda {
+            self.message = "the views belong to the Agenda tab".to_string();
+            return;
+        }
+        self.view = view;
+        self.focus = Focus::List;
+        self.message.clear();
+        self.refresh();
+        self.select_first_task();
+    }
+
+    /// Opens the next view of the Agenda tab, or the view before for a
+    /// negative step. The views go round.
+    pub fn cycle_view(&mut self, step: isize) {
+        let count = AgendaView::ALL.len();
+        let position = AgendaView::ALL
+            .iter()
+            .position(|view| *view == self.view)
+            .unwrap_or(0);
+        let next = (position + count).saturating_add_signed(step) % count;
+        self.set_view(AgendaView::ALL[next]);
+    }
+
+    /// Opens the view with more detail for the selected day: the month from
+    /// the year, and the day from the month.
+    pub fn zoom_in(&mut self) {
+        match self.agenda_view() {
+            Some(AgendaView::Year) => self.set_view(AgendaView::Month),
+            Some(AgendaView::Month) => self.set_view(AgendaView::Day),
+            _ => {}
+        }
+    }
+
+    /// Opens the view with less detail: the month from the day or the week,
+    /// and the year from the month.
+    pub fn zoom_out(&mut self) {
+        match self.agenda_view() {
+            Some(AgendaView::Day | AgendaView::Week) => self.set_view(AgendaView::Month),
+            Some(AgendaView::Month) => self.set_view(AgendaView::Year),
+            _ => {}
+        }
+    }
+
+    /// Returns the selected day while the Agenda tab shows a grid of days:
+    /// the month or the year. A grid has no rows, and the keys that move
+    /// the selection move the selected day.
+    pub fn grid_day(&self) -> Option<Date> {
+        match self.agenda_view() {
+            Some(AgendaView::Month | AgendaView::Year) => Some(self.day),
+            _ => None,
+        }
+    }
+
+    /// Returns the date of today.
+    pub fn today(&self) -> Date {
+        self.today
+    }
+
+    /// Selects a day in the views of the Agenda tab.
+    pub fn select_day(&mut self, day: Date) {
+        self.focus = Focus::List;
+        self.day = day;
+        self.message.clear();
+        // The day view and the week view show the tasks of the day.
+        self.refresh();
+        self.select_first_task();
+    }
+
+    /// Selects today.
+    pub fn go_today(&mut self) {
+        self.select_day(self.today);
+    }
+
+    /// Moves the selected day by a number of days.
+    pub fn move_day(&mut self, days: i64) {
+        if let Some(day) = self.day.add_days(days) {
+            self.select_day(day);
+        }
+    }
+
+    /// Moves the selected day by a number of months. A day that the new
+    /// month does not have becomes its last day.
+    pub fn move_month(&mut self, months: i64) {
+        if let Some(day) = self.day.add_months(months) {
+            self.select_day(day);
+        }
+    }
+
+    /// Moves the selected day by the unit of the view: a day in the day
+    /// view, a week in the week view, a month in the month view, and a year
+    /// in the year view.
+    pub fn move_period(&mut self, steps: i64) {
+        match self.agenda_view() {
+            Some(AgendaView::Day) => self.move_day(steps),
+            Some(AgendaView::Week) => self.move_day(steps.saturating_mul(DAYS_IN_WEEK)),
+            Some(AgendaView::Month) => self.move_month(steps),
+            Some(AgendaView::Year) => self.move_month(steps.saturating_mul(MONTHS_IN_YEAR)),
+            Some(AgendaView::Schedule) | None => {}
+        }
+    }
+
+    /// Selects the first task of the rows, in the views that show the tasks
+    /// of a day below a title. Without a task, the first row stays
+    /// selected.
+    fn select_first_task(&mut self) {
+        if !matches!(self.agenda_view(), Some(AgendaView::Day | AgendaView::Week)) {
+            return;
+        }
+        let first = self
+            .rows
+            .iter()
+            .position(|row| matches!(row.kind, RowKind::Task(..)));
+        self.select_list(first.unwrap_or(0));
+    }
+
+    /// Returns the journal note of a day with its position in the note
+    /// index.
+    fn journal_of(&self, day: Date) -> Option<(usize, &Note)> {
+        self.notes
+            .notes()
+            .iter()
+            .enumerate()
+            .find(|(_, note)| journal_date(note) == Some(day))
+    }
+
+    /// Returns the open tasks that are due on a day.
+    fn due_on(&self, day: Date) -> Vec<Entry<'_>> {
+        self.vault
+            .agenda(self.today, day)
+            .into_iter()
+            .filter(|(date, _)| *date == day)
+            .map(|(_, entry)| entry)
+            .collect()
+    }
+
+    /// Returns the tasks that were completed on a day, from every list.
+    fn done_on(&self, day: Date) -> Vec<Entry<'_>> {
+        self.vault
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.task.completion_date() == Some(day))
+            .collect()
+    }
+
+    /// Returns the pomodoro sessions of a day.
+    fn sessions_of(&self, day: Date) -> Vec<&Session> {
+        self.sessions
+            .iter()
+            .filter(|session| session.start.date == day)
+            .collect()
+    }
+
+    /// Returns the title of a day, such as
+    /// `Friday 27 November 2026 (today)`.
+    fn day_title(&self, day: Date) -> String {
+        let relative = relative_day(self.today.days_until(day));
+        format!("{} ({relative})", long_date(day))
+    }
+
+    /// Returns the rows of the day view: the title of the day, the tasks
+    /// that are due, the tasks that were completed on the day, the journal
+    /// note, and the pomodoro sessions. The keys
+    /// for a task work on the task rows.
+    fn day_rows(&self, day: Date) -> Vec<Row> {
+        let due = self.due_on(day);
+        let mut rows = vec![
+            heading(self.day_title(day)),
+            heading(format!("Due: {}", due.len())),
+        ];
+        rows.extend(task_rows(&due).into_iter().map(indented));
+        let done = self.done_on(day);
+        rows.push(heading(format!("Done: {}", done.len())));
+        rows.extend(task_rows(&done).into_iter().map(indented));
+        if let Some((index, note)) = self.journal_of(day) {
+            rows.push(heading(JOURNAL_TITLE.to_string()));
+            rows.push(indented(Row {
+                text: note.title.clone(),
+                kind: RowKind::Note(index),
+            }));
+        }
+        let sessions = self.sessions_of(day);
+        rows.push(heading(format!("Pomodoro: {}", session_count(&sessions))));
+        for session in sessions {
+            rows.push(indented(heading(session.to_line())));
+        }
+        rows
+    }
+
+    /// Returns the rows of the week view: for each day from Monday to
+    /// Sunday, the title of the day, the tasks that are due, the journal
+    /// note, and the count of the pomodoro sessions.
+    fn week_rows(&self, day: Date) -> Vec<Row> {
+        let Some(monday) = week_start(day) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for offset in 0..DAYS_IN_WEEK {
+            let Some(date) = monday.add_days(offset) else {
+                continue;
+            };
+            rows.push(heading(self.day_title(date)));
+            rows.extend(task_rows(&self.due_on(date)).into_iter().map(indented));
+            // A completed line starts with the completion marker, so it
+            // differs from a task that is due.
+            rows.extend(task_rows(&self.done_on(date)).into_iter().map(indented));
+            if let Some((index, note)) = self.journal_of(date) {
+                rows.push(indented(Row {
+                    text: format!("{NOTE_ITEM_MARK}{}", note.title),
+                    kind: RowKind::Note(index),
+                }));
+            }
+            let sessions = self.sessions_of(date);
+            if !sessions.is_empty() {
+                rows.push(indented(heading(session_count(&sessions))));
+            }
+        }
+        rows
+    }
+
+    /// Returns the short lines for each day that has something, from the
+    /// first day to the last day. A grid marks these days, and a large
+    /// month grid shows the lines in the day. A day has these lines, in
+    /// this order:
+    ///
+    /// 1. One line with the number of tasks that are due.
+    /// 2. One line with the number of tasks that were completed on the day.
+    /// 3. One line with the projects of the tasks of both lines, in the
+    ///    order of their names.
+    /// 4. One line for the journal note of the day.
+    /// 5. One line with the number of finished pomodoro work sessions.
+    pub fn month_items(&self, first: Date, last: Date) -> BTreeMap<Date, Vec<String>> {
+        let in_range = |date: Date| date >= first && date <= last;
+        let mut days: BTreeMap<Date, Vec<String>> = BTreeMap::new();
+        // A day shows how many tasks are due, and not their texts. The day
+        // view has the tasks.
+        // For each day: the number of tasks that are due, the number of
+        // tasks that were completed, and the projects of both.
+        let mut tasks: BTreeMap<Date, (usize, usize, BTreeSet<&str>)> = BTreeMap::new();
+        for (date, entry) in self.vault.agenda(self.today, last) {
+            if in_range(date) {
+                let (due, _, projects) = tasks.entry(date).or_default();
+                *due += 1;
+                projects.extend(entry.task.projects());
+            }
+        }
+        for entry in self.vault.entries() {
+            if let Some(date) = entry.task.completion_date().filter(|date| in_range(*date)) {
+                let (_, done, projects) = tasks.entry(date).or_default();
+                *done += 1;
+                projects.extend(entry.task.projects());
+            }
+        }
+        for (date, (due, done, projects)) in tasks {
+            let lines = days.entry(date).or_default();
+            if due > 0 {
+                lines.push(task_count(due));
+            }
+            if done > 0 {
+                lines.push(format!("{done} done"));
+            }
+            if !projects.is_empty() {
+                let names: Vec<&str> = projects.into_iter().collect();
+                lines.push(prefixed(&names, PROJECT_PREFIX));
+            }
+        }
+        for note in self.notes.notes() {
+            if let Some(date) = journal_date(note).filter(|date| in_range(*date)) {
+                days.entry(date)
+                    .or_default()
+                    .push(format!("{NOTE_ITEM_MARK}{}", note.title));
+            }
+        }
+        // The log holds only the sessions that ran to their end. A break is
+        // not a pomodoro.
+        let mut finished: BTreeMap<Date, usize> = BTreeMap::new();
+        for session in &self.sessions {
+            if in_range(session.start.date) && !session.phase.is_break() {
+                *finished.entry(session.start.date).or_default() += 1;
+            }
+        }
+        for (date, count) in finished {
+            days.entry(date).or_default().push(pomodoro_count(count));
+        }
+        days
     }
 
     /// Returns the rows of the weekly review: a title with a count for each
@@ -649,10 +1425,6 @@ impl App {
     fn review_rows(&self) -> Vec<Row> {
         let Some(review) = self.vault.review(self.today) else {
             return Vec::new();
-        };
-        let heading = |text: String| Row {
-            text,
-            kind: RowKind::Heading,
         };
         let mut rows = vec![heading(format!("Inbox: {} to process", review.inbox))];
         for section in &review.sections {
@@ -726,52 +1498,119 @@ impl App {
             .collect()
     }
 
-    fn task_detail(&self, kind: &ListKind, index: usize, task: &Task) -> Vec<String> {
+    fn task_detail(&self, kind: &ListKind, index: usize, task: &Task) -> Vec<Row> {
         let keys = &self.vault.rules().tags;
-        let mut lines = vec![task.body().trim().to_string(), String::new()];
-        let mut field = |label: &str, value: String| {
-            if !value.is_empty() {
-                lines.push(format!("{label:<9} {value}"));
-            }
-        };
-        field("list", task_ref(kind, index));
+        let field = |label: &str, value: String| format!("{label:<9} {value}");
+        let mut rows = vec![
+            heading(task.body().trim().to_string()),
+            heading(String::new()),
+            heading(field("list", task_ref(kind, index))),
+        ];
         if let Some(priority) = task.priority(keys) {
-            field("priority", priority.to_string());
+            rows.push(heading(field("priority", priority.to_string())));
         }
-        field("projects", prefixed(&task.projects(), PROJECT_PREFIX));
-        field("contexts", prefixed(&task.contexts(), CONTEXT_PREFIX));
+        // A project is a row that a person can select, to go to the
+        // project.
+        for name in task.projects() {
+            rows.push(Row {
+                text: field("project", format!("{PROJECT_PREFIX}{name}")),
+                kind: RowKind::Project(name.to_string()),
+            });
+        }
+        let contexts = prefixed(&task.contexts(), CONTEXT_PREFIX);
+        if !contexts.is_empty() {
+            rows.push(heading(field("contexts", contexts)));
+        }
         if let Some(due) = task.due(keys) {
             let days = relative_day(self.today.days_until(due));
-            field("due", format!("{due} ({days})"));
+            rows.push(heading(field("due", format!("{due} ({days})"))));
         }
         if let Some(created) = task.creation_date() {
-            field("created", created.to_string());
+            rows.push(heading(field("created", created.to_string())));
         }
         let tags: Vec<String> = task
             .tags()
             .iter()
             .map(|(key, value)| format!("{key}:{value}"))
             .collect();
-        field("tags", tags.join(" "));
+        if !tags.is_empty() {
+            rows.push(heading(field("tags", tags.join(" "))));
+        }
+        // The note of the task is a row too, to go to the note.
         if let Some(note) = task.note_id(keys).and_then(|id| self.notes.resolve(id)) {
-            field("note", format!("{}  {}", note.id, note.title));
+            let row = self.note_row(note);
+            rows.push(Row {
+                text: field("note", row.text),
+                kind: row.kind,
+            });
         }
-        lines
+        rows
     }
 
-    fn project_detail(&self, name: &str) -> Vec<String> {
-        let mut lines = vec![format!("{PROJECT_PREFIX}{name}"), String::new()];
+    /// Returns the rows of the details of a project: its open tasks and
+    /// its notes. The keys for a task work on a task row.
+    fn project_detail(&self, name: &str) -> Vec<Row> {
+        let mut rows = vec![
+            heading(format!("{PROJECT_PREFIX}{name}")),
+            heading(String::new()),
+        ];
         for entry in self.project_tasks(name) {
-            lines.push(format!(
-                "{}  {}",
-                task_ref(entry.list, entry.index),
-                entry.task.body().trim()
-            ));
+            rows.push(Row {
+                text: format!(
+                    "{}  {}",
+                    task_ref(entry.list, entry.index),
+                    entry.task.body().trim()
+                ),
+                kind: RowKind::Task(*entry.list, entry.index),
+            });
         }
-        lines
+        let notes = self.project_notes(name);
+        if !notes.is_empty() {
+            rows.push(heading(String::new()));
+            rows.push(heading(format!("Notes ({})", notes.len())));
+            for note in notes {
+                rows.push(indented(self.note_row(note)));
+            }
+        }
+        rows
     }
 
-    fn note_detail(&self, note: &Note) -> Vec<String> {
+    /// Returns the notes that belong to a project, in the order of the note
+    /// index. A note belongs to a project in one of two ways:
+    ///
+    /// - The note has a tag with the name of the project. Case does not
+    ///   matter.
+    /// - An open task of the project refers to the note with its note tag.
+    fn project_notes(&self, name: &str) -> Vec<&Note> {
+        let keys = &self.vault.rules().tags;
+        let referred: Vec<&Note> = self
+            .project_tasks(name)
+            .iter()
+            .filter_map(|entry| entry.task.note_id(keys))
+            .filter_map(|id| self.notes.resolve(id))
+            .collect();
+        self.notes
+            .notes()
+            .iter()
+            .filter(|note| {
+                note.tags.iter().any(|tag| tag.eq_ignore_ascii_case(name))
+                    || referred.iter().any(|other| std::ptr::eq(*other, *note))
+            })
+            .collect()
+    }
+
+    /// Returns the lines of the preview of a note, while the list shows a
+    /// note: its title, its type, its tags, and its text. Returns `None`
+    /// for another row. The preview is text to read. The details pane
+    /// below it has the things that belong to the note.
+    pub fn preview(&self) -> Option<Vec<String>> {
+        if self.grid_day().is_some() {
+            return None;
+        }
+        let RowKind::Note(index) = self.list_row()?.kind else {
+            return None;
+        };
+        let note = self.notes.notes().get(index)?;
         let mut lines = vec![note.title.clone()];
         if let Some(kind) = &note.kind {
             lines.push(format!("type  {kind}"));
@@ -785,31 +1624,147 @@ impl App {
             lines.push(tags.join(" "));
         }
         lines.push(String::new());
-        lines.extend(
-            body_lines(&note.text)
-                .take(PREVIEW_LINES)
-                .map(str::to_string),
-        );
-        lines.push(String::new());
+        lines.extend(body_lines(&note.text).map(str::to_string));
+        Some(lines)
+    }
+
+    /// Returns true if the details pane has a row that a person can select.
+    pub fn can_focus_detail(&self) -> bool {
+        self.detail_rows()
+            .iter()
+            .any(|row| row.kind != RowKind::Heading)
+    }
+
+    /// Returns the rows of the things that belong to a note: the notes that
+    /// it links to, the notes that link to it, its projects, and its tasks.
+    /// A person can select each of them, to go to it or to work on it.
+    ///
+    /// - A task belongs to a note if the task is open and refers to the
+    ///   note with its note tag.
+    /// - A project belongs to a note if the note has a tag with the name of
+    ///   the project, or if one of those tasks is in the project.
+    fn note_detail(&self, note: &Note) -> Vec<Row> {
+        let mut rows = Vec::new();
         if !note.links.is_empty() {
-            lines.push(format!("Links to ({})", note.links.len()));
+            rows.push(heading(format!("Links to ({})", note.links.len())));
             for link in &note.links {
-                let title = self.notes.resolve(link).map_or_else(
-                    || format!("{link} (no such note)"),
-                    |target| target.title.clone(),
-                );
-                lines.push(format!("  {title}"));
+                rows.push(match self.notes.resolve(link) {
+                    Some(target) => Row {
+                        text: format!("{DETAIL_INDENT}{}", target.title),
+                        kind: self.note_row(target).kind,
+                    },
+                    None => heading(format!("{DETAIL_INDENT}{link} (no such note)")),
+                });
             }
         }
         let backlinks = self.notes.backlinks(note);
         if !backlinks.is_empty() {
-            lines.push(format!("Linked from ({})", backlinks.len()));
+            rows.push(heading(format!("Linked from ({})", backlinks.len())));
             for other in backlinks {
-                lines.push(format!("  {}", other.title));
+                rows.push(Row {
+                    text: format!("{DETAIL_INDENT}{}", other.title),
+                    kind: self.note_row(other).kind,
+                });
             }
         }
-        lines
+
+        let keys = &self.vault.rules().tags;
+        let tasks: Vec<Entry<'_>> = self
+            .vault
+            .entries()
+            .into_iter()
+            .filter(|entry| *entry.list != ListKind::Done && !entry.task.is_completed())
+            .filter(|entry| {
+                entry
+                    .task
+                    .note_id(keys)
+                    .and_then(|id| self.notes.resolve(id))
+                    .is_some_and(|target| std::ptr::eq(target, note))
+            })
+            .collect();
+        let mut projects: BTreeSet<&str> = self
+            .vault
+            .projects()
+            .into_iter()
+            .filter(|name| note.tags.iter().any(|tag| tag.eq_ignore_ascii_case(name)))
+            .collect();
+        for entry in &tasks {
+            projects.extend(entry.task.projects());
+        }
+        if !projects.is_empty() {
+            rows.push(heading(format!("Projects ({})", projects.len())));
+            for name in projects {
+                rows.push(Row {
+                    text: format!("{DETAIL_INDENT}{PROJECT_PREFIX}{name}"),
+                    kind: RowKind::Project(name.to_string()),
+                });
+            }
+        }
+        if !tasks.is_empty() {
+            rows.push(heading(format!("Tasks ({})", tasks.len())));
+            rows.extend(task_rows(&tasks).into_iter().map(indented));
+        }
+        if rows.is_empty() {
+            rows.push(heading(NOTHING_RELATED.to_string()));
+        }
+        rows
     }
+}
+
+/// Returns true if a note is in the journal folder or below it.
+fn is_journal(note: &Note) -> bool {
+    note.path
+        .strip_prefix(JOURNAL_DIR)
+        .is_some_and(|rest| rest.starts_with(SEPARATOR))
+}
+
+/// Returns the day of a journal note, from its file name `YYYY-MM-DD`.
+/// Returns `None` for a note that is not in the journal folder and for a
+/// journal note with another name.
+fn journal_date(note: &Note) -> Option<Date> {
+    if is_journal(note) {
+        Date::parse(note.stem())
+    } else {
+        None
+    }
+}
+
+/// Returns a number of tasks in words, such as `1 task` and `3 tasks`.
+fn task_count(count: usize) -> String {
+    if count == 1 {
+        "1 task".to_string()
+    } else {
+        format!("{count} tasks")
+    }
+}
+
+/// Returns a number of finished pomodoro work sessions in words, such as
+/// `1 pomodoro` and `4 pomodoros`.
+fn pomodoro_count(count: usize) -> String {
+    if count == 1 {
+        "1 pomodoro".to_string()
+    } else {
+        format!("{count} pomodoros")
+    }
+}
+
+/// Returns a row that is a title. No action works on it.
+fn heading(text: String) -> Row {
+    Row {
+        text,
+        kind: RowKind::Heading,
+    }
+}
+
+/// Returns the count of the pomodoro sessions of a day in words. The
+/// minutes include the breaks.
+fn session_count(sessions: &[&Session]) -> String {
+    let minutes: u32 = sessions.iter().map(|session| session.minutes).sum();
+    let work = sessions
+        .iter()
+        .filter(|session| !session.phase.is_break())
+        .count();
+    format!("{work} work sessions, {minutes} minutes")
 }
 
 /// Returns a row with its line moved to the right, for a row below a title.
@@ -921,8 +1876,6 @@ mod tests {
             texts(&app),
             vec!["inbox:1  An idea", "inbox:2  Another idea"]
         );
-        app.set_tab(Tab::All);
-        assert_eq!(app.rows().len(), 6);
         app.set_tab(Tab::Agenda);
         assert_eq!(
             texts(&app),
@@ -936,7 +1889,11 @@ mod tests {
             texts(&app),
             vec!["+kitchen  2 open, 1 next", "+travel  1 open, 0 next"]
         );
+        // The Notes tab starts in the vault folder. The notes are one
+        // folder down.
         app.set_tab(Tab::Notes);
+        assert_eq!(texts(&app), vec!["notes/  (2)"]);
+        app.open_selected();
         assert_eq!(
             texts(&app),
             vec!["202611271030  Tile choices", "grout  Grout"]
@@ -957,15 +1914,17 @@ mod tests {
         app.select_last();
         assert_eq!(app.selected(), 1);
 
+        // Each tab keeps its own selected row.
+        app.select_first();
         app.next_tab();
-        assert_eq!(app.tab(), Tab::All);
+        assert_eq!(app.tab(), Tab::Agenda);
         assert_eq!(app.selected(), 0);
-        app.select(4);
+        app.select(1);
         app.previous_tab();
         assert_eq!(app.tab(), Tab::Next);
+        assert_eq!(app.selected(), 0);
+        app.set_tab(Tab::Agenda);
         assert_eq!(app.selected(), 1);
-        app.set_tab(Tab::All);
-        assert_eq!(app.selected(), 4);
 
         // The tabs wrap at both ends.
         app.set_tab(Tab::Inbox);
@@ -1102,17 +2061,17 @@ mod tests {
     fn moves_a_task_in_its_file_and_from_the_inbox() {
         let mut storage = storage();
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
-        // The All tab shows the two inbox tasks and then the todo tasks.
-        app.set_tab(Tab::All);
-        app.select(2);
+        // The Next tab shows the first two tasks of the todo list. The
+        // first row has no row above it, so it does not move up.
+        let before = todo(&storage);
         app.move_task(&mut storage, -1).unwrap();
-        assert!(app.message.contains("another list"), "{}", app.message);
+        assert_eq!(todo(&storage), before);
 
         app.move_task(&mut storage, 1).unwrap();
         assert_eq!(app.message, "moved to todo:2");
         assert!(todo(&storage).starts_with("Order tiles +kitchen note:202611271030\n(A) Call Bob"));
         // The selection follows the task.
-        assert_eq!(app.selected(), 3);
+        assert_eq!(app.selected(), 1);
         assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
 
         // The agenda keeps its order.
@@ -1141,16 +2100,18 @@ mod tests {
             texts(&app),
             vec!["todo:2  Order tiles +kitchen note:202611271030"]
         );
-        app.set_tab(Tab::All);
-        assert_eq!(app.rows().len(), 2);
+        // The filter stays in another tab.
+        app.set_tab(Tab::Projects);
+        assert_eq!(texts(&app), vec!["+kitchen  2 open, 1 next"]);
 
         // A row that is not a task matches by the words of its line.
         answer(&mut app, &mut storage, Prompt::Filter, "GROUT");
         app.set_tab(Tab::Notes);
         assert_eq!(texts(&app), vec!["grout  Grout"]);
 
+        // Without the filter, the tab shows the folders again.
         assert!(app.clear_filter());
-        assert_eq!(app.rows().len(), 2);
+        assert_eq!(texts(&app), vec!["notes/  (2)"]);
         assert!(!app.clear_filter());
     }
 
@@ -1230,9 +2191,393 @@ mod tests {
 
         storage.write("notes/new.md", "# A new note\n").unwrap();
         app.set_tab(Tab::Notes);
+        app.open_selected();
         assert_eq!(app.rows().len(), 2);
         app.reload_changed(&storage, false, true).unwrap();
         assert_eq!(app.rows().len(), 3);
+    }
+
+    fn filed_notes() -> MemoryStorage {
+        MemoryStorage::with_files(&[
+            (
+                "todo.txt",
+                "Call Bob due:2026-11-27\nPay rent due:2026-12-01\n",
+            ),
+            (
+                "pomodoro.txt",
+                "2026-11-27 09:00 25m Call Bob\n2026-11-27 09:25 5m phase:short-break\n",
+            ),
+            ("journal/2026-11-27.md", "# Friday\n\nA good day.\n"),
+            ("notes/202611271030-tiles.md", "# Tiles\n"),
+            ("notes/projects/kitchen/grout.md", "# Grout\n"),
+            ("notes/projects/plan.md", "# Plan\n"),
+        ])
+    }
+
+    #[test]
+    fn the_notes_tab_walks_through_the_folders() {
+        let storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Notes);
+        assert!(app.browser());
+        assert_eq!(texts(&app), vec!["journal/  (1)", "notes/  (3)"]);
+        // The vault folder has no folder above it.
+        assert!(app.parent_rows().is_empty());
+        assert_eq!(app.parent_selected(), None);
+        app.go_up();
+        assert_eq!(app.folder, "");
+
+        // The preview of a folder shows its contents.
+        app.move_by(1);
+        assert_eq!(
+            app.detail(),
+            vec!["notes/", "", "projects/  (2)", "202611271030  Tiles"]
+        );
+        app.open_selected();
+        assert_eq!(app.folder, "notes");
+        assert_eq!(texts(&app), vec!["projects/  (2)", "202611271030  Tiles"]);
+        // The first column shows the folder above, with this folder
+        // selected.
+        let above: Vec<String> = app.parent_rows().into_iter().map(|row| row.text).collect();
+        assert_eq!(above, vec!["journal/  (1)", "notes/  (3)"]);
+        assert_eq!(app.parent_selected(), Some(1));
+
+        app.open_selected();
+        assert_eq!(texts(&app), vec!["kitchen/  (1)", "plan  Plan"]);
+        // A note does not open as a folder.
+        app.move_by(1);
+        app.open_selected();
+        assert_eq!(app.folder, "notes/projects");
+
+        // The way up selects the folder that it comes from.
+        app.go_up();
+        assert_eq!(app.folder, "notes");
+        assert_eq!(app.selected(), 0);
+        app.go_up();
+        assert_eq!(app.folder, "");
+        assert_eq!(app.selected(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_shows_the_folder_above_it() {
+        let mut storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Notes);
+        app.move_by(1);
+        app.open_selected();
+        app.open_selected();
+        app.open_selected();
+        assert_eq!(app.folder, "notes/projects/kitchen");
+        storage.remove("notes/projects/kitchen/grout.md").unwrap();
+        app.reload_changed(&storage, false, true).unwrap();
+        assert_eq!(app.folder, "notes/projects");
+        assert_eq!(texts(&app), vec!["plan  Plan"]);
+    }
+
+    #[test]
+    fn the_agenda_tab_has_five_views() {
+        let storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The views belong to the Agenda tab only.
+        app.cycle_view(1);
+        assert_eq!(app.agenda_view(), None);
+        app.set_tab(Tab::Agenda);
+        assert_eq!(app.agenda_view(), Some(AgendaView::Schedule));
+        assert_eq!(app.rows().len(), 2);
+        assert_eq!(app.grid_day(), None);
+
+        // The views go round. The year and the month are grids without
+        // rows, and the details pane shows the selected day.
+        app.cycle_view(-1);
+        assert_eq!(app.agenda_view(), Some(AgendaView::Year));
+        assert_eq!(app.grid_day(), Some(today()));
+        assert!(app.rows().is_empty());
+        app.zoom_in();
+        assert_eq!(app.agenda_view(), Some(AgendaView::Month));
+        assert_eq!(
+            app.detail(),
+            vec![
+                "Friday 27 November 2026 (today)",
+                "Due: 1",
+                "  todo:1  Call Bob due:2026-11-27",
+                "Done: 0",
+                "Journal",
+                "  Friday",
+                "Pomodoro: 1 work sessions, 30 minutes",
+                "  2026-11-27 09:00 25m Call Bob",
+                "  2026-11-27 09:25 5m phase:short-break",
+            ]
+        );
+
+        // A grid marks the days that have something. A note that is not
+        // the journal note of a day is not in the calendar, and the task
+        // that is due in December is not in this month.
+        let first = Date::new(2026, 11, 1).unwrap();
+        let last = Date::new(2026, 11, 30).unwrap();
+        let items = app.month_items(first, last);
+        assert_eq!(items.keys().copied().collect::<Vec<Date>>(), vec![today()]);
+        assert_eq!(items[&today()], vec!["1 task", "# Friday", "1 pomodoro",]);
+
+        app.move_day(1);
+        assert_eq!(
+            app.detail(),
+            vec![
+                "Saturday 28 November 2026 (tomorrow)",
+                "Due: 0",
+                "Done: 0",
+                "Pomodoro: 0 work sessions, 0 minutes",
+            ]
+        );
+        // A step is one month in the month view and one year in the year
+        // view.
+        app.move_day(-8);
+        assert_eq!(app.grid_day(), Date::new(2026, 11, 20));
+        app.move_period(1);
+        assert_eq!(app.grid_day(), Date::new(2026, 12, 20));
+        app.zoom_out();
+        assert_eq!(app.agenda_view(), Some(AgendaView::Year));
+        app.move_period(-1);
+        assert_eq!(app.grid_day(), Date::new(2025, 12, 20));
+        app.go_today();
+        assert_eq!(app.grid_day(), Some(today()));
+
+        // From the year, the way in goes to the month and then to the day.
+        app.zoom_in();
+        app.zoom_in();
+        assert_eq!(app.agenda_view(), Some(AgendaView::Day));
+        assert_eq!(app.grid_day(), None);
+        app.cycle_view(1);
+        assert_eq!(app.agenda_view(), Some(AgendaView::Week));
+    }
+
+    #[test]
+    fn a_day_of_the_month_grid_has_counts_and_projects() {
+        let storage = MemoryStorage::with_files(&[
+            (
+                "todo.txt",
+                "Order tiles +kitchen due:2026-11-27\n\
+                 Buy paint +garden +kitchen due:2026-11-27\n\
+                 Call Bob due:2026-11-27\n\
+                 Pay rent due:2026-11-28\n\
+                 x 2026-11-27 Send invoice +work\n",
+            ),
+            (
+                "pomodoro.txt",
+                "2026-11-27 09:00 25m Order tiles\n\
+                 2026-11-27 09:25 5m phase:short-break\n\
+                 2026-11-27 09:30 25m Order tiles\n\
+                 2026-11-28 10:00 5m phase:short-break\n",
+            ),
+        ]);
+        let app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        let first = Date::new(2026, 11, 1).unwrap();
+        let last = Date::new(2026, 11, 30).unwrap();
+        let items = app.month_items(first, last);
+        // A project shows once, and the line has the projects of the tasks
+        // that are due and of the tasks that were completed. A break is not
+        // a pomodoro.
+        assert_eq!(
+            items[&today()],
+            vec!["3 tasks", "1 done", "+garden +kitchen +work", "2 pomodoros"]
+        );
+        // A day without a project and without a work session has only its
+        // number of tasks.
+        let tomorrow = Date::new(2026, 11, 28).unwrap();
+        assert_eq!(items[&tomorrow], vec!["1 task"]);
+    }
+
+    #[test]
+    fn the_day_view_and_the_week_view_have_tasks_that_the_keys_work_on() {
+        let mut storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Agenda);
+        app.set_view(AgendaView::Day);
+        assert_eq!(
+            texts(&app),
+            vec![
+                "Friday 27 November 2026 (today)",
+                "Due: 1",
+                "  todo:1  Call Bob due:2026-11-27",
+                "Done: 0",
+                "Journal",
+                "  Friday",
+                "Pomodoro: 1 work sessions, 30 minutes",
+                "  2026-11-27 09:00 25m Call Bob",
+                "  2026-11-27 09:25 5m phase:short-break",
+            ]
+        );
+        // The view opens with the first task selected.
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 0)));
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, "completed todo:1");
+        // The task moves from the tasks that are due to the tasks that
+        // were completed on the day.
+        assert_eq!(app.rows()[1].text, "Due: 0");
+        assert_eq!(app.rows()[2].text, "Done: 1");
+        assert_eq!(
+            app.rows()[3].text,
+            "  todo:1  x 2026-11-27 Call Bob due:2026-11-27"
+        );
+        // The journal note is a row, and the details pane shows the note.
+        app.select(5);
+        let preview = app.preview().unwrap_or_default();
+        assert_eq!(preview.first().map(String::as_str), Some("Friday"));
+        assert_eq!(app.detail(), vec![NOTHING_RELATED]);
+
+        // A step is one day in the day view.
+        app.move_period(4);
+        assert_eq!(
+            texts(&app),
+            vec![
+                "Tuesday 1 December 2026 (in 4 days)",
+                "Due: 1",
+                "  todo:2  Pay rent due:2026-12-01",
+                "Done: 0",
+                "Pomodoro: 0 work sessions, 0 minutes",
+            ]
+        );
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+
+        // The week view has each day from Monday to Sunday.
+        app.set_view(AgendaView::Week);
+        assert_eq!(
+            texts(&app),
+            vec![
+                "Monday 30 November 2026 (in 3 days)",
+                "Tuesday 1 December 2026 (in 4 days)",
+                "  todo:2  Pay rent due:2026-12-01",
+                "Wednesday 2 December 2026 (in 5 days)",
+                "Thursday 3 December 2026 (in 6 days)",
+                "Friday 4 December 2026 (in 7 days)",
+                "Saturday 5 December 2026 (in 8 days)",
+                "Sunday 6 December 2026 (in 9 days)",
+            ]
+        );
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+        // A step is one week in the week view. The task of the 27th is
+        // completed, so the day has the completed task, its journal note,
+        // and its sessions.
+        app.move_period(-1);
+        let rows = texts(&app);
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[0], "Monday 23 November 2026 (4 days ago)");
+        assert_eq!(
+            rows[4..8],
+            [
+                "Friday 27 November 2026 (today)",
+                "  todo:1  x 2026-11-27 Call Bob due:2026-11-27",
+                "  # Friday",
+                "  1 work sessions, 30 minutes",
+            ]
+        );
+        app.zoom_out();
+        assert_eq!(app.agenda_view(), Some(AgendaView::Month));
+    }
+
+    #[test]
+    fn the_details_pane_has_rows_that_the_keys_work_on() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The details of a task without a project and a note have no row
+        // to select, so the pane does not take the focus.
+        app.enter();
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.message, "the details have nothing to select");
+
+        // The details of a project have its tasks and its notes. The
+        // selection starts on the first task and steps over the titles.
+        app.set_tab(Tab::Projects);
+        assert_eq!(app.current_task(), None);
+        app.enter();
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(app.detail_selected(), 2);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+        app.move_by(-1);
+        assert_eq!(app.detail_selected(), 2);
+        app.move_by(1);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 2)));
+        // A task does not move in the details pane.
+        app.move_task(&mut storage, -1).unwrap();
+        assert!(app.message.contains("Inbox tab"), "{}", app.message);
+
+        // The keys for a task work on the selected row of the pane. After
+        // the task is gone from the pane, the selection is on the row
+        // above it.
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, "completed todo:3");
+        assert!(todo(&storage).contains("x 2026-11-27 Quote from Ann +kitchen"));
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+
+        // The last row is the note of the project. Enter goes to the note
+        // in the Notes tab.
+        app.select_last();
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("  202611271030  Tile choices".to_string())
+        );
+        app.enter();
+        assert_eq!(app.tab(), Tab::Notes);
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.folder(), "notes");
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("202611271030  Tile choices".to_string())
+        );
+
+        // The preview of a note has the notes that it links to. Enter
+        // follows a link.
+        app.enter();
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("  Grout".to_string())
+        );
+        app.enter();
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("grout  Grout".to_string())
+        );
+
+        // The details of a task have its project, and Enter goes to it.
+        app.set_tab(Tab::Next);
+        app.select(1);
+        app.toggle_focus();
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("project   +kitchen".to_string())
+        );
+        app.enter();
+        assert_eq!(app.tab(), Tab::Projects);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("+kitchen  1 open, 1 next".to_string())
+        );
+    }
+
+    #[test]
+    fn the_day_next_to_a_grid_has_tasks_that_the_keys_work_on() {
+        let mut storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Agenda);
+        app.set_view(AgendaView::Month);
+        // A grid has no rows, so the list has no task.
+        assert_eq!(app.current_task(), None);
+        app.toggle_focus();
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 0)));
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, "completed todo:1");
+        // The completed task is a row of the day too.
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(
+            app.current().map(|row| row.text),
+            Some("  todo:1  x 2026-11-27 Call Bob due:2026-11-27".to_string())
+        );
+        // Another day gives the focus back to the grid.
+        app.move_day(1);
+        assert_eq!(app.focus(), Focus::List);
     }
 
     #[test]
@@ -1264,7 +2609,7 @@ mod tests {
         app.move_by(1);
         let detail = app.detail();
         assert!(
-            detail.contains(&"projects  +kitchen".to_string()),
+            detail.contains(&"project   +kitchen".to_string()),
             "{detail:?}"
         );
         assert!(
@@ -1284,26 +2629,65 @@ mod tests {
                 "",
                 "todo:2  Order tiles +kitchen note:202611271030",
                 "todo:3  Quote from Ann +kitchen @waiting due:2026-11-20",
+                "",
+                // The note has the tag of the project, and a task of the
+                // project refers to it. It shows once.
+                "Notes (1)",
+                "  202611271030  Tile choices",
             ]
         );
+        // A project without a note has no list of notes.
+        app.move_by(1);
+        assert_eq!(
+            app.detail(),
+            vec!["+travel", "", "todo:4  Renew passport +travel t:2026-12-15",]
+        );
         app.set_tab(Tab::Notes);
+        app.open_selected();
+        // A note has a preview to read, and below it the things that
+        // belong to the note.
+        assert_eq!(
+            app.preview(),
+            Some(
+                [
+                    "Tile choices",
+                    "type  permanent",
+                    "#kitchen",
+                    "",
+                    "White or grey.",
+                    "See [[Grout]] and [[missing]].",
+                ]
+                .map(str::to_string)
+                .to_vec()
+            )
+        );
         assert_eq!(
             app.detail(),
             vec![
-                "Tile choices",
-                "type  permanent",
-                "#kitchen",
-                "",
-                "White or grey.",
-                "See [[Grout]] and [[missing]].",
-                "",
                 "Links to (2)",
                 "  Grout",
                 "  missing (no such note)",
                 "Linked from (1)",
                 "  Grout",
+                "Projects (1)",
+                "  +kitchen",
+                "Tasks (1)",
+                "  todo:2  Order tiles +kitchen note:202611271030",
             ]
         );
+        // The other note has only links. Only a note has a preview.
+        app.move_by(1);
+        assert_eq!(
+            app.detail(),
+            vec![
+                "Links to (1)",
+                "  Tile choices",
+                "Linked from (1)",
+                "  Tile choices"
+            ]
+        );
+        app.set_tab(Tab::Next);
+        assert_eq!(app.preview(), None);
     }
 
     #[test]

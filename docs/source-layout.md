@@ -38,6 +38,8 @@ ls crates/cairn-core/src
 | `pomo.rs` | The `cairn pomo` commands |
 | `tui/mod.rs` | The full-screen interface: the terminal, the keys, and the mouse |
 | `tui/state.rs` | The tab, the rows, the selection, the input line, and the task actions of the interface |
+| `tui/browse.rs` | The folders of the notes, for the Notes tab |
+| `tui/calendar.rs` | The month grid of the calendar |
 | `tui/view.rs` | The layout and the drawing of the interface |
 | `tui/watch.rs` | The file watcher of the interface |
 | `config.rs` | The config file and the choice of the vault folder |
