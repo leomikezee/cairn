@@ -35,6 +35,9 @@ ls crates/cairn-core/src
 | `task.rs` | The `cairn task` commands |
 | `note.rs` | The `cairn note` commands |
 | `pomo.rs` | The `cairn pomo` commands |
+| `tui/mod.rs` | The full-screen interface: the terminal, the keys, and the mouse |
+| `tui/state.rs` | The tab, the rows, and the selection of the interface |
+| `tui/view.rs` | The layout and the drawing of the interface |
 | `config.rs` | The config file and the choice of the vault folder |
 
 To list the files, run this command from the repository root:

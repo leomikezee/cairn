@@ -57,7 +57,11 @@ has the numbers and the decision.
 
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
-The pomodoro timer is complete. The full-screen interface is not started.
+The pomodoro timer is complete. The first part of the full-screen
+interface is complete: the tabs except the review, the list, the details
+pane, the status line with the timer, the keys to move and to complete a
+task, and the mouse for tabs, rows, and the wheel. The other parts in the
+list below are not started.
 
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
   log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,

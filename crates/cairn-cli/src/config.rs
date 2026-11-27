@@ -12,6 +12,9 @@
 //! pri = ["pri"]
 //! note = ["note"]
 //!
+//! [tui]
+//! mouse = true
+//!
 //! [pomo]
 //! work = 25
 //! short_break = 5
@@ -250,10 +253,36 @@ impl Pomo {
     }
 }
 
+/// The settings of the full-screen interface. A field that the config file
+/// does not set is `None` and takes its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tui {
+    /// True if the interface reads the mouse. The default is true. While
+    /// the interface reads the mouse, the terminal selects text only with
+    /// the Shift key held down.
+    pub mouse: Option<bool>,
+}
+
+impl Tui {
+    /// The value of `mouse` when the config file does not set it.
+    const DEFAULT_MOUSE: bool = true;
+
+    /// Returns the settings with the default in every field that is not
+    /// set.
+    fn with_defaults(&self) -> Tui {
+        Tui {
+            mouse: Some(self.mouse.unwrap_or(Tui::DEFAULT_MOUSE)),
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     /// The default vault folder.
     pub vault: Option<PathBuf>,
+    /// The settings of the full-screen interface.
+    #[serde(default)]
+    pub tui: Tui,
     /// The settings of the pomodoro timer.
     #[serde(default)]
     pub pomo: Pomo,
@@ -282,6 +311,11 @@ impl Config {
         }
     }
 
+    /// Returns true if the full-screen interface reads the mouse.
+    pub fn mouse(&self) -> bool {
+        self.tui.mouse.unwrap_or(Tui::DEFAULT_MOUSE)
+    }
+
     /// Returns the length of each pomodoro phase.
     pub fn lengths(&self) -> Lengths {
         self.pomo.lengths()
@@ -299,6 +333,7 @@ impl Config {
     pub fn with_defaults(self) -> Config {
         Config {
             pomo: self.pomo.with_defaults(),
+            tui: self.tui.with_defaults(),
             next: self.next.with_defaults(&NEXT_DEFAULTS),
             list: self.list.with_defaults(&LIST_DEFAULTS),
             agenda: self.agenda.with_defaults(&AGENDA_DEFAULTS),
@@ -438,6 +473,8 @@ mod tests {
             "rec = [\"rec\"]",
             "pri = [\"pri\"]",
             "note = [\"note\"]",
+            "[tui]",
+            "mouse = true",
             "[pomo]",
             "work = 25",
             "long_break_every = 4",
@@ -469,6 +506,14 @@ mod tests {
             assert!(rules.agenda.tags.is_empty(), "{text:?}");
         }
         assert!(Config::parse("vault = 3").is_err());
+    }
+
+    #[test]
+    fn the_mouse_is_on_unless_the_config_turns_it_off() {
+        assert!(Config::parse("").unwrap().mouse());
+        assert!(Config::parse("[tui]\n").unwrap().mouse());
+        assert!(Config::parse("[tui]\nmouse = true\n").unwrap().mouse());
+        assert!(!Config::parse("[tui]\nmouse = false\n").unwrap().mouse());
     }
 
     #[test]

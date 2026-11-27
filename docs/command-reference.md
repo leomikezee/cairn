@@ -27,6 +27,9 @@ rec = ["rec"]
 pri = ["pri"]
 note = ["note"]
 
+[tui]
+mouse = true
+
 [pomo]
 work = 25
 short_break = 5
@@ -138,6 +141,7 @@ on_finish = "notify-send Cairn"
 |---|---|
 | `cairn init [DIR]` | Creates the vault in the folder and writes the path of the folder to the config file. The default folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
+| `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `notes/`, and
 `journal/`. It keeps every file and folder that already exists, so you can
@@ -315,3 +319,57 @@ To get a notification at the end of a session, set `on_finish` and run
 ```sh
 cairn pomo start todo:3 && cairn pomo wait &
 ```
+
+## `cairn tui`
+
+`cairn tui` opens the full-screen interface. The interface opens on the
+Next tab.
+
+| Part of the screen | Contents |
+|---|---|
+| Top row | The tabs: Inbox, Next, All, Agenda, Projects, and Notes |
+| Left | The list of the tab |
+| Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list. |
+| Bottom row | The pomodoro timer, and the keys or a message about the last action |
+
+| Tab | Rows |
+|---|---|
+| Inbox | The tasks in the inbox |
+| Next | The next actions, as `cairn task next` shows them |
+| All | The open tasks in the inbox and in the todo list |
+| Agenda | The open tasks that are due within 30 days, and the overdue tasks |
+| Projects | Each project with its number of open tasks and next actions |
+| Notes | The id and the title of each note |
+
+| Key | Action |
+|---|---|
+| `j`, Down | Selects the next row |
+| `k`, Up | Selects the previous row |
+| `g`, Home | Selects the first row |
+| `G`, End | Selects the last row |
+| `1` to `6` | Opens the tab with that number |
+| Tab, `l`, Right | Opens the tab at the right |
+| Shift+Tab, `h`, Left | Opens the tab at the left |
+| `x` | Completes the selected task |
+| `r` | Reads the vault again |
+| `q`, Esc | Quits |
+
+| Mouse | Action |
+|---|---|
+| A click on a tab name | Opens the tab |
+| A click on a row | Selects the row |
+| The wheel | Moves the selection by 3 rows |
+
+The `[tui]` table of the config file has one setting.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `mouse` | The interface reads the mouse | `true` |
+
+While the interface reads the mouse, the terminal does not select text
+with a drag. To select text, hold Shift and drag. In tmux, the mouse works
+only with `set -g mouse on` in the tmux config.
+
+The interface does not yet add, edit, tag, move, or delete a task, and it
+does not start a timer. Use the `cairn task` and `cairn pomo` commands for
+those actions, then press `r`.

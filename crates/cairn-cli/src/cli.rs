@@ -41,6 +41,8 @@ pub enum Command {
     /// Use the pomodoro timer
     #[command(subcommand)]
     Pomo(PomoCommand),
+    /// Open the full-screen interface
+    Tui,
 }
 
 #[derive(Debug, Subcommand)]

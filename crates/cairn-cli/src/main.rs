@@ -10,6 +10,7 @@ mod config;
 mod note;
 mod pomo;
 mod task;
+mod tui;
 
 use std::io;
 use std::process::ExitCode;
@@ -72,6 +73,7 @@ fn run(cli: Cli) -> CliResult<()> {
                 state_dir,
                 lengths: config.lengths(),
                 on_finish: config.on_finish(),
+                mouse: config.mouse(),
                 out: &mut out,
                 input: &mut input,
             };

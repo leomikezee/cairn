@@ -95,7 +95,7 @@ for name in inbox.txt todo.txt done.txt notes journal; do
 done
 exists "$config"
 settings="$(cat "$config")"
-for part in "[tags]" 'due = ["due"]' "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[tags]" 'due = ["due"]' "[tui]" "mouse = true" "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
     has "the config file has $part" "$settings" "$part"
 done
 

@@ -34,6 +34,9 @@ pub struct Ctx<'a> {
     /// The command that `cairn pomo wait` runs at the end of a timer, from
     /// the `[pomo]` table of the config file.
     pub on_finish: Option<String>,
+    /// True if the full-screen interface reads the mouse, from the `[tui]`
+    /// table of the config file.
+    pub mouse: bool,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
 }
@@ -86,6 +89,7 @@ pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
         Command::Task(command) => crate::task::run(command, ctx),
         Command::Note(command) => crate::note::run(command, ctx),
         Command::Pomo(command) => crate::pomo::run(command, ctx),
+        Command::Tui => crate::tui::run(ctx),
     }
 }
 
@@ -202,6 +206,7 @@ pub mod testing {
             state_dir: dir.join(STATE_DIR),
             lengths: Lengths::default(),
             on_finish: None,
+            mouse: false,
             out: &mut out,
             input: &mut input,
         };

@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
@@ -56,6 +56,15 @@ pub fn run(command: PomoCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
 
 fn state_file(ctx: &Ctx<'_>) -> PathBuf {
     ctx.state_dir.join(STATE_FILE)
+}
+
+/// Returns one line about the timer for the status line of the full-screen
+/// interface: the phase, the time that remains, and the task. Returns `None`
+/// if no timer runs or the stored timer cannot be read.
+pub fn summary(state_dir: &Path, now: i64) -> Option<String> {
+    let text = fs::read_to_string(state_dir.join(STATE_FILE)).ok()?;
+    let timer = Timer::parse(&text).ok()?;
+    Some(describe(&timer, now))
 }
 
 /// Reads the stored timer. Returns `None` if no timer is stored.
