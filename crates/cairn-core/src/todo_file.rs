@@ -214,7 +214,10 @@ mod tests {
         assert!(!file.move_task(0, 5));
         assert!(!file.move_task(5, 0));
 
-        assert_eq!(file.remove(1).map(|task| task.to_string()), Some("a".to_string()));
+        assert_eq!(
+            file.remove(1).map(|task| task.to_string()),
+            Some("a".to_string())
+        );
         assert_eq!(file.remove(9), None);
         assert_eq!(file.to_string(), "end\nb\nc\ntop\n");
     }

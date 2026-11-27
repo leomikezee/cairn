@@ -1,16 +1,17 @@
 //! The todo lists of a vault and the operations on them.
 //!
-//! A vault has four fixed lists and one list for each project. All the
-//! lists are files in the vault root. `specs/vault-format.md` specifies
-//! them.
+//! A vault has three todo lists. All of them are files in the vault root.
+//! `specs/vault-format.md` specifies them.
 //!
-//! | File               | List         | Contents                          |
-//! |--------------------|--------------|-----------------------------------|
-//! | `inbox.txt`        | Inbox        | Captures that are not processed   |
-//! | `todo.txt`         | Next actions | Actions that belong to no project |
-//! | `<name>.todo.txt`  | Project list | The actions of project `<name>`   |
-//! | `someday.txt`      | Someday list | Things with no commitment yet     |
-//! | `done.txt`         | Archive      | Completed tasks                   |
+//! | File        | List    | Contents                        |
+//! |-------------|---------|---------------------------------|
+//! | `inbox.txt` | Inbox   | Captures that are not processed |
+//! | `todo.txt`  | Todo    | Every task that is processed    |
+//! | `done.txt`  | Archive | Completed tasks                 |
+//!
+//! Words in a task say what the task belongs to. `+name` is a project, and
+//! `@name` is a context. The caller chooses the contexts that hide a task
+//! from the next actions.
 //!
 //! A [`Vault`] keeps the lists in memory. Only [`Vault::load`] and
 //! [`Vault::save`] use the storage.
@@ -20,83 +21,47 @@ use crate::error::{Error, Result};
 use crate::query::Filter;
 use crate::recur::next_occurrence;
 use crate::storage::Storage;
-use crate::task::Task;
+use crate::task::{TagKeys, Task};
 use crate::todo_file::TodoFile;
 
-const PROJECT_SUFFIX: &str = ".todo.txt";
+/// The file names of the three todo lists.
+pub const INBOX_FILE: &str = "inbox.txt";
+pub const TODO_FILE: &str = "todo.txt";
+pub const DONE_FILE: &str = "done.txt";
 
 /// The kind of a todo list.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ListKind {
+    /// Captures that the user has not processed.
     Inbox,
-    Next,
-    /// A project list. The project name is the file name without
-    /// `.todo.txt`.
-    Project(String),
-    Someday,
+    /// Every task that the user has processed.
+    Todo,
+    /// The archive of completed tasks.
     Done,
 }
 
 impl ListKind {
-    /// Returns the project list for a project name. Returns an error if the
-    /// name is not valid. A valid name is not empty, does not start with a
-    /// dot, and contains no whitespace, no control characters, no `/`, and
-    /// no `\`.
-    pub fn project(name: &str) -> Result<ListKind> {
-        if is_project_name(name) {
-            Ok(ListKind::Project(name.to_string()))
-        } else {
-            Err(Error::Invalid(format!("{name:?} is not a valid project name")))
-        }
-    }
+    /// The lists that every vault has.
+    pub const ALL: [ListKind; 3] = [ListKind::Inbox, ListKind::Todo, ListKind::Done];
 
     /// Returns the kind of the todo list with this file name. Returns `None`
     /// if the file is not a todo list.
     pub fn from_file_name(name: &str) -> Option<ListKind> {
         match name {
-            "inbox.txt" => Some(ListKind::Inbox),
-            "todo.txt" => Some(ListKind::Next),
-            "someday.txt" => Some(ListKind::Someday),
-            "done.txt" => Some(ListKind::Done),
-            _ => {
-                let project = name.strip_suffix(PROJECT_SUFFIX)?;
-                ListKind::project(project).ok()
-            }
-        }
-    }
-
-    pub fn file_name(&self) -> String {
-        match self {
-            ListKind::Inbox => "inbox.txt".to_string(),
-            ListKind::Next => "todo.txt".to_string(),
-            ListKind::Someday => "someday.txt".to_string(),
-            ListKind::Done => "done.txt".to_string(),
-            ListKind::Project(name) => format!("{name}{PROJECT_SUFFIX}"),
-        }
-    }
-
-    /// Returns the project name of a project list. Returns `None` for the
-    /// other kinds.
-    pub fn project_name(&self) -> Option<&str> {
-        match self {
-            ListKind::Project(name) => Some(name),
+            INBOX_FILE => Some(ListKind::Inbox),
+            TODO_FILE => Some(ListKind::Todo),
+            DONE_FILE => Some(ListKind::Done),
             _ => None,
         }
     }
 
-    /// Returns true for the lists that contain actions to do now. Those
-    /// lists are the next actions and the project lists.
-    pub fn is_actionable(&self) -> bool {
-        matches!(self, ListKind::Next | ListKind::Project(_))
+    pub fn file_name(&self) -> &'static str {
+        match self {
+            ListKind::Inbox => INBOX_FILE,
+            ListKind::Todo => TODO_FILE,
+            ListKind::Done => DONE_FILE,
+        }
     }
-}
-
-fn is_project_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('.')
-        && !name
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '/' || c == '\\')
 }
 
 /// One todo list in memory.
@@ -132,14 +97,6 @@ pub struct Entry<'a> {
     pub task: &'a Task,
 }
 
-impl Entry<'_> {
-    /// Returns true if the task belongs to the project. A task belongs to a
-    /// project if the task is in the project list or has the `+name` word.
-    pub fn in_project(&self, name: &str) -> bool {
-        self.list.project_name() == Some(name) || self.task.projects().contains(&name)
-    }
-}
-
 /// The position in a list for a task that the caller adds or moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
@@ -147,49 +104,82 @@ pub enum Position {
     Bottom,
 }
 
+/// The words that hide a task from one view. No context and no tag hides a
+/// task on its own. The user names them in the settings of a front end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hide {
+    /// Context names without the `@`. A task with one of these contexts is
+    /// hidden.
+    pub contexts: Vec<String>,
+    /// Tag keys. [`Task::hidden_by_tag`] says when a tag hides a task: until
+    /// the date in its value, or always if the value is not a date.
+    pub tags: Vec<String>,
+}
+
+impl Hide {
+    /// Returns true if a context or a tag hides the task on the date
+    /// `today`.
+    pub fn hides(&self, task: &Task, today: Date) -> bool {
+        self.contexts
+            .iter()
+            .any(|context| task.has_context(context))
+            || self.tags.iter().any(|key| task.hidden_by_tag(key, today))
+    }
+}
+
+/// The user's settings for every view of the tasks. A front end reads them
+/// from its settings and passes them to [`Vault::with_rules`]. The default
+/// value hides nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    /// What [`Vault::next_actions`] hides. Typical values are the contexts
+    /// `waiting` and `someday`, and the tag `t` for a defer date.
+    pub next: Hide,
+    /// What a plain list of tasks hides. [`Vault::listed`] applies it.
+    pub list: Hide,
+    /// What [`Vault::agenda`] hides.
+    pub agenda: Hide,
+    /// The keys of the tags for the due date, the interval of a repeating
+    /// task, the priority of a completed task, and the note of a task. The
+    /// default value has the usual keys of todo.txt tools.
+    pub tags: TagKeys,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vault {
-    /// The lists in this order: the inbox, the next actions, the project
-    /// lists by name, the someday list, and the archive.
+    /// The lists in this order: the inbox, the todo list, and the archive.
     lists: Vec<TodoList>,
+    rules: Rules,
 }
 
 impl Vault {
-    /// Reads every todo list in the vault root. The four fixed lists always
-    /// exist in memory. A fixed list with no file is empty.
+    /// Reads the three todo lists. A list with no file is empty. The vault
+    /// starts with empty rules: no context hides a task and no tag defers
+    /// one.
     pub fn load<S: Storage + ?Sized>(storage: &S) -> Result<Vault> {
         let mut lists = Vec::new();
-        for name in storage.list_files("")? {
-            let Some(kind) = ListKind::from_file_name(&name) else {
-                continue;
-            };
-            // A sync tool can delete a file after `list_files` returns its
-            // name. Skip a file that no longer exists.
-            let Some(text) = storage.read(&name)? else {
-                continue;
-            };
+        for kind in ListKind::ALL {
+            let text = storage.read(kind.file_name())?.unwrap_or_default();
             lists.push(TodoList {
                 kind,
                 file: TodoFile::parse(&text),
                 dirty: false,
             });
         }
-        for kind in [
-            ListKind::Inbox,
-            ListKind::Next,
-            ListKind::Someday,
-            ListKind::Done,
-        ] {
-            if !lists.iter().any(|list| list.kind == kind) {
-                lists.push(TodoList {
-                    kind,
-                    file: TodoFile::new(),
-                    dirty: false,
-                });
-            }
-        }
-        lists.sort_by(|a, b| a.kind.cmp(&b.kind));
-        Ok(Vault { lists })
+        Ok(Vault {
+            lists,
+            rules: Rules::default(),
+        })
+    }
+
+    /// Returns the vault with the user's rules.
+    pub fn with_rules(mut self, rules: Rules) -> Vault {
+        self.rules = rules;
+        self
+    }
+
+    pub fn rules(&self) -> &Rules {
+        &self.rules
     }
 
     /// Writes the lists that changed. Returns the number of files written.
@@ -197,7 +187,7 @@ impl Vault {
         let mut written = 0;
         for list in &mut self.lists {
             if list.dirty {
-                storage.write(&list.kind.file_name(), &list.file.to_string())?;
+                storage.write(list.kind.file_name(), &list.file.to_string())?;
                 list.dirty = false;
                 written += 1;
             }
@@ -209,31 +199,29 @@ impl Vault {
         &self.lists
     }
 
-    pub fn list(&self, kind: &ListKind) -> Option<&TodoList> {
-        self.lists.iter().find(|list| &list.kind == kind)
-    }
-
-    /// Returns the project names in alphabetical order.
-    pub fn projects(&self) -> Vec<&str> {
-        self.lists
-            .iter()
-            .filter_map(|list| list.kind.project_name())
-            .collect()
-    }
-
-    /// Adds an empty project list. The next save creates the file.
-    pub fn create_project(&mut self, name: &str) -> Result<()> {
-        let kind = ListKind::project(name)?;
-        if self.list(&kind).is_some() {
-            return Err(Error::Invalid(format!("project {name:?} already exists")));
+    pub fn list(&self, kind: &ListKind) -> &TodoList {
+        // `load` creates one list for each kind, in the order of
+        // `ListKind::ALL`.
+        match kind {
+            ListKind::Inbox => &self.lists[0],
+            ListKind::Todo => &self.lists[1],
+            ListKind::Done => &self.lists[2],
         }
-        self.lists.push(TodoList {
-            kind,
-            file: TodoFile::new(),
-            dirty: true,
-        });
-        self.lists.sort_by(|a, b| a.kind.cmp(&b.kind));
-        Ok(())
+    }
+
+    /// Returns the names of the projects that have an open task in the todo
+    /// list, in alphabetical order. A project exists while a task has its
+    /// `+name` word.
+    pub fn projects(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .entries_in(&ListKind::Todo)
+            .into_iter()
+            .filter(|entry| !entry.task.is_completed())
+            .flat_map(|entry| entry.task.projects())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// Returns every task in every list, in list order and then in file
@@ -267,32 +255,42 @@ impl Vault {
     pub fn query(&self, filter: &Filter) -> Vec<Entry<'_>> {
         self.entries()
             .into_iter()
-            .filter(|entry| filter.matches(entry))
+            .filter(|entry| filter.matches(entry, &self.rules.tags))
+            .collect()
+    }
+
+    /// Returns the tasks that a filter matches and that the list rules do
+    /// not hide on the date `today`, in list order and then in file order.
+    pub fn listed(&self, filter: &Filter, today: Date) -> Vec<Entry<'_>> {
+        self.query(filter)
+            .into_iter()
+            .filter(|entry| !self.rules.list.hides(entry.task, today))
             .collect()
     }
 
     /// Returns the tasks that the user can do on the date `today`, in file
-    /// order. Those tasks are the open tasks in the next actions and in the
-    /// project lists that have no defer date after `today`.
+    /// order. Those tasks are the open tasks in the todo list that the next
+    /// rules do not hide.
     pub fn next_actions(&self, today: Date) -> Vec<Entry<'_>> {
-        self.entries()
+        self.entries_in(&ListKind::Todo)
             .into_iter()
-            .filter(|entry| entry.list.is_actionable())
             .filter(|entry| !entry.task.is_completed())
-            .filter(|entry| entry.task.threshold().map_or(true, |date| date <= today))
+            .filter(|entry| !self.rules.next.hides(entry.task, today))
             .collect()
     }
 
     /// Returns the open tasks with a due date on or before `until`, with the
-    /// earliest due date first. The result includes overdue tasks and
-    /// excludes the archive. Tasks with the same due date stay in list order
-    /// and then in file order.
-    pub fn agenda(&self, until: Date) -> Vec<(Date, Entry<'_>)> {
+    /// earliest due date first. The result includes overdue tasks, and
+    /// excludes the archive and the tasks that the agenda rules hide on the
+    /// date `today`. Tasks with the same due date stay in list order and
+    /// then in file order.
+    pub fn agenda(&self, today: Date, until: Date) -> Vec<(Date, Entry<'_>)> {
         let mut due: Vec<(Date, Entry<'_>)> = self
             .entries()
             .into_iter()
             .filter(|entry| *entry.list != ListKind::Done && !entry.task.is_completed())
-            .filter_map(|entry| entry.task.due().map(|date| (date, entry)))
+            .filter(|entry| !self.rules.agenda.hides(entry.task, today))
+            .filter_map(|entry| entry.task.due(&self.rules.tags).map(|date| (date, entry)))
             .filter(|(date, _)| *date <= until)
             .collect();
         // `sort_by_key` is stable, so tasks with equal dates keep their
@@ -319,7 +317,7 @@ impl Vault {
                 task.set_creation_date(Some(today))?;
             }
         }
-        let list = self.list_mut(kind)?;
+        let list = self.list_mut(kind);
         place(&mut list.file, task, position);
         list.dirty = true;
         Ok(())
@@ -329,13 +327,17 @@ impl Vault {
     /// line after the completed task. The completed task keeps its position
     /// until [`Vault::archive`] moves it to the archive.
     pub fn complete(&mut self, kind: &ListKind, index: usize, today: Date) -> Result<()> {
-        let list = self.list_mut(kind)?;
+        // The tags that hide a task from the next actions hold its defer
+        // dates. A repeating task moves those dates with its due date.
+        let defer_tags = self.rules.next.tags.clone();
+        let keys = self.rules.tags.clone();
+        let list = self.list_mut(kind);
         let task = task_mut(list, index)?;
         if task.is_completed() {
             return Err(Error::Invalid("the task is already completed".into()));
         }
-        task.complete(today);
-        let next = next_occurrence(task, today);
+        task.complete(today, &keys);
+        let next = next_occurrence(task, today, &defer_tags, &keys);
         if let Some(next) = next {
             list.file.insert(index + 1, next);
         }
@@ -345,8 +347,9 @@ impl Vault {
 
     /// Reopens a completed task.
     pub fn uncomplete(&mut self, kind: &ListKind, index: usize) -> Result<()> {
-        let list = self.list_mut(kind)?;
-        task_mut(list, index)?.uncomplete();
+        let keys = self.rules.tags.clone();
+        let list = self.list_mut(kind);
+        task_mut(list, index)?.uncomplete(&keys);
         list.dirty = true;
         Ok(())
     }
@@ -356,7 +359,7 @@ impl Vault {
     where
         F: FnOnce(&mut Task) -> Result<()>,
     {
-        let list = self.list_mut(kind)?;
+        let list = self.list_mut(kind);
         let task = task_mut(list, index)?;
         let mut changed = task.clone();
         edit(&mut changed)?;
@@ -367,7 +370,7 @@ impl Vault {
 
     /// Deletes a task and returns it.
     pub fn remove(&mut self, kind: &ListKind, index: usize) -> Result<Task> {
-        let list = self.list_mut(kind)?;
+        let list = self.list_mut(kind);
         task_mut(list, index)?;
         let task = list
             .file
@@ -379,7 +382,7 @@ impl Vault {
 
     /// Moves a task from index `from` to index `to` in the same list.
     pub fn reorder(&mut self, kind: &ListKind, from: usize, to: usize) -> Result<()> {
-        let list = self.list_mut(kind)?;
+        let list = self.list_mut(kind);
         if !list.file.move_task(from, to) {
             return Err(no_task(&list.kind, from.max(to)));
         }
@@ -388,11 +391,7 @@ impl Vault {
     }
 
     /// Moves a task to another list. To process the inbox, a front end
-    /// moves each capture to the next actions, a project list, or the
-    /// someday list.
-    ///
-    /// Adds the `+project` word to a task that leaves a project list, so
-    /// the task still names its project.
+    /// moves each capture to the todo list.
     pub fn move_to(
         &mut self,
         from: &ListKind,
@@ -403,22 +402,15 @@ impl Vault {
         if from == to {
             return Err(Error::Invalid("the task is already in that list".into()));
         }
-        // Check that the destination exists before the task is removed.
-        // Otherwise a failure would lose the task.
-        self.list_mut(to)?;
-        let mut task = self.remove(from, index)?;
-        if let Some(project) = from.project_name() {
-            task.add_project(project);
-        }
-        let list = self.list_mut(to)?;
+        let task = self.remove(from, index)?;
+        let list = self.list_mut(to);
         place(&mut list.file, task, position);
         list.dirty = true;
         Ok(())
     }
 
     /// Moves every completed task to the end of the archive, in list order
-    /// and then in file order. Adds the `+project` word to each task from a
-    /// project list. Returns the number of tasks moved.
+    /// and then in file order. Returns the number of tasks moved.
     pub fn archive(&mut self) -> usize {
         let mut completed = Vec::new();
         for list in &mut self.lists {
@@ -431,10 +423,7 @@ impl Vault {
                     index += 1;
                     continue;
                 }
-                if let Some(mut task) = list.file.remove(index) {
-                    if let Some(project) = list.kind.project_name() {
-                        task.add_project(project);
-                    }
+                if let Some(task) = list.file.remove(index) {
                     completed.push(task);
                     list.dirty = true;
                 }
@@ -442,21 +431,21 @@ impl Vault {
         }
         let count = completed.len();
         if count > 0 {
-            if let Some(done) = self.lists.iter_mut().find(|list| list.kind == ListKind::Done) {
-                for task in completed {
-                    done.file.push(task);
-                }
-                done.dirty = true;
+            let done = self.list_mut(&ListKind::Done);
+            for task in completed {
+                done.file.push(task);
             }
+            done.dirty = true;
         }
         count
     }
 
-    fn list_mut(&mut self, kind: &ListKind) -> Result<&mut TodoList> {
-        self.lists
-            .iter_mut()
-            .find(|list| &list.kind == kind)
-            .ok_or_else(|| Error::NotFound(format!("list {}", kind.file_name())))
+    fn list_mut(&mut self, kind: &ListKind) -> &mut TodoList {
+        match kind {
+            ListKind::Inbox => &mut self.lists[0],
+            ListKind::Todo => &mut self.lists[1],
+            ListKind::Done => &mut self.lists[2],
+        }
     }
 }
 
@@ -470,7 +459,7 @@ fn place(file: &mut TodoFile, task: Task, position: Position) {
 /// Returns the task on a line. Returns an error for a blank line, because a
 /// blank line is not a task.
 fn task_mut(list: &mut TodoList, index: usize) -> Result<&mut Task> {
-    let kind = list.kind.clone();
+    let kind = list.kind;
     match list.file.get_mut(index) {
         Some(task) if !task.is_blank() => Ok(task),
         _ => Err(no_task(&kind, index)),
@@ -478,7 +467,11 @@ fn task_mut(list: &mut TodoList, index: usize) -> Result<&mut Task> {
 }
 
 fn no_task(kind: &ListKind, index: usize) -> Error {
-    Error::NotFound(format!("no task on line {} of {}", index + 1, kind.file_name()))
+    Error::NotFound(format!(
+        "no task on line {} of {}",
+        index + 1,
+        kind.file_name()
+    ))
 }
 
 #[cfg(test)]
@@ -490,24 +483,22 @@ mod tests {
         Date::parse(text).unwrap()
     }
 
-    fn project(name: &str) -> ListKind {
-        ListKind::project(name).unwrap()
-    }
-
     fn sample() -> MemoryStorage {
         MemoryStorage::with_files(&[
             ("inbox.txt", "idea about tiles\nread that article\n"),
             (
                 "todo.txt",
-                "(A) Call Bob @phone due:2026-11-28\n\nBuy milk @errands\nRenew passport t:2026-12-15 due:2027-01-10\n",
+                "(A) Call Bob @phone due:2026-11-28\n\
+                 \n\
+                 Buy milk @errands\n\
+                 Renew passport t:2026-12-15 due:2027-01-10\n\
+                 Measure the wall +kitchen @home\n\
+                 Order tiles +kitchen @computer due:2026-11-25\n\
+                 Quote from Ann +kitchen @waiting due:2026-11-30\n\
+                 Learn to sail @someday\n",
             ),
-            (
-                "kitchen.todo.txt",
-                "Measure the wall @home\nOrder tiles @computer due:2026-11-25\n",
-            ),
-            ("someday.txt", "Learn to sail\n"),
             ("README.md", "not a list\n"),
-            ("notes.txt", "not a list either\n"),
+            ("kitchen.todo.txt", "not a list in this format\n"),
         ])
     }
 
@@ -515,85 +506,152 @@ mod tests {
         entries.iter().map(|entry| entry.task.to_string()).collect()
     }
 
+    /// Builds the rules of one view from context names and tag keys.
+    fn hide(contexts: &[&str], tags: &[&str]) -> Hide {
+        Hide {
+            contexts: contexts.iter().map(|name| name.to_string()).collect(),
+            tags: tags.iter().map(|key| key.to_string()).collect(),
+        }
+    }
+
     #[test]
     fn file_names_map_to_lists_and_back() {
         let cases = [
             ("inbox.txt", ListKind::Inbox),
-            ("todo.txt", ListKind::Next),
-            ("someday.txt", ListKind::Someday),
+            ("todo.txt", ListKind::Todo),
             ("done.txt", ListKind::Done),
-            ("kitchen.todo.txt", project("kitchen")),
-            ("learn-rust.todo.txt", project("learn-rust")),
         ];
         for (name, kind) in cases {
-            assert_eq!(ListKind::from_file_name(name), Some(kind.clone()), "{name}");
+            assert_eq!(ListKind::from_file_name(name), Some(kind), "{name}");
             assert_eq!(kind.file_name(), name);
         }
-        for name in ["notes.txt", "README.md", ".todo.txt", "two words.todo.txt", "todo.txt.bak"] {
+        for name in ["notes.txt", "README.md", "kitchen.todo.txt", "todo.txt.bak"] {
             assert_eq!(ListKind::from_file_name(name), None, "{name}");
         }
     }
 
     #[test]
-    fn rejects_project_names_that_cannot_be_file_names_or_words() {
-        for name in ["", "two words", "a/b", "a\\b", ".hidden", "tab\tname"] {
-            assert!(ListKind::project(name).is_err(), "{name:?}");
-        }
-    }
-
-    #[test]
-    fn loads_lists_in_a_fixed_order() {
+    fn loads_the_three_lists_and_ignores_other_files() {
         let vault = Vault::load(&sample()).unwrap();
-        let kinds: Vec<&ListKind> = vault.lists().iter().map(|list| list.kind()).collect();
-        assert_eq!(
-            kinds,
-            vec![
-                &ListKind::Inbox,
-                &ListKind::Next,
-                &project("kitchen"),
-                &ListKind::Someday,
-                &ListKind::Done,
-            ]
-        );
-        assert_eq!(vault.projects(), vec!["kitchen"]);
+        let kinds: Vec<ListKind> = vault.lists().iter().map(|list| *list.kind()).collect();
+        assert_eq!(kinds, ListKind::ALL);
+        assert_eq!(vault.entries_in(&ListKind::Inbox).len(), 2);
+        assert_eq!(vault.entries_in(&ListKind::Todo).len(), 7);
+        assert!(vault.entries_in(&ListKind::Done).is_empty());
     }
 
     #[test]
-    fn an_empty_vault_has_the_fixed_lists_and_saves_nothing() {
+    fn an_empty_vault_has_the_three_lists_and_saves_nothing() {
         let mut storage = MemoryStorage::new();
         let mut vault = Vault::load(&storage).unwrap();
-        assert_eq!(vault.lists().len(), 4);
+        assert_eq!(vault.lists().len(), 3);
         assert_eq!(vault.save(&mut storage).unwrap(), 0);
         assert_eq!(storage, MemoryStorage::new());
     }
 
     #[test]
-    fn next_actions_skip_other_lists_done_and_deferred_tasks() {
-        let mut vault = Vault::load(&sample()).unwrap();
-        vault.complete(&ListKind::Next, 2, d("2026-11-27")).unwrap();
+    fn projects_come_from_the_open_tasks() {
+        let mut vault = Vault::load(&MemoryStorage::with_files(&[
+            ("inbox.txt", "Idea +unprocessed\n"),
+            (
+                "todo.txt",
+                "Buy grout +kitchen\nRead book +learn-rust\nMeasure +kitchen +house\nx 2026-11-20 Old +finished\n",
+            ),
+        ]))
+        .unwrap();
+        assert_eq!(vault.projects(), vec!["house", "kitchen", "learn-rust"]);
+
+        // A project ends when its last open task is completed.
+        vault.complete(&ListKind::Todo, 1, d("2026-11-27")).unwrap();
+        assert_eq!(vault.projects(), vec!["house", "kitchen"]);
+    }
+
+    #[test]
+    fn next_actions_skip_deferred_tasks_and_hidden_contexts() {
+        let rules = Rules {
+            next: hide(&["waiting", "someday"], &["t"]),
+            ..Rules::default()
+        };
+        let mut vault = Vault::load(&sample()).unwrap().with_rules(rules);
+        vault.complete(&ListKind::Todo, 2, d("2026-11-27")).unwrap();
 
         let today = vault.next_actions(d("2026-11-27"));
         assert_eq!(
             bodies(&today),
             vec![
                 "(A) Call Bob @phone due:2026-11-28",
-                "Measure the wall @home",
-                "Order tiles @computer due:2026-11-25",
+                "Measure the wall +kitchen @home",
+                "Order tiles +kitchen @computer due:2026-11-25",
             ]
         );
         // An index counts blank lines, so a caller can pass the index to an
         // operation that changes the task.
         assert_eq!(today[0].index, 0);
-        assert_eq!(today[1].index, 0);
+        assert_eq!(today[1].index, 4);
 
         let later = vault.next_actions(d("2026-12-15"));
         assert!(bodies(&later).contains(&"Renew passport t:2026-12-15 due:2027-01-10".to_string()));
+
+        // No context and no tag has a meaning of its own. With empty rules,
+        // every open task in the todo list is a next action.
+        let vault = vault.with_rules(Rules::default());
+        assert_eq!(
+            bodies(&vault.next_actions(d("2026-11-27"))),
+            vec![
+                "(A) Call Bob @phone due:2026-11-28",
+                "Renew passport t:2026-12-15 due:2027-01-10",
+                "Measure the wall +kitchen @home",
+                "Order tiles +kitchen @computer due:2026-11-25",
+                "Quote from Ann +kitchen @waiting due:2026-11-30",
+                "Learn to sail @someday",
+            ]
+        );
+
+        // Any context can hide a task, and any tag can defer one.
+        let vault = vault.with_rules(Rules {
+            next: hide(&["phone"], &["due"]),
+            ..Rules::default()
+        });
+        assert_eq!(
+            bodies(&vault.next_actions(d("2026-11-27"))),
+            vec![
+                "Measure the wall +kitchen @home",
+                "Order tiles +kitchen @computer due:2026-11-25",
+                "Learn to sail @someday",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_repeating_task_moves_only_the_defer_tags_of_the_rules() {
+        let storage = MemoryStorage::with_files(&[(
+            "todo.txt",
+            "File taxes due:2026-04-15 t:2026-04-01 rec:+1y\n",
+        )]);
+        let mut plain = Vault::load(&storage).unwrap();
+        plain.complete(&ListKind::Todo, 0, d("2026-04-10")).unwrap();
+        assert_eq!(
+            plain.list(&ListKind::Todo).file().tasks()[1].to_string(),
+            "File taxes due:2027-04-15 t:2026-04-01 rec:+1y"
+        );
+
+        let mut with_rules = Vault::load(&storage).unwrap().with_rules(Rules {
+            next: hide(&[], &["t"]),
+            ..Rules::default()
+        });
+        with_rules
+            .complete(&ListKind::Todo, 0, d("2026-04-10"))
+            .unwrap();
+        assert_eq!(
+            with_rules.list(&ListKind::Todo).file().tasks()[1].to_string(),
+            "File taxes due:2027-04-15 t:2027-04-01 rec:+1y"
+        );
     }
 
     #[test]
     fn agenda_is_sorted_by_due_date_and_includes_overdue_tasks() {
         let vault = Vault::load(&sample()).unwrap();
-        let agenda = vault.agenda(d("2026-11-30"));
+        let agenda = vault.agenda(d("2026-11-27"), d("2026-11-30"));
         let lines: Vec<String> = agenda
             .iter()
             .map(|(date, entry)| format!("{date} {}", entry.task.body()))
@@ -601,26 +659,85 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "2026-11-25 Order tiles @computer due:2026-11-25",
+                "2026-11-25 Order tiles +kitchen @computer due:2026-11-25",
                 "2026-11-28 Call Bob @phone due:2026-11-28",
+                "2026-11-30 Quote from Ann +kitchen @waiting due:2026-11-30",
             ]
         );
     }
 
     #[test]
-    fn entries_know_their_project() {
-        let vault = Vault::load(&MemoryStorage::with_files(&[
-            ("todo.txt", "Buy grout +kitchen\nBuy milk\n"),
-            ("kitchen.todo.txt", "Measure the wall\n"),
-        ]))
-        .unwrap();
-        let in_kitchen: Vec<String> = vault
-            .entries()
-            .into_iter()
-            .filter(|entry| entry.in_project("kitchen"))
-            .map(|entry| entry.task.to_string())
-            .collect();
-        assert_eq!(in_kitchen, vec!["Buy grout +kitchen", "Measure the wall"]);
+    fn each_view_hides_by_its_own_rules() {
+        let rules = Rules {
+            next: hide(&["waiting"], &["t"]),
+            list: hide(&["someday"], &[]),
+            agenda: hide(&["waiting"], &["t"]),
+            ..Rules::default()
+        };
+        let vault = Vault::load(&sample()).unwrap().with_rules(rules);
+        let today = d("2026-11-27");
+
+        // The agenda hides the waiting task, and it hides the deferred task
+        // until its defer date.
+        let due = |until: &str| -> Vec<String> {
+            vault
+                .agenda(today, d(until))
+                .iter()
+                .map(|(_, entry)| entry.task.body().to_string())
+                .collect()
+        };
+        assert_eq!(
+            due("2027-12-31"),
+            vec![
+                "Order tiles +kitchen @computer due:2026-11-25",
+                "Call Bob @phone due:2026-11-28",
+            ]
+        );
+        let on_defer_date = vault.agenda(d("2026-12-15"), d("2027-12-31"));
+        assert_eq!(on_defer_date.len(), 3);
+
+        // The list hides only the someday task.
+        let listed = bodies(&vault.listed(&Filter::default(), today));
+        assert_eq!(listed.len(), 8);
+        assert!(!listed.contains(&"Learn to sail @someday".to_string()));
+        assert!(listed.contains(&"Quote from Ann +kitchen @waiting due:2026-11-30".to_string()));
+
+        // The next actions keep the someday task, because the next rules do
+        // not name it.
+        let next = bodies(&vault.next_actions(today));
+        assert!(next.contains(&"Learn to sail @someday".to_string()));
+        assert!(!next.contains(&"Quote from Ann +kitchen @waiting due:2026-11-30".to_string()));
+    }
+
+    #[test]
+    fn adding_and_removing_words_edits_the_task_in_place() {
+        let mut storage = sample();
+        let mut vault = Vault::load(&storage).unwrap();
+        vault
+            .edit(&ListKind::Todo, 4, |task| task.add_word("@waiting"))
+            .unwrap();
+        vault
+            .edit(&ListKind::Todo, 6, |task| {
+                task.remove_word("@waiting");
+                Ok(())
+            })
+            .unwrap();
+        assert!(vault
+            .edit(&ListKind::Todo, 1, |task| task.add_word("@waiting"))
+            .is_err());
+        vault.save(&mut storage).unwrap();
+
+        assert_eq!(
+            storage.read("todo.txt").unwrap().unwrap(),
+            "(A) Call Bob @phone due:2026-11-28\n\
+             \n\
+             Buy milk @errands\n\
+             Renew passport t:2026-12-15 due:2027-01-10\n\
+             Measure the wall +kitchen @home @waiting\n\
+             Order tiles +kitchen @computer due:2026-11-25\n\
+             Quote from Ann +kitchen due:2026-11-30\n\
+             Learn to sail @someday\n"
+        );
     }
 
     #[test]
@@ -628,15 +745,30 @@ mod tests {
         let mut storage = sample();
         let mut vault = Vault::load(&storage).unwrap();
         vault
-            .add(&ListKind::Inbox, "(B) new at the bottom", Some(d("2026-11-27")), Position::Bottom)
+            .add(
+                &ListKind::Inbox,
+                "(B) new at the bottom",
+                Some(d("2026-11-27")),
+                Position::Bottom,
+            )
             .unwrap();
         vault
-            .add(&ListKind::Inbox, "2026-01-01 new at the top", Some(d("2026-11-27")), Position::Top)
+            .add(
+                &ListKind::Inbox,
+                "2026-01-01 new at the top",
+                Some(d("2026-11-27")),
+                Position::Top,
+            )
             .unwrap();
-        vault.add(&ListKind::Inbox, "no date", None, Position::Bottom).unwrap();
-        assert!(vault.add(&ListKind::Inbox, "   ", None, Position::Bottom).is_err());
-        assert!(vault.add(&ListKind::Inbox, "two\nlines", None, Position::Bottom).is_err());
-        assert!(vault.add(&project("missing"), "x", None, Position::Bottom).is_err());
+        vault
+            .add(&ListKind::Inbox, "no date", None, Position::Bottom)
+            .unwrap();
+        assert!(vault
+            .add(&ListKind::Inbox, "   ", None, Position::Bottom)
+            .is_err());
+        assert!(vault
+            .add(&ListKind::Inbox, "two\nlines", None, Position::Bottom)
+            .is_err());
 
         assert_eq!(vault.save(&mut storage).unwrap(), 1);
         assert_eq!(
@@ -660,8 +792,15 @@ mod tests {
             storage.read("inbox.txt").unwrap().unwrap(),
             "read that article\nidea about tiles\n"
         );
-        assert_eq!(storage.read("todo.txt").unwrap(), before.read("todo.txt").unwrap());
+        assert_eq!(
+            storage.read("todo.txt").unwrap(),
+            before.read("todo.txt").unwrap()
+        );
         assert_eq!(storage.read("done.txt").unwrap(), None);
+        assert_eq!(
+            storage.read("kitchen.todo.txt").unwrap(),
+            before.read("kitchen.todo.txt").unwrap()
+        );
     }
 
     #[test]
@@ -671,8 +810,8 @@ mod tests {
             "first\n(A) Water plants due:2026-11-27 rec:1w\nlast\n",
         )]);
         let mut vault = Vault::load(&storage).unwrap();
-        vault.complete(&ListKind::Next, 1, d("2026-11-27")).unwrap();
-        assert!(vault.complete(&ListKind::Next, 1, d("2026-11-27")).is_err());
+        vault.complete(&ListKind::Todo, 1, d("2026-11-27")).unwrap();
+        assert!(vault.complete(&ListKind::Todo, 1, d("2026-11-27")).is_err());
         vault.save(&mut storage).unwrap();
         assert_eq!(
             storage.read("todo.txt").unwrap().unwrap(),
@@ -683,78 +822,66 @@ mod tests {
     #[test]
     fn blank_lines_and_missing_lines_are_not_tasks() {
         let mut vault = Vault::load(&sample()).unwrap();
-        assert!(vault.complete(&ListKind::Next, 1, d("2026-11-27")).is_err());
-        assert!(vault.complete(&ListKind::Next, 99, d("2026-11-27")).is_err());
-        assert!(vault.remove(&ListKind::Next, 1).is_err());
-        assert!(vault.reorder(&ListKind::Next, 0, 99).is_err());
+        assert!(vault.complete(&ListKind::Todo, 1, d("2026-11-27")).is_err());
+        assert!(vault
+            .complete(&ListKind::Todo, 99, d("2026-11-27"))
+            .is_err());
+        assert!(vault.remove(&ListKind::Todo, 1).is_err());
+        assert!(vault.reorder(&ListKind::Todo, 0, 99).is_err());
     }
 
     #[test]
     fn a_failed_edit_changes_nothing() {
         let mut vault = Vault::load(&sample()).unwrap();
-        let result = vault.edit(&ListKind::Next, 0, |task| {
+        let result = vault.edit(&ListKind::Todo, 0, |task| {
             task.set_body("changed")?;
-            task.set_priority(Some('?'))
+            task.set_priority(Some('?'), &TagKeys::default())
         });
         assert!(result.is_err());
-        let list = vault.list(&ListKind::Next).unwrap();
-        assert_eq!(list.file().tasks()[0].to_string(), "(A) Call Bob @phone due:2026-11-28");
+        let list = vault.list(&ListKind::Todo);
+        assert_eq!(
+            list.file().tasks()[0].to_string(),
+            "(A) Call Bob @phone due:2026-11-28"
+        );
         assert!(!list.is_dirty());
 
         vault
-            .edit(&ListKind::Next, 0, |task| task.set_priority(Some('B')))
+            .edit(&ListKind::Todo, 0, |task| {
+                task.set_priority(Some('B'), &TagKeys::default())
+            })
             .unwrap();
-        let list = vault.list(&ListKind::Next).unwrap();
-        assert_eq!(list.file().tasks()[0].to_string(), "(B) Call Bob @phone due:2026-11-28");
+        let list = vault.list(&ListKind::Todo);
+        assert_eq!(
+            list.file().tasks()[0].to_string(),
+            "(B) Call Bob @phone due:2026-11-28"
+        );
     }
 
     #[test]
-    fn processing_the_inbox_moves_tasks_to_other_lists() {
-        let mut storage = sample();
+    fn processing_the_inbox_moves_tasks_to_the_todo_list() {
+        let mut storage = MemoryStorage::with_files(&[
+            ("inbox.txt", "idea about tiles\nread that article\n"),
+            ("todo.txt", "Call Bob\n"),
+        ]);
         let mut vault = Vault::load(&storage).unwrap();
         vault
-            .move_to(&ListKind::Inbox, 0, &project("kitchen"), Position::Top)
+            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Top)
             .unwrap();
         vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Someday, Position::Bottom)
+            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
             .unwrap();
         assert!(vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Next, Position::Bottom)
+            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
+            .is_err());
+        assert!(vault
+            .move_to(&ListKind::Todo, 0, &ListKind::Todo, Position::Bottom)
             .is_err());
         vault.save(&mut storage).unwrap();
 
         assert_eq!(storage.read("inbox.txt").unwrap().unwrap(), "");
         assert_eq!(
-            storage.read("kitchen.todo.txt").unwrap().unwrap(),
-            "idea about tiles\nMeasure the wall @home\nOrder tiles @computer due:2026-11-25\n"
-        );
-        assert_eq!(
-            storage.read("someday.txt").unwrap().unwrap(),
-            "Learn to sail\nread that article\n"
-        );
-    }
-
-    #[test]
-    fn a_move_to_a_missing_list_keeps_the_task() {
-        let mut vault = Vault::load(&sample()).unwrap();
-        assert!(vault
-            .move_to(&ListKind::Inbox, 0, &project("missing"), Position::Bottom)
-            .is_err());
-        assert!(vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Inbox, Position::Bottom)
-            .is_err());
-        assert_eq!(vault.entries_in(&ListKind::Inbox).len(), 2);
-    }
-
-    #[test]
-    fn a_task_leaving_a_project_list_keeps_the_project_name() {
-        let mut vault = Vault::load(&sample()).unwrap();
-        vault
-            .move_to(&project("kitchen"), 0, &ListKind::Someday, Position::Bottom)
-            .unwrap();
-        assert_eq!(
-            bodies(&vault.entries_in(&ListKind::Someday)),
-            vec!["Learn to sail", "Measure the wall @home +kitchen"]
+            storage.read("todo.txt").unwrap().unwrap(),
+            "idea about tiles\nCall Bob\nread that article\n"
         );
     }
 
@@ -762,40 +889,33 @@ mod tests {
     fn archiving_moves_completed_tasks_to_done_in_order() {
         let mut storage = sample();
         let mut vault = Vault::load(&storage).unwrap();
-        vault.complete(&project("kitchen"), 1, d("2026-11-27")).unwrap();
-        vault.complete(&ListKind::Next, 0, d("2026-11-26")).unwrap();
-        assert_eq!(vault.archive(), 2);
+        vault.complete(&ListKind::Todo, 5, d("2026-11-27")).unwrap();
+        vault.complete(&ListKind::Todo, 0, d("2026-11-26")).unwrap();
+        vault
+            .complete(&ListKind::Inbox, 1, d("2026-11-27"))
+            .unwrap();
+        assert_eq!(vault.archive(), 3);
         assert_eq!(vault.archive(), 0);
         vault.save(&mut storage).unwrap();
 
         assert_eq!(
             storage.read("done.txt").unwrap().unwrap(),
-            "x 2026-11-26 Call Bob @phone due:2026-11-28 pri:A\nx 2026-11-27 Order tiles @computer due:2026-11-25 +kitchen\n"
+            "x 2026-11-27 read that article\n\
+             x 2026-11-26 Call Bob @phone due:2026-11-28 pri:A\n\
+             x 2026-11-27 Order tiles +kitchen @computer due:2026-11-25\n"
+        );
+        assert_eq!(
+            storage.read("inbox.txt").unwrap().unwrap(),
+            "idea about tiles\n"
         );
         assert_eq!(
             storage.read("todo.txt").unwrap().unwrap(),
-            "\nBuy milk @errands\nRenew passport t:2026-12-15 due:2027-01-10\n"
-        );
-        assert_eq!(
-            storage.read("kitchen.todo.txt").unwrap().unwrap(),
-            "Measure the wall @home\n"
-        );
-    }
-
-    #[test]
-    fn creates_projects() {
-        let mut storage = MemoryStorage::new();
-        let mut vault = Vault::load(&storage).unwrap();
-        vault.create_project("learn-rust").unwrap();
-        assert!(vault.create_project("learn-rust").is_err());
-        assert!(vault.create_project("two words").is_err());
-        vault
-            .add(&project("learn-rust"), "Read the book", None, Position::Bottom)
-            .unwrap();
-        vault.save(&mut storage).unwrap();
-        assert_eq!(
-            storage.read("learn-rust.todo.txt").unwrap().unwrap(),
-            "Read the book\n"
+            "\n\
+             Buy milk @errands\n\
+             Renew passport t:2026-12-15 due:2027-01-10\n\
+             Measure the wall +kitchen @home\n\
+             Quote from Ann +kitchen @waiting due:2026-11-30\n\
+             Learn to sail @someday\n"
         );
     }
 }

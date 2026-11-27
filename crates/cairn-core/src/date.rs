@@ -29,7 +29,9 @@ impl Date {
         let year = i16::try_from(year).ok()?;
         let month = i8::try_from(month).ok()?;
         let day = i8::try_from(day).ok()?;
-        civil::Date::new(year, month, day).ok().and_then(Date::checked)
+        civil::Date::new(year, month, day)
+            .ok()
+            .and_then(Date::checked)
     }
 
     /// Parses a date in the exact form `YYYY-MM-DD`. Returns `None` for any

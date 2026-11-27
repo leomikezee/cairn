@@ -14,6 +14,55 @@ use std::fmt;
 use crate::date::Date;
 use crate::error::{Error, Result};
 
+/// The text at the start of a completed task.
+const COMPLETION_MARKER: &str = "x ";
+/// The first character of a project word, as in `+kitchen`.
+pub const PROJECT_PREFIX: char = '+';
+/// The first character of a context word, as in `@phone`.
+pub const CONTEXT_PREFIX: char = '@';
+/// The character between the key and the value of a tag.
+pub const TAG_SEPARATOR: char = ':';
+/// A value that starts with this text belongs to a URL, not to a tag.
+const URL_VALUE_PREFIX: &str = "//";
+
+/// The keys that [`TagKeys::default`] uses. They are the usual names in
+/// todo.txt tools.
+pub const DEFAULT_DUE_KEY: &str = "due";
+pub const DEFAULT_RECURRENCE_KEY: &str = "rec";
+pub const DEFAULT_PRIORITY_KEY: &str = "pri";
+pub const DEFAULT_NOTE_KEY: &str = "note";
+
+/// The keys of the tags that Cairn gives a meaning to. No key is fixed in
+/// the code. A front end reads the keys from the user's settings, so a user
+/// can name the tags in any language.
+///
+/// Each meaning has a list of keys. Cairn reads the first key of the list
+/// that a task has. When Cairn writes a tag, it changes the key that the
+/// task already has. If the task has none, Cairn writes the first key of
+/// the list. An empty list turns the meaning off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagKeys {
+    /// The tags that hold the due date of a task.
+    pub due: Vec<String>,
+    /// The tags that hold the interval of a repeating task.
+    pub recurrence: Vec<String>,
+    /// The tags that hold the priority of a completed task.
+    pub priority: Vec<String>,
+    /// The tags that hold the id of the note that a task refers to.
+    pub note: Vec<String>,
+}
+
+impl Default for TagKeys {
+    fn default() -> TagKeys {
+        TagKeys {
+            due: vec![DEFAULT_DUE_KEY.to_string()],
+            recurrence: vec![DEFAULT_RECURRENCE_KEY.to_string()],
+            priority: vec![DEFAULT_PRIORITY_KEY.to_string()],
+            note: vec![DEFAULT_NOTE_KEY.to_string()],
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     completed: bool,
@@ -35,7 +84,7 @@ impl Task {
             body: String::new(),
         };
         let mut rest = line;
-        if let Some(after) = rest.strip_prefix("x ") {
+        if let Some(after) = rest.strip_prefix(COMPLETION_MARKER) {
             task.completed = true;
             rest = after;
             if let Some((date, after)) = take_date(rest) {
@@ -98,10 +147,10 @@ impl Task {
     }
 
     /// Returns the priority letter. For a completed task, returns the
-    /// priority from the `pri:` tag.
-    pub fn priority(&self) -> Option<char> {
+    /// priority from the priority tag.
+    pub fn priority(&self, keys: &TagKeys) -> Option<char> {
         if self.completed {
-            let value = self.tag("pri")?;
+            let value = self.value_in(&keys.priority)?;
             let mut chars = value.chars();
             match (chars.next(), chars.next()) {
                 (Some(letter), None) if letter.is_ascii_uppercase() => Some(letter),
@@ -114,7 +163,7 @@ impl Task {
 
     /// Sets or clears the priority. The priority must be a letter from `A`
     /// to `Z`.
-    pub fn set_priority(&mut self, priority: Option<char>) -> Result<()> {
+    pub fn set_priority(&mut self, priority: Option<char>, keys: &TagKeys) -> Result<()> {
         if let Some(letter) = priority {
             if !letter.is_ascii_uppercase() {
                 return Err(Error::Invalid(format!(
@@ -124,7 +173,7 @@ impl Task {
         }
         if self.completed {
             let value = priority.map(|letter| letter.to_string());
-            self.write_tag("pri", value.as_deref());
+            self.set_value_in(&keys.priority, value.as_deref());
         } else {
             self.priority = priority;
         }
@@ -154,30 +203,30 @@ impl Task {
         Ok(())
     }
 
-    /// Completes the task on the date `today`. Moves the priority into a
-    /// `pri:` tag, as other todo.txt tools do. Does nothing if the task is
-    /// already completed.
-    pub fn complete(&mut self, today: Date) {
+    /// Completes the task on the date `today`. Moves the priority into the
+    /// priority tag, as other todo.txt tools do with `pri:`. Does nothing if
+    /// the task is already completed.
+    pub fn complete(&mut self, today: Date, keys: &TagKeys) {
         if self.completed {
             return;
         }
         if let Some(letter) = self.priority.take() {
-            self.write_tag("pri", Some(&letter.to_string()));
+            self.set_value_in(&keys.priority, Some(&letter.to_string()));
         }
         self.completed = true;
         self.completion_date = Some(today);
     }
 
     /// Reopens a completed task. Reverses the changes of [`Task::complete`].
-    pub fn uncomplete(&mut self) {
+    pub fn uncomplete(&mut self, keys: &TagKeys) {
         if !self.completed {
             return;
         }
-        let priority = self.priority();
+        let priority = self.priority(keys);
         self.completed = false;
         self.completion_date = None;
         if priority.is_some() {
-            self.write_tag("pri", None);
+            self.set_value_in(&keys.priority, None);
             self.priority = priority;
         }
     }
@@ -185,13 +234,13 @@ impl Task {
     /// Returns the project names from the `+name` words, in order and
     /// without the plus sign.
     pub fn projects(&self) -> Vec<&str> {
-        self.words_with_prefix('+')
+        self.words_with_prefix(PROJECT_PREFIX)
     }
 
     /// Returns the context names from the `@name` words, in order and
     /// without the at sign.
     pub fn contexts(&self) -> Vec<&str> {
-        self.words_with_prefix('@')
+        self.words_with_prefix(CONTEXT_PREFIX)
     }
 
     /// Returns all `key:value` tags, in order.
@@ -215,42 +264,151 @@ impl Task {
             return Err(Error::Invalid(format!("{key:?} is not a valid tag key")));
         }
         if let Some(value) = value {
-            if value.is_empty() || value.starts_with("//") || value.contains(char::is_whitespace) {
-                return Err(Error::Invalid(format!("{value:?} is not a valid tag value")));
+            if value.is_empty()
+                || value.starts_with(URL_VALUE_PREFIX)
+                || value.contains(char::is_whitespace)
+            {
+                return Err(Error::Invalid(format!(
+                    "{value:?} is not a valid tag value"
+                )));
             }
         }
         self.write_tag(key, value);
         Ok(())
     }
 
-    /// Returns the due date from the `due:` tag. Returns `None` if the tag
-    /// is missing or its value is not a valid date.
-    pub fn due(&self) -> Option<Date> {
-        self.tag("due").and_then(Date::parse)
+    /// Returns the value of the first tag in `keys` that the task has.
+    pub fn value_in(&self, keys: &[String]) -> Option<&str> {
+        keys.iter().find_map(|key| self.tag(key))
     }
 
-    pub fn set_due(&mut self, date: Option<Date>) {
+    /// Sets the value of a tag that can have any of the keys in `keys`.
+    ///
+    /// - With a value, changes the tag that the task already has. If the
+    ///   task has none of the keys, adds a tag with the first key.
+    /// - With `None`, removes the tag of every key.
+    ///
+    /// Does nothing if `keys` is empty. Skips a key or a value that is not
+    /// valid in a tag.
+    pub fn set_value_in(&mut self, keys: &[String], value: Option<&str>) {
+        match value {
+            Some(value) => {
+                let key = keys
+                    .iter()
+                    .find(|key| self.tag(key).is_some())
+                    .or(keys.first())
+                    .cloned();
+                if let Some(key) = key {
+                    // An error means that the settings hold a key that
+                    // cannot be a tag. The task then stays as it is.
+                    let _ = self.set_tag(&key, Some(value));
+                }
+            }
+            None => {
+                for key in keys {
+                    let _ = self.set_tag(key, None);
+                }
+            }
+        }
+    }
+
+    /// Returns the due date from the due tag. Returns `None` if the tag is
+    /// missing or its value is not a valid date.
+    pub fn due(&self, keys: &TagKeys) -> Option<Date> {
+        keys.due.iter().find_map(|key| self.date_tag(key))
+    }
+
+    pub fn set_due(&mut self, date: Option<Date>, keys: &TagKeys) {
         let value = date.map(|date| date.to_string());
-        self.write_tag("due", value.as_deref());
+        self.set_value_in(&keys.due, value.as_deref());
     }
 
-    /// Returns the defer date from the `t:` tag. Before the defer date, the
-    /// task does not appear in the next actions.
-    pub fn threshold(&self) -> Option<Date> {
-        self.tag("t").and_then(Date::parse)
+    /// Returns the id of the note that the task refers to, from the note
+    /// tag.
+    pub fn note_id(&self, keys: &TagKeys) -> Option<&str> {
+        self.value_in(&keys.note)
     }
 
-    pub fn set_threshold(&mut self, date: Option<Date>) {
+    /// Returns the date in the value of the tag `key`. Returns `None` if the
+    /// tag is missing or its value is not a valid date.
+    pub fn date_tag(&self, key: &str) -> Option<Date> {
+        self.tag(key).and_then(Date::parse)
+    }
+
+    /// Sets the tag `key` to a date, or removes the tag if `date` is `None`.
+    /// Returns an error if `key` is not a valid tag key.
+    pub fn set_date_tag(&mut self, key: &str, date: Option<Date>) -> Result<()> {
         let value = date.map(|date| date.to_string());
-        self.write_tag("t", value.as_deref());
+        self.set_tag(key, value.as_deref())
+    }
+
+    /// Returns true if the tag `key` hides the task on the date `today`. The
+    /// caller chooses the key; no tag hides a task on its own.
+    ///
+    /// - A tag with a date as its value hides the task until that date. On
+    ///   the date and after it, the tag hides nothing.
+    /// - A tag with any other value hides the task always.
+    /// - A task without the tag is not hidden.
+    pub fn hidden_by_tag(&self, key: &str, today: Date) -> bool {
+        match self.tag(key) {
+            Some(value) => Date::parse(value).is_none_or(|date| date > today),
+            None => false,
+        }
     }
 
     /// Adds the word `+name` at the end. Does nothing if the task already
     /// has that word.
     pub fn add_project(&mut self, name: &str) {
         if !self.projects().contains(&name) {
-            self.append_word(&format!("+{name}"));
+            self.append_word(&format!("{PROJECT_PREFIX}{name}"));
         }
+    }
+
+    /// Returns true if the task has the word `+name`.
+    pub fn has_project(&self, name: &str) -> bool {
+        self.projects().contains(&name)
+    }
+
+    /// Returns true if the task has the word `@name`.
+    pub fn has_context(&self, name: &str) -> bool {
+        self.contexts().contains(&name)
+    }
+
+    /// Returns true if the body has this exact word, such as `+kitchen` or
+    /// `@phone`.
+    pub fn has_word(&self, word: &str) -> bool {
+        self.body.split_whitespace().any(|w| w == word)
+    }
+
+    /// Adds a word at the end, such as `+kitchen` or `@phone`. Does nothing
+    /// if the task already has the word. Returns an error if `word` is
+    /// empty or contains whitespace.
+    pub fn add_word(&mut self, word: &str) -> Result<()> {
+        if word.is_empty() || word.contains(char::is_whitespace) {
+            return Err(Error::Invalid(format!("{word:?} is not one word")));
+        }
+        if !self.has_word(word) {
+            self.append_word(word);
+        }
+        Ok(())
+    }
+
+    /// Removes every copy of a word. Does not change the rest of the body.
+    /// Returns true if the task had the word.
+    pub fn remove_word(&mut self, word: &str) -> bool {
+        let mut removed = false;
+        // Each removal changes the byte ranges, so find the next word again.
+        loop {
+            let found = word_spans(&self.body)
+                .into_iter()
+                .find(|&(start, end)| &self.body[start..end] == word);
+            let Some((start, end)) = found else {
+                break;
+            };
+            self.remove_span(start, end);
+            removed = true;
+        }
+        removed
     }
 
     /// Returns true if the body contains `needle`. Case does not matter.
@@ -275,24 +433,27 @@ impl Task {
         });
         match (found, value) {
             (Some((start, end)), Some(value)) => {
-                self.body.replace_range(start..end, &format!("{key}:{value}"));
+                self.body
+                    .replace_range(start..end, &format!("{key}{TAG_SEPARATOR}{value}"));
             }
-            (Some((start, end)), None) => {
-                // Remove one adjacent whitespace character with the tag, so
-                // that no double space remains.
-                let before = self.body[..start].char_indices().next_back();
-                let range = match before {
-                    Some((index, _)) => index..end,
-                    None => {
-                        let after = self.body[end..].chars().next();
-                        start..end + after.map_or(0, char::len_utf8)
-                    }
-                };
-                self.body.replace_range(range, "");
-            }
-            (None, Some(value)) => self.append_word(&format!("{key}:{value}")),
+            (Some((start, end)), None) => self.remove_span(start, end),
+            (None, Some(value)) => self.append_word(&format!("{key}{TAG_SEPARATOR}{value}")),
             (None, None) => {}
         }
+    }
+
+    /// Removes the word at a byte range of the body. Removes one adjacent
+    /// whitespace character with the word, so that no double space remains.
+    fn remove_span(&mut self, start: usize, end: usize) {
+        let before = self.body[..start].char_indices().next_back();
+        let range = match before {
+            Some((index, _)) => index..end,
+            None => {
+                let after = self.body[end..].chars().next();
+                start..end + after.map_or(0, char::len_utf8)
+            }
+        };
+        self.body.replace_range(range, "");
     }
 
     /// Adds a word after the last visible character. Whitespace at the end
@@ -310,7 +471,7 @@ impl Task {
 impl fmt::Display for Task {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.completed {
-            f.write_str("x ")?;
+            f.write_str(COMPLETION_MARKER)?;
             if let Some(date) = self.completion_date {
                 write!(f, "{date} ")?;
             }
@@ -359,8 +520,8 @@ fn is_tag_key(key: &str) -> bool {
 /// Splits a `key:value` word into the key and the value. Returns `None` for
 /// a word that is not a tag, such as `10:30` or `https://example.org`.
 fn split_tag(word: &str) -> Option<(&str, &str)> {
-    let (key, value) = word.split_once(':')?;
-    if !is_tag_key(key) || value.is_empty() || value.starts_with("//") {
+    let (key, value) = word.split_once(TAG_SEPARATOR)?;
+    if !is_tag_key(key) || value.is_empty() || value.starts_with(URL_VALUE_PREFIX) {
         return None;
     }
     Some((key, value))
@@ -392,6 +553,67 @@ mod tests {
 
     fn d(text: &str) -> Date {
         Date::parse(text).unwrap()
+    }
+
+    /// The tag keys of the default settings.
+    fn keys() -> TagKeys {
+        TagKeys::default()
+    }
+
+    #[test]
+    fn tag_keys_can_have_other_names_and_languages() {
+        let keys = TagKeys {
+            due: vec!["截止".to_string(), "due".to_string()],
+            priority: vec!["优先".to_string()],
+            ..TagKeys::default()
+        };
+        // Cairn reads the first key of the list that the task has.
+        assert_eq!(
+            Task::parse("交报告 截止:2026-12-01").due(&keys),
+            Some(d("2026-12-01"))
+        );
+        assert_eq!(
+            Task::parse("Send report due:2026-12-02").due(&keys),
+            Some(d("2026-12-02"))
+        );
+        assert_eq!(Task::parse("Send report 期限:2026-12-03").due(&keys), None);
+
+        // Cairn changes the key that the task has, and adds the first key
+        // of the list to a task that has none.
+        let mut english = Task::parse("Send report due:2026-12-02");
+        english.set_due(Some(d("2026-12-09")), &keys);
+        assert_eq!(english.to_string(), "Send report due:2026-12-09");
+        let mut plain = Task::parse("交报告");
+        plain.set_due(Some(d("2026-12-09")), &keys);
+        assert_eq!(plain.to_string(), "交报告 截止:2026-12-09");
+        plain.set_due(None, &keys);
+        assert_eq!(plain.to_string(), "交报告");
+
+        let mut task = Task::parse("(A) 交报告");
+        task.complete(d("2026-11-28"), &keys);
+        assert_eq!(task.to_string(), "x 2026-11-28 交报告 优先:A");
+        assert_eq!(task.priority(&keys), Some('A'));
+        task.uncomplete(&keys);
+        assert_eq!(task.to_string(), "(A) 交报告");
+    }
+
+    #[test]
+    fn an_empty_list_of_keys_turns_the_meaning_off() {
+        let keys = TagKeys {
+            due: Vec::new(),
+            priority: Vec::new(),
+            ..TagKeys::default()
+        };
+        let mut task = Task::parse("(A) Send report due:2026-12-02");
+        assert_eq!(task.due(&keys), None);
+        task.set_due(Some(d("2026-12-09")), &keys);
+        task.complete(d("2026-11-28"), &keys);
+        assert_eq!(task.to_string(), "x 2026-11-28 Send report due:2026-12-02");
+        assert_eq!(task.note_id(&TagKeys::default()), None);
+        assert_eq!(
+            Task::parse("Read note:202611271030").note_id(&TagKeys::default()),
+            Some("202611271030")
+        );
     }
 
     #[test]
@@ -432,7 +654,7 @@ mod tests {
     fn reads_the_leading_markers() {
         let task = Task::parse("(B) 2026-11-27 Write spec +cairn @desk");
         assert!(!task.is_completed());
-        assert_eq!(task.priority(), Some('B'));
+        assert_eq!(task.priority(&keys()), Some('B'));
         assert_eq!(task.creation_date(), Some(d("2026-11-27")));
         assert_eq!(task.body(), "Write spec +cairn @desk");
 
@@ -440,7 +662,7 @@ mod tests {
         assert!(done.is_completed());
         assert_eq!(done.completion_date(), Some(d("2026-11-28")));
         assert_eq!(done.creation_date(), Some(d("2026-11-27")));
-        assert_eq!(done.priority(), Some('B'));
+        assert_eq!(done.priority(&keys()), Some('B'));
     }
 
     #[test]
@@ -454,8 +676,19 @@ mod tests {
             task.tags(),
             vec![("due", "2026-12-01"), ("t", "2026-11-30")]
         );
-        assert_eq!(task.due(), Some(d("2026-12-01")));
-        assert_eq!(task.threshold(), Some(d("2026-11-30")));
+        assert_eq!(task.due(&keys()), Some(d("2026-12-01")));
+        assert_eq!(task.date_tag("t"), Some(d("2026-11-30")));
+        assert_eq!(task.date_tag("missing"), None);
+
+        // A tag with a date hides the task until that date.
+        assert!(task.hidden_by_tag("t", d("2026-11-29")));
+        assert!(!task.hidden_by_tag("t", d("2026-11-30")));
+        assert!(!task.hidden_by_tag("t", d("2026-12-01")));
+        // Any key works, and a task without the tag is not hidden.
+        assert!(Task::parse("Later start:2027-01-01").hidden_by_tag("start", d("2026-11-29")));
+        assert!(!task.hidden_by_tag("start", d("2026-11-29")));
+        // A tag with a value that is not a date hides the task always.
+        assert!(Task::parse("Ask blocked:ann").hidden_by_tag("blocked", d("2026-11-29")));
         assert_eq!(task.tag("missing"), None);
     }
 
@@ -463,34 +696,34 @@ mod tests {
     fn an_invalid_due_date_is_kept_but_not_reported() {
         let task = Task::parse("Pay rent due:soon");
         assert_eq!(task.tag("due"), Some("soon"));
-        assert_eq!(task.due(), None);
+        assert_eq!(task.due(&keys()), None);
         assert_eq!(task.to_string(), "Pay rent due:soon");
     }
 
     #[test]
     fn sets_replaces_and_removes_tags_in_place() {
         let mut task = Task::parse("Pay rent  @home");
-        task.set_due(Some(d("2026-12-01")));
+        task.set_due(Some(d("2026-12-01")), &keys());
         assert_eq!(task.to_string(), "Pay rent  @home due:2026-12-01");
-        task.set_due(Some(d("2026-12-05")));
+        task.set_due(Some(d("2026-12-05")), &keys());
         assert_eq!(task.to_string(), "Pay rent  @home due:2026-12-05");
-        task.set_due(None);
+        task.set_due(None, &keys());
         assert_eq!(task.to_string(), "Pay rent  @home");
 
         let mut first = Task::parse("due:2026-12-01 Pay rent");
-        first.set_due(None);
+        first.set_due(None, &keys());
         assert_eq!(first.to_string(), "Pay rent");
 
         let mut middle = Task::parse("Pay due:2026-12-01 rent");
-        middle.set_due(None);
+        middle.set_due(None, &keys());
         assert_eq!(middle.to_string(), "Pay rent");
 
         let mut only = Task::parse("due:2026-12-01");
-        only.set_due(None);
+        only.set_due(None, &keys());
         assert_eq!(only.to_string(), "");
 
         let mut empty = Task::parse("");
-        empty.set_due(Some(d("2026-12-01")));
+        empty.set_due(Some(d("2026-12-01")), &keys());
         assert_eq!(empty.to_string(), "due:2026-12-01");
     }
 
@@ -508,36 +741,42 @@ mod tests {
         assert!(task.set_tag("1st", Some("x")).is_err());
         assert!(task.set_tag("key", Some("")).is_err());
         assert!(task.set_tag("key", Some("two words")).is_err());
-        assert!(task.set_priority(Some('a')).is_err());
-        assert!(task.set_priority(Some('1')).is_err());
+        assert!(task.set_priority(Some('a'), &keys()).is_err());
+        assert!(task.set_priority(Some('1'), &keys()).is_err());
         assert_eq!(task.to_string(), "Pay rent");
     }
 
     #[test]
     fn completing_moves_the_priority_into_a_tag_and_back() {
         let mut task = Task::parse("(A) 2026-11-27 Call Bob @phone");
-        task.complete(d("2026-11-28"));
-        assert_eq!(task.to_string(), "x 2026-11-28 2026-11-27 Call Bob @phone pri:A");
-        assert_eq!(task.priority(), Some('A'));
+        task.complete(d("2026-11-28"), &keys());
+        assert_eq!(
+            task.to_string(),
+            "x 2026-11-28 2026-11-27 Call Bob @phone pri:A"
+        );
+        assert_eq!(task.priority(&keys()), Some('A'));
 
         // A second call to `complete` changes nothing.
-        task.complete(d("2026-11-30"));
-        assert_eq!(task.to_string(), "x 2026-11-28 2026-11-27 Call Bob @phone pri:A");
+        task.complete(d("2026-11-30"), &keys());
+        assert_eq!(
+            task.to_string(),
+            "x 2026-11-28 2026-11-27 Call Bob @phone pri:A"
+        );
 
-        task.uncomplete();
+        task.uncomplete(&keys());
         assert_eq!(task.to_string(), "(A) 2026-11-27 Call Bob @phone");
     }
 
     #[test]
     fn priority_changes_follow_the_completion_state() {
         let mut task = Task::parse("Call Bob");
-        task.set_priority(Some('C')).unwrap();
+        task.set_priority(Some('C'), &keys()).unwrap();
         assert_eq!(task.to_string(), "(C) Call Bob");
-        task.set_priority(None).unwrap();
+        task.set_priority(None, &keys()).unwrap();
         assert_eq!(task.to_string(), "Call Bob");
 
         let mut done = Task::parse("x 2026-11-28 Call Bob");
-        done.set_priority(Some('B')).unwrap();
+        done.set_priority(Some('B'), &keys()).unwrap();
         assert_eq!(done.to_string(), "x 2026-11-28 Call Bob pri:B");
     }
 
@@ -546,6 +785,39 @@ mod tests {
         let mut task = Task::parse("x Call Bob");
         assert!(task.set_creation_date(Some(d("2026-11-27"))).is_err());
         assert_eq!(task.to_string(), "x Call Bob");
+    }
+
+    #[test]
+    fn finds_a_whole_word_only() {
+        let task = Task::parse("Fix @waitingroom sign +kitchen");
+        assert!(task.has_word("+kitchen"));
+        assert!(task.has_word("@waitingroom"));
+        assert!(!task.has_word("@waiting"));
+        assert!(task.has_context("waitingroom"));
+        assert!(!task.has_context("waiting"));
+    }
+
+    #[test]
+    fn adding_and_removing_a_word_changes_only_that_word() {
+        let mut task = Task::parse("(A) Quote  from Ann +kitchen @phone due:2026-12-05");
+        task.add_word("@waiting").unwrap();
+        task.add_word("@waiting").unwrap();
+        assert_eq!(
+            task.to_string(),
+            "(A) Quote  from Ann +kitchen @phone due:2026-12-05 @waiting"
+        );
+        assert!(task.remove_word("+kitchen"));
+        assert!(!task.remove_word("+kitchen"));
+        assert_eq!(
+            task.to_string(),
+            "(A) Quote  from Ann @phone due:2026-12-05 @waiting"
+        );
+        assert!(task.add_word("two words").is_err());
+        assert!(task.add_word("").is_err());
+
+        let mut repeated = Task::parse("@waiting Ask @waiting Ann @waiting");
+        assert!(repeated.remove_word("@waiting"));
+        assert_eq!(repeated.to_string(), "Ask Ann");
     }
 
     #[test]

@@ -44,6 +44,7 @@ tags: [sync, design]
 |---|---|
 | `id` | The id of the note |
 | `title` | The title of the note |
+| `aliases` | Other names of the note. A list, or one string that is a single alias. |
 | `type` | The type of the note: `fleeting`, `literature`, `permanent`, or any other word |
 | `tags` | A list, or one string with commas or spaces between the tags. Cairn removes a `#` at the start of a tag. |
 
@@ -85,6 +86,7 @@ order:
 1. The ids of all notes.
 2. The file names of all notes, without `.md`.
 3. The titles of all notes, without regard to case.
+4. The aliases of all notes, without regard to case.
 
 The first match is the target. A wikilink with no match is a broken link. A
 broken link is valid.

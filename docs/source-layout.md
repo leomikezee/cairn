@@ -1,6 +1,7 @@
 # Source layout
 
-The repository has one crate, `cairn-core`.
+The repository has two crates. `cairn-core` is the core library, and
+`cairn-cli` is the `cairn` command.
 
 ## `crates/cairn-core/src`
 
@@ -21,6 +22,23 @@ To list the files, run this command from the repository root:
 
 ```sh
 ls crates/cairn-core/src
+```
+
+## `crates/cairn-cli/src`
+
+| File | Contents |
+|---|---|
+| `main.rs` | The entry point. Reads the arguments, the clock, and the environment. |
+| `cli.rs` | The command-line grammar |
+| `app.rs` | The context of one run, the error type, and the names of lists and tasks |
+| `task.rs` | The `cairn task` commands |
+| `note.rs` | The `cairn note` commands |
+| `config.rs` | The config file and the choice of the vault folder |
+
+To list the files, run this command from the repository root:
+
+```sh
+ls crates/cairn-cli/src
 ```
 
 ## Other directories

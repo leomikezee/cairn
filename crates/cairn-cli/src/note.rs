@@ -1,0 +1,238 @@
+//! The `cairn note` commands.
+
+use std::process::Command;
+
+use cairn_core::note::{NOTES_DIR, NOTE_EXTENSION};
+use cairn_core::storage::{join, walk, SEPARATOR, VAULT_ROOT};
+use cairn_core::{DirStorage, NewNote, Note, NoteIndex, Storage};
+
+use crate::app::{fail, join_words, CliResult, Ctx};
+use crate::cli::NoteCommand;
+
+pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
+    let mut index = NoteIndex::load(&ctx.storage)?;
+    match command {
+        NoteCommand::New {
+            kind,
+            tags,
+            no_edit,
+            title,
+        } => {
+            let id = index.free_id(ctx.today, ctx.hour, ctx.minute)?;
+            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+            let note = index.create(
+                &mut ctx.storage,
+                &id,
+                &NewNote {
+                    title: &join_words(&title),
+                    kind: kind.as_deref(),
+                    tags: &tags,
+                },
+            )?;
+            writeln!(ctx.out, "{}", note.path)?;
+            if !no_edit {
+                open_in_editor(ctx, &note.path)?;
+            }
+        }
+        NoteCommand::List { tag } => {
+            let notes: Vec<&Note> = match &tag {
+                Some(tag) => index.tagged(tag),
+                None => index.notes().iter().collect(),
+            };
+            print_notes(ctx, &notes)?;
+        }
+        NoteCommand::Find { query } => {
+            print_notes(ctx, &index.search(&join_words(&query)))?;
+        }
+        NoteCommand::Show { note } => {
+            let note = find(&index, &note)?;
+            write!(ctx.out, "{}", note.text)?;
+        }
+        NoteCommand::Open { note } => {
+            let path = find(&index, &note)?.path.clone();
+            open_in_editor(ctx, &path)?;
+        }
+        NoteCommand::Backlinks { note } => {
+            let note = find(&index, &note)?;
+            print_notes(ctx, &index.backlinks(note))?;
+        }
+        NoteCommand::Check => {
+            for (path, target) in index.broken_links() {
+                writeln!(ctx.out, "{path}  [[{target}]]")?;
+            }
+        }
+        NoteCommand::Import { dir } => {
+            if !dir.is_dir() {
+                return fail(format!("{} is not a folder", dir.display()));
+            }
+            let source = DirStorage::new(&dir);
+            let mut copied = 0;
+            let mut skipped = 0;
+            for path in walk(&source, VAULT_ROOT)? {
+                if !path.ends_with(NOTE_EXTENSION) {
+                    continue;
+                }
+                let target = join(NOTES_DIR, &path);
+                // Never replace a note that is already in the vault.
+                if ctx.storage.read(&target)?.is_some() {
+                    skipped += 1;
+                    continue;
+                }
+                if let Some(text) = source.read(&path)? {
+                    ctx.storage.write(&target, &text)?;
+                    copied += 1;
+                }
+            }
+            writeln!(
+                ctx.out,
+                "imported {copied} notes, skipped {skipped} that already exist"
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn find<'a>(index: &'a NoteIndex, target: &str) -> CliResult<&'a Note> {
+    match index.resolve(target) {
+        Some(note) => Ok(note),
+        None => fail(format!(
+            "no note has the id, file name, or title {target:?}"
+        )),
+    }
+}
+
+/// Prints the id and the title of each note.
+fn print_notes(ctx: &mut Ctx<'_>, notes: &[&Note]) -> CliResult<()> {
+    let width = notes.iter().map(|note| note.id.len()).max().unwrap_or(0);
+    for note in notes {
+        writeln!(ctx.out, "{:<width$}  {}", note.id, note.title)?;
+    }
+    Ok(())
+}
+
+/// Opens a file of the vault in the editor and waits for the editor to
+/// exit. Prints a hint if no editor is set.
+fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
+    let Some(editor) = &ctx.editor else {
+        writeln!(ctx.out, "Set $EDITOR to open notes from cairn.")?;
+        return Ok(());
+    };
+    // The editor value can contain arguments, as in `code --wait`.
+    let mut words = editor.split_whitespace();
+    let Some(program) = words.next() else {
+        return fail("$EDITOR is empty");
+    };
+    let mut file = ctx.storage.root().to_path_buf();
+    for part in path.split(SEPARATOR) {
+        file.push(part);
+    }
+    let status = Command::new(program).args(words).arg(&file).status()?;
+    if !status.success() {
+        return fail(format!("{program} exited with {status}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::testing::{cairn, file};
+
+    #[test]
+    fn creates_lists_and_finds_notes() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        let created = cairn(
+            dir,
+            &[
+                "note",
+                "new",
+                "--type",
+                "permanent",
+                "-t",
+                "sync",
+                "Sync",
+                "design",
+            ],
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            created,
+            "notes/202611271030-sync-design.md\nSet $EDITOR to open notes from cairn.\n"
+        );
+        // A second note in the same minute gets the next minute as its id.
+        assert_eq!(
+            cairn(dir, &["note", "new", "--no-edit", "Merge"], "").unwrap(),
+            "notes/202611271031-merge.md\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "list"], "").unwrap(),
+            "202611271030  Sync design\n202611271031  Merge\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "list", "--tag", "sync"], "").unwrap(),
+            "202611271030  Sync design\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "find", "merge"], "").unwrap(),
+            "202611271031  Merge\n"
+        );
+        let shown = cairn(dir, &["note", "show", "sync design"], "").unwrap();
+        assert_eq!(shown, file(dir, "notes/202611271030-sync-design.md"));
+        assert!(shown.contains("title: Sync design"), "{shown}");
+    }
+
+    #[test]
+    fn shows_backlinks_and_broken_links() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        std::fs::write(
+            dir.join("notes/a.md"),
+            "# Alpha\n\nSee [[b]] and [[ghost]].\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes/b.md"), "# Beta\n").unwrap();
+        assert_eq!(
+            cairn(dir, &["note", "backlinks", "Beta"], "").unwrap(),
+            "a  Alpha\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "check"], "").unwrap(),
+            "notes/a.md  [[ghost]]\n"
+        );
+        assert!(cairn(dir, &["note", "show", "ghost"], "").is_err());
+    }
+
+    #[test]
+    fn imports_markdown_files_and_keeps_existing_notes() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        std::fs::write(dir.join("notes/keep.md"), "mine\n").unwrap();
+
+        let source = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(source.path().join("deep")).unwrap();
+        std::fs::write(source.path().join("keep.md"), "theirs\n").unwrap();
+        std::fs::write(source.path().join("new.md"), "new\n").unwrap();
+        std::fs::write(source.path().join("deep/nested.md"), "nested\n").unwrap();
+        std::fs::write(source.path().join("image.png"), "png").unwrap();
+
+        let import = ["note", "import", source.path().to_str().unwrap()];
+        assert_eq!(
+            cairn(dir, &import, "").unwrap(),
+            "imported 2 notes, skipped 1 that already exist\n"
+        );
+        // The copies have the same paths and the same text as the sources.
+        assert_eq!(file(dir, "notes/keep.md"), "mine\n");
+        assert_eq!(file(dir, "notes/new.md"), "new\n");
+        assert_eq!(file(dir, "notes/deep/nested.md"), "nested\n");
+        assert_eq!(file(dir, "notes/image.png"), "");
+
+        // A second import adds nothing.
+        assert_eq!(
+            cairn(dir, &import, "").unwrap(),
+            "imported 0 notes, skipped 3 that already exist\n"
+        );
+    }
+}

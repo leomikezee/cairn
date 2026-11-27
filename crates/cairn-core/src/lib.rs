@@ -27,12 +27,12 @@ pub mod vault;
 
 pub use date::Date;
 pub use error::{Error, Result};
-pub use task::Task;
-pub use todo_file::TodoFile;
 pub use note::{NewNote, Note, NoteIndex};
 pub use query::{Filter, Show};
 pub use storage::{MemoryStorage, Storage};
-pub use vault::{Entry, ListKind, Position, TodoList, Vault};
+pub use task::{TagKeys, Task};
+pub use todo_file::TodoFile;
+pub use vault::{Entry, Hide, ListKind, Position, Rules, TodoList, Vault};
 
 #[cfg(not(target_family = "wasm"))]
 pub use storage::DirStorage;

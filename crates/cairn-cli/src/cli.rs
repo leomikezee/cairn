@@ -1,0 +1,209 @@
+//! The command-line grammar. Every task command is under `cairn task`, and
+//! every note command is under `cairn note`.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+use crate::app::LIST_INBOX;
+use crate::config::VAULT_VARIABLE;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "cairn",
+    version,
+    about = "Plain-text GTD, Zettelkasten, and pomodoro"
+)]
+pub struct Cli {
+    /// The vault folder. This option overrides the config file.
+    #[arg(long, global = true, env = VAULT_VARIABLE, value_name = "DIR")]
+    pub vault: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Create a vault with its lists and folders, and make it the default vault
+    Init {
+        /// The folder. The default is the current folder.
+        path: Option<PathBuf>,
+    },
+    /// Print the skill that teaches an LLM the vault format and the commands
+    Skill,
+    /// Work with tasks
+    #[command(subcommand)]
+    Task(TaskCommand),
+    /// Work with notes
+    #[command(subcommand)]
+    Note(NoteCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TaskCommand {
+    /// Add a task. The default list is the inbox.
+    Add {
+        /// The list: inbox or todo
+        #[arg(short, long, default_value = LIST_INBOX, value_name = "LIST")]
+        list: String,
+        /// Put the task at the top of the list
+        #[arg(long)]
+        top: bool,
+        /// The text of the task
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+    /// Show tasks. Narrow the result with @context, +project, and words.
+    List {
+        /// Show only this list: inbox, todo, or done. Repeat the option for
+        /// more lists.
+        #[arg(short, long = "list", value_name = "LIST")]
+        lists: Vec<String>,
+        /// Show open and completed tasks
+        #[arg(long)]
+        all: bool,
+        /// Show only completed tasks
+        #[arg(long, conflicts_with = "all")]
+        done: bool,
+        /// Words such as @home, +kitchen, or tiles
+        query: Vec<String>,
+    },
+    /// Show the tasks that you can do today. Leaves out the tasks that the
+    /// [next] table of the config file hides.
+    Next {
+        /// Words such as @home, +kitchen, or tiles
+        query: Vec<String>,
+    },
+    /// Process the inbox one capture at a time
+    Inbox,
+    /// Complete tasks
+    Done {
+        /// Tasks in the form LIST:LINE, such as todo:3
+        #[arg(required = true, value_name = "TASK")]
+        tasks: Vec<String>,
+    },
+    /// Reopen a completed task
+    Reopen {
+        /// The task in the form LIST:LINE
+        task: String,
+    },
+    /// Move a task to another list
+    Move {
+        /// The task in the form LIST:LINE
+        task: String,
+        /// The destination: inbox, todo, or done
+        list: String,
+        /// Put the task at the top of the list
+        #[arg(long)]
+        top: bool,
+    },
+    /// Add words to a task: +project, @context, or key:value
+    Tag {
+        /// The task in the form LIST:LINE
+        task: String,
+        /// Words such as +kitchen, @waiting, or due:2026-12-05
+        #[arg(required = true, value_name = "WORD")]
+        words: Vec<String>,
+    },
+    /// Remove words from a task: +project, @context, or a tag key
+    Untag {
+        /// The task in the form LIST:LINE
+        task: String,
+        /// Words such as +kitchen, @waiting, or due
+        #[arg(required = true, value_name = "WORD")]
+        words: Vec<String>,
+    },
+    /// Move a task to another line of the same list
+    Reorder {
+        /// The task in the form LIST:LINE
+        task: String,
+        /// The new line number
+        line: usize,
+    },
+    /// Replace the text of a task
+    Edit {
+        /// The task in the form LIST:LINE
+        task: String,
+        /// The new text of the task
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+    /// Delete a task
+    Rm {
+        /// The task in the form LIST:LINE
+        task: String,
+    },
+    /// Move all completed tasks to done.txt
+    Archive,
+    /// Show the tasks with a due date, with the earliest date first
+    Agenda {
+        /// The number of days after today to include
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+    },
+    /// Show what a weekly review needs
+    Review,
+    /// Add the tasks of a todo.txt file to a list
+    Import {
+        /// The todo.txt file
+        file: PathBuf,
+        /// The list: inbox or todo
+        #[arg(short, long, default_value = LIST_INBOX, value_name = "LIST")]
+        list: String,
+    },
+    /// Show the projects and the number of open tasks in each one
+    Projects,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NoteCommand {
+    /// Create a note and open it in $EDITOR
+    New {
+        /// The type of the note, such as fleeting, literature, or permanent
+        #[arg(long = "type", value_name = "TYPE")]
+        kind: Option<String>,
+        /// A tag. Repeat the option for more tags.
+        #[arg(short, long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// Do not open the note in $EDITOR
+        #[arg(long)]
+        no_edit: bool,
+        /// The title of the note
+        #[arg(required = true)]
+        title: Vec<String>,
+    },
+    /// Show all notes
+    List {
+        /// Show only the notes that have this tag
+        #[arg(short, long, value_name = "TAG")]
+        tag: Option<String>,
+    },
+    /// Show the notes that contain every word
+    Find {
+        #[arg(required = true)]
+        query: Vec<String>,
+    },
+    /// Print a note
+    Show {
+        /// The id, the file name, or the title of the note
+        note: String,
+    },
+    /// Open a note in $EDITOR
+    Open {
+        /// The id, the file name, or the title of the note
+        note: String,
+    },
+    /// Show the notes that link to a note
+    Backlinks {
+        /// The id, the file name, or the title of the note
+        note: String,
+    },
+    /// Show the wikilinks that match no note
+    Check,
+    /// Copy the Markdown files of a folder into notes/
+    Import {
+        /// The folder that contains the Markdown files
+        dir: PathBuf,
+    },
+}

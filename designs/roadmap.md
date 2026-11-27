@@ -32,26 +32,34 @@ Phase 1 is complete.
 
 ## Phase 2: command-line tool
 
-The `cairn` command uses the `clap` crate.
+Phase 2 is complete. The
+[command reference](../docs/command-reference.md) lists every command.
 
-- Task commands: `cairn add`, `cairn inbox`, `cairn next`, `cairn done`,
-  `cairn move`, `cairn archive`, `cairn agenda`, and `cairn review`.
-  `cairn inbox` shows the captures one at a time so that you can process
-  each one.
-- Note commands: `cairn note new`, `cairn note find`, and
-  `cairn note backlinks`. A note opens in `$EDITOR`.
-- `cairn import`, for existing Markdown notes and todo.txt files.
-- Configuration that holds the path of the vault.
-- A measurement of the index time on a large vault. The result decides
-  whether Cairn needs the index cache that
-  [Architecture](architecture.md#why-cairn-has-no-daemon-and-no-shared-memory)
-  describes.
+The `cairn` command is the crate `cairn-cli`, and it uses the `clap` crate.
+The commands are in three groups:
+
+- `cairn task` has every task command: `add`, `list`, `next`, `inbox`,
+  `done`, `reopen`, `move`, `tag`, `untag`, `reorder`, `edit`, `rm`,
+  `archive`, `agenda`, `review`, `import`, and `projects`.
+  `cairn task inbox` shows the captures one at a time so that you can
+  process each one.
+- `cairn note` has every note command: `new`, `list`, `find`, `show`,
+  `open`, `backlinks`, `check`, and `import`. A note opens in `$EDITOR`.
+- `cairn pomo` will have every pomodoro command. Phase 3 adds it.
+
+`cairn init` creates a vault and writes its path to the config file.
+
+`scripts/bench-index.sh` measured the commands on a vault with 5000 notes.
+A note command took about 105 ms, so Cairn does not need the index cache
+yet.
+[Architecture](architecture.md#why-cairn-has-no-daemon-and-no-shared-memory)
+has the numbers and the decision.
 
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
 - A dashboard that uses the `ratatui` crate. The dashboard shows the inbox,
   the next actions, the projects, the agenda, and the notes. You can move a
-  task up, down, and to another list.
+  task up and down, and you can add and remove its words.
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
   log is in the vault. The commands are `cairn pomo start`,
   `cairn pomo status`, and `cairn pomo stop`. The desktop shows a

@@ -44,14 +44,39 @@ Each group of tests in the output ends with a line that starts with
 Run each of these commands.
 
 ```sh
+cargo fmt
 cargo test
 cargo clippy --all-targets -- -D warnings
-cargo fmt
+scripts/smoke-test.sh
 nix fmt
 ```
 
 `cargo clippy` prints nothing after `Finished` when the code has no lint
 warnings.
+
+`scripts/smoke-test.sh` builds the `cairn` command and runs it against a
+temporary vault and a temporary config directory. It does not read or
+change your own vault or your own config file. The last line of its output
+is `All N checks passed.` If a check fails, the script stops and prints the
+output that it checked.
+
+## Measure the commands on a large vault
+
+```sh
+scripts/bench-index.sh              # 5000 notes and 2000 open tasks
+scripts/bench-index.sh 20000 5000   # 20000 notes and 5000 open tasks
+```
+
+The script generates a vault of random notes and tasks in a temporary
+folder, builds `cairn` in release mode, and prints the mean time of each
+command in milliseconds. It does not read or change your own vault or your
+own config file.
+
+| Variable | Effect |
+|---|---|
+| `KEEP=1` | Keeps the generated vault and prints its path |
+| `RUNS=N` | Runs each command `N` times. The default is 5. |
+| `CAIRN=PATH` | Uses this `cairn` binary and does not build one |
 
 ## If Nix cannot find a new file
 

@@ -17,6 +17,8 @@ direnv loads the tools from `flake.nix`. Outside a direnv shell, put
 | Run the tests | `cargo test` |
 | Lint | `cargo clippy --all-targets -- -D warnings` |
 | Format the Rust code | `cargo fmt` |
+| Run the `cairn` command against a temporary vault | `scripts/smoke-test.sh` |
+| Measure the commands on a large random vault | `scripts/bench-index.sh` |
 | Format the Nix files | `nix fmt` |
 
 Nix reads only the files that git tracks. Run `git add` on a new file before
@@ -78,10 +80,21 @@ Keep the message short.
   requirement in `specs/`, and give the reason in a comment. The todo.txt
   parser is the one case so far.
   [Architecture](designs/architecture.md) gives the reason.
+- **Name each literal.** A string, a character, or a number that names a
+  part of the vault format or of the command line is a constant or an enum,
+  defined one time. Examples are file names, tag keys, front matter fields,
+  list names, markers, and environment variables. Messages for the user and
+  test data stay in place.
 - **Indent with spaces.** Do not use tab characters in code or in
   documents, and that includes code blocks in Markdown.
 - **Change the vault format in `specs/` first.** Change the spec and the
   code in the same commit.
+- **Keep the smoke test current.** When you add or change a command in
+  `crates/cairn-cli`, add or change its checks in `scripts/smoke-test.sh`.
+- **Keep the skill current.** `skills/cairn/SKILL.md` teaches an LLM the
+  vault format and the commands, and `cairn skill` prints that file. When you change the format in `specs/` or
+  a command in `crates/cairn-cli`, change the skill and
+  `docs/command-reference.md` in the same commit.
 
 ## Front ends
 

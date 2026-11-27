@@ -2,6 +2,7 @@
 //! decide which tasks match `@home +kitchen` are in this module.
 
 use crate::date::Date;
+use crate::task::{TagKeys, CONTEXT_PREFIX, PROJECT_PREFIX};
 use crate::vault::{Entry, ListKind};
 
 /// Selects open tasks, completed tasks, or both.
@@ -21,16 +22,15 @@ pub struct Filter {
     pub lists: Vec<ListKind>,
     /// The task has all of these contexts.
     pub contexts: Vec<String>,
-    /// The task belongs to all of these projects. A task belongs to a
-    /// project through its list or through a `+name` word.
+    /// The task has the `+name` word of all of these projects.
     pub projects: Vec<String>,
     /// The body of the task contains all of these words. Case does not
     /// matter.
     pub words: Vec<String>,
     pub priority: Option<char>,
     pub show: Show,
-    /// The task has no defer date after this date.
-    pub available_on: Option<Date>,
+    /// The task has none of these contexts.
+    pub without_contexts: Vec<String>,
     /// The task has a due date on or before this date.
     pub due_by: Option<Date>,
 }
@@ -42,9 +42,11 @@ impl Filter {
     pub fn from_query(query: &str) -> Filter {
         let mut filter = Filter::default();
         for word in query.split_whitespace() {
-            if let Some(context) = word.strip_prefix('@').filter(|name| !name.is_empty()) {
+            let context = word.strip_prefix(CONTEXT_PREFIX);
+            let project = word.strip_prefix(PROJECT_PREFIX);
+            if let Some(context) = context.filter(|name| !name.is_empty()) {
                 filter.contexts.push(context.to_string());
-            } else if let Some(project) = word.strip_prefix('+').filter(|name| !name.is_empty()) {
+            } else if let Some(project) = project.filter(|name| !name.is_empty()) {
                 filter.projects.push(project.to_string());
             } else {
                 filter.words.push(word.to_string());
@@ -53,7 +55,9 @@ impl Filter {
         filter
     }
 
-    pub fn matches(&self, entry: &Entry<'_>) -> bool {
+    /// Returns true if the task meets every condition. `keys` holds the keys
+    /// of the due tag and the priority tag.
+    pub fn matches(&self, entry: &Entry<'_>, keys: &TagKeys) -> bool {
         let task = entry.task;
         if !self.lists.is_empty() && !self.lists.contains(entry.list) {
             return false;
@@ -63,14 +67,17 @@ impl Filter {
             Show::Completed if !task.is_completed() => return false,
             _ => {}
         }
-        if !self.projects.iter().all(|project| entry.in_project(project)) {
+        if !self
+            .projects
+            .iter()
+            .all(|project| task.has_project(project))
+        {
             return false;
         }
-        let contexts = task.contexts();
         if !self
             .contexts
             .iter()
-            .all(|context| contexts.contains(&context.as_str()))
+            .all(|context| task.has_context(context))
         {
             return false;
         }
@@ -78,17 +85,19 @@ impl Filter {
             return false;
         }
         if let Some(priority) = self.priority {
-            if task.priority() != Some(priority) {
+            if task.priority(keys) != Some(priority) {
                 return false;
             }
         }
-        if let Some(today) = self.available_on {
-            if task.threshold().is_some_and(|date| date > today) {
-                return false;
-            }
+        if self
+            .without_contexts
+            .iter()
+            .any(|context| task.has_context(context))
+        {
+            return false;
         }
         if let Some(day) = self.due_by {
-            if !task.due().is_some_and(|date| date <= day) {
+            if !task.due(keys).is_some_and(|date| date <= day) {
                 return false;
             }
         }
@@ -111,11 +120,13 @@ mod tests {
             ("inbox.txt", "Tiles idea @home\n"),
             (
                 "todo.txt",
-                "(A) Call Bob @phone due:2026-11-28\nBuy grout +kitchen @errands\nx 2026-11-20 Buy paint @errands\nRenew passport @home t:2026-12-15\n",
-            ),
-            (
-                "kitchen.todo.txt",
-                "Measure the wall @home\nOrder TILES @computer @home due:2026-12-05\n",
+                "(A) Call Bob @phone due:2026-11-28\n\
+                 Buy grout +kitchen @errands\n\
+                 x 2026-11-20 Buy paint @errands\n\
+                 Renew passport @home t:2026-12-15\n\
+                 Measure the wall +kitchen @home\n\
+                 Order TILES +kitchen @computer @home due:2026-12-05\n\
+                 Quote from Ann +kitchen @waiting\n",
             ),
         ]))
         .unwrap()
@@ -131,7 +142,7 @@ mod tests {
 
     #[test]
     fn the_default_filter_matches_every_open_task() {
-        assert_eq!(found(&Filter::default()).len(), 6);
+        assert_eq!(found(&Filter::default()).len(), 7);
     }
 
     #[test]
@@ -149,21 +160,22 @@ mod tests {
             vec![
                 "Tiles idea @home",
                 "Renew passport @home t:2026-12-15",
-                "Measure the wall @home",
-                "Order TILES @computer @home due:2026-12-05",
+                "Measure the wall +kitchen @home",
+                "Order TILES +kitchen @computer @home due:2026-12-05",
             ]
         );
         assert_eq!(
             found(&Filter::from_query("+kitchen")),
             vec![
                 "Buy grout +kitchen @errands",
-                "Measure the wall @home",
-                "Order TILES @computer @home due:2026-12-05",
+                "Measure the wall +kitchen @home",
+                "Order TILES +kitchen @computer @home due:2026-12-05",
+                "Quote from Ann +kitchen @waiting",
             ]
         );
         assert_eq!(
             found(&Filter::from_query("@home +kitchen tiles")),
-            vec!["Order TILES @computer @home due:2026-12-05"]
+            vec!["Order TILES +kitchen @computer @home due:2026-12-05"]
         );
         assert!(found(&Filter::from_query("@home @phone")).is_empty());
     }
@@ -192,24 +204,27 @@ mod tests {
             show: Show::All,
             ..Filter::default()
         };
-        assert_eq!(found(&all).len(), 7);
+        assert_eq!(found(&all).len(), 8);
     }
 
     #[test]
-    fn filters_by_dates() {
-        let available = Filter {
-            available_on: Some(d("2026-11-27")),
-            ..Filter::from_query("@home")
+    fn filters_out_tasks_with_a_context() {
+        let not_waiting = Filter {
+            without_contexts: vec!["waiting".to_string()],
+            ..Filter::from_query("+kitchen")
         };
         assert_eq!(
-            found(&available),
+            found(&not_waiting),
             vec![
-                "Tiles idea @home",
-                "Measure the wall @home",
-                "Order TILES @computer @home due:2026-12-05",
+                "Buy grout +kitchen @errands",
+                "Measure the wall +kitchen @home",
+                "Order TILES +kitchen @computer @home due:2026-12-05",
             ]
         );
+    }
 
+    #[test]
+    fn filters_by_due_date() {
         let due = Filter {
             due_by: Some(d("2026-11-30")),
             ..Filter::default()

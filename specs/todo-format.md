@@ -66,18 +66,38 @@ A tag has these limits:
 
 For example, `10:30` and `https://example.org` are not tags.
 
+No context has a meaning in Cairn. You define every context, for example
+`@phone` or `@waiting`. [Contexts](vault-format.md#contexts) describes how
+a front end can hide the tasks with some contexts.
+
 ## Tags that have a meaning in Cairn
 
-| Tag | Meaning |
-|---|---|
-| `due:YYYY-MM-DD` | The due date. The task appears in the agenda. |
-| `t:YYYY-MM-DD` | The defer date. Before this date, the task does not appear in the next actions. |
-| `rec:<interval>` | The task repeats. See [Repeating tasks](#repeating-tasks). |
-| `pri:A` | The priority that a completed task had. |
-| `note:<id>` | The task refers to the note with this id. |
+Four tags have a meaning. The format does not fix their keys. A front end
+has a setting with a list of keys for each one, so you can use keys in your
+own language. The table shows the default key of the `cairn` command.
 
-If Cairn cannot read the value of a tag, the tag has no effect, and Cairn
-keeps the tag as written. An example is `due:soon`.
+| Meaning | Default tag | Value |
+|---|---|---|
+| The due date. The task appears in the agenda. | `due:YYYY-MM-DD` | A date |
+| The task repeats. See [Repeating tasks](#repeating-tasks). | `rec:<interval>` | An interval |
+| The priority that a completed task had. | `pri:A` | A letter from `A` to `Z` |
+| The task refers to a note. | `note:<id>` | The id of the note |
+
+- Cairn reads the first key of the list that a task has.
+- When Cairn writes one of these tags, it changes the key that the task
+  already has. If the task has none of the keys, Cairn writes the first
+  key of the list.
+- If the list of a tag is empty, that meaning is off.
+- If Cairn cannot read the value of one of these tags, the tag has no
+  effect, and Cairn keeps the tag as written. An example is `due:soon`.
+
+The rest of this document writes the default keys, `due:`, `rec:`, and
+`pri:`. The [command reference](../docs/command-reference.md#tag-keys)
+lists the settings of the `cairn` command.
+
+No other tag has a meaning in the format. A front end can let you name tags
+that hide a task, for example `t:2026-12-15` for a defer date.
+[Hidden tasks](vault-format.md#hidden-tasks) has the rules.
 
 ### Completed tasks
 
@@ -108,13 +128,19 @@ The value of `rec:` is a whole number of 1 or more and a unit. An optional
 
 When you complete a repeating task, Cairn adds the next task on the line
 after the completed task. The next task is open and has the same text and
-the same priority. The dates of the next task follow these rules:
+the same priority.
+
+A defer date is a date in a tag that your settings name to hide a task from
+the next actions. A task can have more than one. Only those tags move. A
+date in any other tag stays as it is.
+
+The dates of the next task follow these rules:
 
 | The completed task has | The next task gets |
 |---|---|
 | A due date | The new due date |
 | A due date and a defer date | The new due date, and a defer date the same number of days before it |
-| Only a defer date | The new defer date |
+| Only defer dates | The first defer date moves one interval. The other defer dates keep their distance from it. |
 | No due date and no defer date | A due date |
 
 - If the completed task had a creation date, the creation date of the next
@@ -128,9 +154,9 @@ the same priority. The dates of the next task follow these rules:
 - **A line that you did not edit keeps every byte.** If Cairn reads a file
   and writes the file back, the two files are identical.
 - **An edit changes only one word.** When Cairn changes a tag, Cairn
-  replaces only that word. Cairn puts a new tag or a new project after the
-  last visible character of the line. The spacing in the rest of the line
-  does not change.
+  replaces only that word. Cairn puts a new tag, a new project, or a new
+  context after the last visible character of the line. The spacing in the
+  rest of the line does not change.
 - **The order of lines does not change.** See
   [Order of lines](vault-format.md#order-of-lines).
 - **A task is one line.** Cairn rejects text that contains a line break.

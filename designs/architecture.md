@@ -138,10 +138,11 @@ A daemon is a background process that keeps running. A daemon could keep
 all tasks and notes indexed in memory, and a shared-memory segment could
 give every command access to that index. Cairn uses neither.
 
-- **The data is small.** The todo lists take a few kilobytes. To read and
-  parse all of them costs much less than to start the process. A vault with
-  a few thousand notes should index in tens of milliseconds. That number is
-  an estimate. Phase 2 measures it.
+- **The data is small.** `scripts/bench-index.sh` measured a vault with
+  5000 notes, 2000 open tasks, and 4000 archived tasks, 21 MB on disk. A
+  task command took from 5 to 13 ms. A note command took about 105 ms,
+  because it reads and parses every note. That is about 20 microseconds for
+  each note.
 - **A daemon must still watch the files.** An editor or a sync tool can
   change a file while the daemon runs. A daemon therefore needs cache
   invalidation and its own start and stop handling, and it adds a second
@@ -152,7 +153,12 @@ give every command access to that index. Cairn uses neither.
 - **Phones and browsers cannot use a daemon or shared memory.** Each app
   keeps its own index in memory while the app is open.
 
-If the measurement in phase 2 shows that note indexing is slow, the fix is
+The time of a note command grows in proportion to the number of notes. At
+5000 notes, a note command is at the limit of what feels instant, about
+100 ms. A vault with a few hundred notes takes a few milliseconds. Cairn
+therefore has no index cache yet.
+
+If a vault grows well past 5000 notes, the fix is
 an index cache file outside the vault. The cache stores the parsed data of
 each note with the path, the size, and the modification time of the note. A
 command then parses only the notes that changed. The operating system keeps

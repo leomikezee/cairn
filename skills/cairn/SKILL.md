@@ -1,0 +1,264 @@
+---
+name: cairn
+description: "Work in a Cairn vault: plain-text GTD tasks in todo.txt files and Zettelkasten notes in Markdown. Use when the user asks to capture, list, complete, move, or review tasks, to create, find, or link notes, or to read or edit the files of a Cairn vault."
+---
+
+# Cairn
+
+A Cairn vault is one folder of plain-text files. Tasks are todo.txt files
+and notes are Markdown files. Use the `cairn` command to change the vault.
+Read the files directly when a command does not show what you need.
+
+## Rules
+
+- Use `cairn` commands to add, complete, move, and edit tasks. The commands
+  keep the format valid.
+- If you edit a todo file by hand, change only the lines that the user
+  asked about. Do not re-sort, reformat, or remove blank lines.
+- The order of lines in a todo file belongs to the user. Do not change the
+  order unless the user asks.
+- One task is one line.
+- A task reference such as `todo:3` changes when lines above it move. Run a
+  command that shows the tasks again before you use an old reference.
+- Do not delete a task or a note unless the user asks.
+
+## Find the vault
+
+Cairn uses the first of these: the `--vault <DIR>` option, the
+`CAIRN_VAULT` variable, and the `vault` field of
+`~/.config/cairn/config.toml`. `cairn init [DIR]` creates the lists and
+the folders of a vault, keeps the files that exist, and writes the path of
+the vault to the config file.
+
+## Files in a vault
+
+| File | List name | Contents |
+|---|---|---|
+| `inbox.txt` | `inbox` | Captures that the user has not processed |
+| `todo.txt` | `todo` | Every task that the user has processed |
+| `done.txt` | `done` | Completed tasks, moved here by `cairn task archive` |
+| `notes/` | | Notes. Subfolders are allowed. |
+| `journal/` | | One note for each day, named `YYYY-MM-DD.md` |
+
+There are no other todo files. Words in a task say what the task belongs
+to.
+
+## Projects and contexts
+
+A project is the word `+name` in a task. The name is one word. No command
+creates a project, and a project exists while an open task has its word.
+
+A context is the word `@name` in a task. No context has a meaning in
+Cairn. The user chooses the names.
+
+## The user's settings
+
+No tag and no context has a fixed meaning. The user's config file,
+`~/.config/cairn/config.toml`, names the tags that have a meaning, and the
+contexts and the tags that hide a task from each view. Read the file before
+you assume a name. The values below are the defaults.
+
+```toml
+[tags]
+due = ["due"]
+rec = ["rec"]
+pri = ["pri"]
+note = ["note"]
+
+[next]
+hide_contexts = ["waiting", "someday"]
+hide_tags = ["t"]
+
+[list]
+hide_contexts = []
+hide_tags = []
+
+[agenda]
+hide_contexts = ["someday"]
+hide_tags = []
+```
+
+- Each setting in `[tags]` is a list of keys. The user can add keys in
+  another language, for example `due = ["截止", "due"]`. Every key in the
+  list has the meaning.
+- When you write one of these tags on a task, use the key that the task
+  already has. If the task has none, use the first key of the list.
+- The rest of this skill writes the default keys: `due:`, `rec:`, `pri:`,
+  and `note:`.
+
+## Hidden tasks
+
+Each view of the tasks has a table in the config file with two settings.
+
+- `[next]` is for `cairn task next`, `[list]` for `cairn task list`, and
+  `[agenda]` for `cairn task agenda`. The values above are the defaults.
+- A task with a context in `hide_contexts` is hidden from that view.
+- A task with a tag in `hide_tags` is hidden until the date in the value of
+  the tag. If the value is not a date, the task is hidden always.
+
+With the default config:
+
+| Word | Use it when |
+|---|---|
+| `@waiting` | The user cannot act until another person does. The user says "waiting for", "blocked by", or "asked Ann". Name the person in the text of the task. |
+| `@someday` | The user has not committed to the task |
+| `t:YYYY-MM-DD` | The user wants to defer the task. The task is not a next action before this date. |
+
+```sh
+cairn task add -l todo Order the tiles +kitchen
+cairn task tag todo:3 @waiting         # hide the task from next
+cairn task untag todo:3 @waiting       # show the task in next again
+cairn task tag todo:3 +kitchen due:2026-12-05
+cairn task tag todo:4 t:2026-12-15     # defer the task
+cairn task untag todo:4 t              # remove the defer date
+cairn task list @waiting
+cairn task list +kitchen
+```
+
+## Task lines
+
+```
+(A) 2026-11-27 Call Bob about the tiles +kitchen @phone due:2026-12-01
+x 2026-11-28 2026-11-27 Call Bob about the tiles +kitchen @phone pri:A
+```
+
+| Part | Meaning |
+|---|---|
+| `x ` at the start | The task is completed. The completion date follows. |
+| `(A) ` at the start | The priority, `A` to `Z`. Only an open task has it. |
+| `YYYY-MM-DD ` | The creation date |
+| `+name` | The task belongs to the project `name` |
+| `@name` | The context, such as `@phone` or `@home` |
+| `due:YYYY-MM-DD` | The due date |
+| `t:YYYY-MM-DD` | With the default config, the defer date. See "Hidden tasks". |
+| `rec:2w` | The task repeats 2 weeks after completion. Units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date. |
+| `pri:A` | The priority that a completed task had |
+| `note:<id>` | The task refers to the note with this id |
+
+Every context is the user's own. See "Hidden tasks" for the contexts and
+the tags that hide a task from a view.
+
+## Task commands
+
+A task is `LIST:LINE`, such as `todo:3` or `inbox:1`. `LIST` is `inbox`,
+`todo`, or `done`. Each command that shows tasks prints this reference at
+the start of each line.
+
+| Command | Effect |
+|---|---|
+| `cairn task add [-l LIST] [--top] TEXT...` | Adds a task. The default list is `inbox`. |
+| `cairn task list [-l LIST]... [--all \| --done] [QUERY...]` | Shows open tasks |
+| `cairn task next [QUERY...]` | Shows what the user can do today |
+| `cairn task done TASK...` | Completes tasks. A repeating task gets its next task. |
+| `cairn task reopen TASK` | Reopens a completed task |
+| `cairn task move TASK LIST [--top]` | Moves a task to another list |
+| `cairn task tag TASK WORD...` | Adds words to a task: `+project`, `@context`, or `key:value`. A tag that the task has gets the new value. |
+| `cairn task untag TASK WORD...` | Removes words from a task: `+project`, `@context`, or a tag key such as `due` |
+| `cairn task reorder TASK LINE` | Moves a task to another line of its list |
+| `cairn task edit TASK TEXT...` | Replaces the whole line |
+| `cairn task rm TASK` | Deletes a task |
+| `cairn task archive` | Moves completed tasks to `done.txt` |
+| `cairn task agenda [--days N]` | Shows tasks that are due within `N` days, and overdue tasks |
+| `cairn task review` | Shows the counts for a weekly review |
+| `cairn task import FILE [-l LIST]` | Adds the tasks of a todo.txt file |
+| `cairn task projects` | Shows each project with its open tasks and its next actions |
+
+`QUERY` words narrow the result: `@home` for a context, `+kitchen` for a
+project, and any other word for text in the task.
+
+`cairn task inbox` asks questions on the terminal. Do not run it yourself.
+To process the inbox for the user, run `cairn task list -l inbox`. Then,
+for each capture, start with the last line so that the earlier line numbers
+stay valid:
+
+1. If the capture needs a project, a context, or a due date, run
+   `cairn task tag inbox:N` with the words, for example
+   `cairn task tag inbox:2 +kitchen @waiting`.
+2. If the text of the capture needs a change, run `cairn task edit` with
+   the full new text.
+3. Run `cairn task move inbox:N todo`, or `cairn task rm inbox:N` if the
+   user does not want the capture.
+
+## Notes
+
+A new note is `notes/<id>-<slug>.md`. The id is the creation time,
+`YYYYMMDDHHMM`.
+
+```markdown
+---
+id: 202611271030
+title: Sync design
+type: permanent
+tags: [sync, design]
+aliases: [Old name]
+---
+
+The merge is [[202611271100|three-way]]. See also [[Order matters]].
+```
+
+- `type` is `fleeting`, `literature`, `permanent`, or any other word.
+- A wikilink target is an id, a file name without `.md`, a title, or an
+  alias. `[[target|shown text]]` sets the displayed text.
+- A wikilink to a note that does not exist is allowed.
+
+## Note commands
+
+`NOTE` is an id, a file name without `.md`, a title, or an alias.
+
+| Command | Effect |
+|---|---|
+| `cairn note new [--type TYPE] [-t TAG]... --no-edit TITLE...` | Creates a note and prints its path. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note list [-t TAG]` | Shows the id and the title of each note |
+| `cairn note find WORD...` | Shows the notes that contain every word |
+| `cairn note show NOTE` | Prints a note |
+| `cairn note backlinks NOTE` | Shows the notes that link to a note |
+| `cairn note check` | Shows the wikilinks that match no note |
+| `cairn note import DIR` | Copies the Markdown files of a folder into `notes/`, unchanged |
+
+Do not run `cairn note open`. It starts an editor and waits for it.
+
+To edit a note, edit its file. Keep the front matter and the `id`.
+
+## Convert imported notes
+
+`cairn note import` only copies files. A copied note has no id, so
+`cairn note list` shows its file name in the id column. Convert the notes
+only when the user asks. Do one note at a time.
+
+Before you start, ask the user to commit or copy the vault, because the
+conversion renames files.
+
+A note needs conversion if its front matter has no `id` field and its file
+name does not start with 8 or more digits. Leave the notes in `journal/`
+alone.
+
+For each such note in `notes/`:
+
+1. Choose an id in the form `YYYYMMDDHHMM`. Use the date that the note was
+   written if the note or the user states it. If not, use the current time.
+   Run `cairn note list` and make sure that no other note has the id. If
+   the id is taken, add one minute.
+2. Choose the title. Use the `title` field if the note has one. If not, use
+   the first `# ` heading. If the note has no heading, use the old file
+   name without `.md`.
+3. Add the missing fields to the front matter. Create the front matter at
+   the top of the file if the note has none. Do not change a field that
+   exists, and do not change the body.
+
+    ```markdown
+    ---
+    id: "202611271030"
+    title: A great idea
+    aliases: [My Idea]
+    ---
+    ```
+
+4. If the old file name without `.md` differs from the title, put the old
+   file name in `aliases`. Wikilinks to the old name then still work.
+5. Rename the file to `<id>-<slug>.md` in the same folder. The slug is the
+   title in lowercase, with each run of characters that are not letters or
+   digits replaced by one hyphen.
+
+After the last note, run `cairn note check`. The command prints each
+wikilink that matches no note. Fix each one that the conversion broke, and
+tell the user about the others.

@@ -6,7 +6,15 @@
 //! later due dates.
 
 use crate::date::Date;
-use crate::task::Task;
+use crate::task::{TagKeys, Task};
+
+/// The character at the start of a strict interval, as in `+2w`.
+const STRICT_PREFIX: char = '+';
+/// The characters for the units of an interval.
+const UNIT_DAY: char = 'd';
+const UNIT_WEEK: char = 'w';
+const UNIT_MONTH: char = 'm';
+const UNIT_YEAR: char = 'y';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -26,15 +34,15 @@ pub struct Recurrence {
 impl Recurrence {
     /// Parses the value of a `rec:` tag, such as `3d`, `1w`, `+1m`, or `1y`.
     pub fn parse(value: &str) -> Option<Recurrence> {
-        let (strict, rest) = match value.strip_prefix('+') {
+        let (strict, rest) = match value.strip_prefix(STRICT_PREFIX) {
             Some(rest) => (true, rest),
             None => (false, value),
         };
         let unit = match rest.chars().next_back()? {
-            'd' => Unit::Day,
-            'w' => Unit::Week,
-            'm' => Unit::Month,
-            'y' => Unit::Year,
+            UNIT_DAY => Unit::Day,
+            UNIT_WEEK => Unit::Week,
+            UNIT_MONTH => Unit::Month,
+            UNIT_YEAR => Unit::Year,
             _ => return None,
         };
         let number = &rest[..rest.len() - 1];
@@ -45,7 +53,11 @@ impl Recurrence {
         if count == 0 {
             return None;
         }
-        Some(Recurrence { strict, count, unit })
+        Some(Recurrence {
+            strict,
+            count,
+            unit,
+        })
     }
 
     /// Returns the date one interval after `from`. Returns `None` if that
@@ -67,38 +79,60 @@ impl Recurrence {
 /// The next task is open and has the same priority and the same text. The
 /// dates of the next task follow these rules:
 ///
-/// - If the task has a due date, the next task gets the new due date. A
-///   defer date, from the `t:` tag, stays the same number of days before
-///   the due date.
-/// - If the task has only a defer date, the next task gets the new defer
-///   date.
+/// `defer_tags` holds the keys of the tags that defer a task, such as `t`.
+/// The caller reads the keys from the user's settings. A defer date is the
+/// date in one of those tags.
+///
+/// - If the task has a due date, the next task gets the new due date. Each
+///   defer date stays the same number of days before the due date.
+/// - If the task has defer dates and no due date, the first defer date
+///   moves one interval, and the other defer dates keep their distance from
+///   it.
 /// - If the task has no due date and no defer date, the next task gets a
 ///   due date one interval after `completed_on`.
-pub fn next_occurrence(task: &Task, completed_on: Date) -> Option<Task> {
-    let recurrence = Recurrence::parse(task.tag("rec")?)?;
-    let due = task.due();
-    let threshold = task.threshold();
+///
+/// `keys` holds the keys of the due tag, the recurrence tag, and the
+/// priority tag.
+pub fn next_occurrence(
+    task: &Task,
+    completed_on: Date,
+    defer_tags: &[String],
+    keys: &TagKeys,
+) -> Option<Task> {
+    let recurrence = Recurrence::parse(task.value_in(&keys.recurrence)?)?;
+    let due = task.due(keys);
+    let defers: Vec<(&str, Date)> = defer_tags
+        .iter()
+        .filter_map(|key| task.date_tag(key).map(|date| (key.as_str(), date)))
+        .collect();
+    // The date that the other dates of the task keep their distance from.
+    let anchor = due.or(defers.first().map(|(_, date)| *date));
     let base = if recurrence.strict {
-        due.or(threshold).unwrap_or(completed_on)
+        anchor.unwrap_or(completed_on)
     } else {
         completed_on
     };
     let next = recurrence.advance(base)?;
 
     let mut copy = task.clone();
-    copy.uncomplete();
+    copy.uncomplete(keys);
     if copy.creation_date().is_some() {
         // This call cannot fail, because the copy is not completed.
         let _ = copy.set_creation_date(Some(completed_on));
     }
-    match (due, threshold) {
-        (Some(due), Some(threshold)) => {
-            let lead = threshold.days_until(due);
-            copy.set_due(Some(next));
-            copy.set_threshold(next.add_days(-lead));
+    match anchor {
+        Some(anchor) => {
+            if due.is_some() {
+                copy.set_due(Some(next), keys);
+            }
+            for (key, date) in &defers {
+                let moved = next.add_days(anchor.days_until(*date));
+                // This call cannot fail. The task has the tag, so the key is
+                // a valid tag key.
+                let _ = copy.set_date_tag(key, moved);
+            }
         }
-        (None, Some(_)) => copy.set_threshold(Some(next)),
-        _ => copy.set_due(Some(next)),
+        None => copy.set_due(Some(next), keys),
     }
     Some(copy)
 }
@@ -111,17 +145,53 @@ mod tests {
         Date::parse(text).unwrap()
     }
 
+    /// The defer tags of the default settings.
+    fn defer() -> Vec<String> {
+        vec!["t".to_string()]
+    }
+
+    /// The tag keys of the default settings.
+    fn keys() -> TagKeys {
+        TagKeys::default()
+    }
+
+    #[test]
+    fn repeats_with_tag_keys_from_the_settings() {
+        let keys = TagKeys {
+            due: vec!["截止".to_string()],
+            recurrence: vec!["重复".to_string(), "rec".to_string()],
+            ..TagKeys::default()
+        };
+        let task = Task::parse("交房租 截止:2026-11-30 重复:+1m");
+        let next = next_occurrence(&task, d("2026-12-03"), &defer(), &keys).unwrap();
+        assert_eq!(next.to_string(), "交房租 截止:2026-12-30 重复:+1m");
+
+        // A key that the settings do not name has no meaning.
+        let english = Task::parse("Pay rent due:2026-11-30 repeat:+1m");
+        assert!(next_occurrence(&english, d("2026-12-03"), &defer(), &keys).is_none());
+    }
+
     #[test]
     fn parses_intervals() {
         assert_eq!(
             Recurrence::parse("3d"),
-            Some(Recurrence { strict: false, count: 3, unit: Unit::Day })
+            Some(Recurrence {
+                strict: false,
+                count: 3,
+                unit: Unit::Day
+            })
         );
         assert_eq!(
             Recurrence::parse("+1m"),
-            Some(Recurrence { strict: true, count: 1, unit: Unit::Month })
+            Some(Recurrence {
+                strict: true,
+                count: 1,
+                unit: Unit::Month
+            })
         );
-        for bad in ["", "d", "+", "+w", "0d", "1", "1x", "-1d", "1.5w", "w1", "1 w"] {
+        for bad in [
+            "", "d", "+", "+w", "0d", "1", "1x", "-1d", "1.5w", "w1", "1 w",
+        ] {
             assert_eq!(Recurrence::parse(bad), None, "{bad:?}");
         }
     }
@@ -129,8 +199,8 @@ mod tests {
     #[test]
     fn repeats_from_the_completion_day_by_default() {
         let mut task = Task::parse("(B) 2026-11-01 Water plants due:2026-11-20 rec:1w");
-        task.complete(d("2026-11-27"));
-        let next = next_occurrence(&task, d("2026-11-27")).unwrap();
+        task.complete(d("2026-11-27"), &keys());
+        let next = next_occurrence(&task, d("2026-11-27"), &defer(), &keys()).unwrap();
         assert_eq!(
             next.to_string(),
             "(B) 2026-11-27 Water plants due:2026-12-04 rec:1w"
@@ -140,14 +210,14 @@ mod tests {
     #[test]
     fn strict_repeats_from_the_previous_due_date() {
         let task = Task::parse("Pay rent due:2026-11-30 rec:+1m");
-        let next = next_occurrence(&task, d("2026-12-03")).unwrap();
+        let next = next_occurrence(&task, d("2026-12-03"), &defer(), &keys()).unwrap();
         assert_eq!(next.to_string(), "Pay rent due:2026-12-30 rec:+1m");
     }
 
     #[test]
     fn the_defer_date_keeps_its_lead_time() {
         let task = Task::parse("File taxes due:2026-04-15 t:2026-04-01 rec:+1y");
-        let next = next_occurrence(&task, d("2026-04-10")).unwrap();
+        let next = next_occurrence(&task, d("2026-04-10"), &defer(), &keys()).unwrap();
         assert_eq!(
             next.to_string(),
             "File taxes due:2027-04-15 t:2027-04-01 rec:+1y"
@@ -155,22 +225,44 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_that_is_not_a_defer_tag_does_not_move() {
+        let task = Task::parse("File taxes due:2026-04-15 t:2026-04-01 rec:+1y");
+        let next = next_occurrence(&task, d("2026-04-10"), &[], &keys()).unwrap();
+        assert_eq!(
+            next.to_string(),
+            "File taxes due:2027-04-15 t:2026-04-01 rec:+1y"
+        );
+
+        // Any key can be a defer tag.
+        let task = Task::parse("Plan trip due:2026-06-10 start:2026-06-01 rec:+1y");
+        let start = ["start".to_string()];
+        let next = next_occurrence(&task, d("2026-06-05"), &start, &keys()).unwrap();
+        assert_eq!(
+            next.to_string(),
+            "Plan trip due:2027-06-10 start:2027-06-01 rec:+1y"
+        );
+    }
+
+    #[test]
     fn a_task_with_only_a_defer_date_moves_that_date() {
         let task = Task::parse("Check filters t:2026-11-01 rec:2m");
-        let next = next_occurrence(&task, d("2026-11-27")).unwrap();
+        let next = next_occurrence(&task, d("2026-11-27"), &defer(), &keys()).unwrap();
         assert_eq!(next.to_string(), "Check filters t:2027-01-27 rec:2m");
     }
 
     #[test]
     fn a_task_without_dates_gets_a_due_date() {
         let task = Task::parse("Back up laptop rec:1d");
-        let next = next_occurrence(&task, d("2026-12-31")).unwrap();
+        let next = next_occurrence(&task, d("2026-12-31"), &defer(), &keys()).unwrap();
         assert_eq!(next.to_string(), "Back up laptop rec:1d due:2027-01-01");
     }
 
     #[test]
     fn tasks_without_a_valid_rec_tag_do_not_repeat() {
-        assert!(next_occurrence(&Task::parse("Call Bob"), d("2026-11-27")).is_none());
-        assert!(next_occurrence(&Task::parse("Call Bob rec:often"), d("2026-11-27")).is_none());
+        let on = d("2026-11-27");
+        assert!(next_occurrence(&Task::parse("Call Bob"), on, &defer(), &keys()).is_none());
+        assert!(
+            next_occurrence(&Task::parse("Call Bob rec:often"), on, &defer(), &keys()).is_none()
+        );
     }
 }

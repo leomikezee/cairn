@@ -11,6 +11,19 @@ use std::collections::BTreeMap;
 
 use crate::error::{Error, Result};
 
+/// The separator between the parts of a vault path.
+pub const SEPARATOR: char = '/';
+/// The vault path of the vault root.
+pub const VAULT_ROOT: &str = "";
+/// The first character of the name of a hidden file or directory.
+pub const HIDDEN_PREFIX: char = '.';
+/// The path part that means the directory itself.
+const CURRENT_DIR: &str = ".";
+/// The path part that means the directory above.
+const PARENT_DIR: &str = "..";
+/// The separator of paths on Windows. A vault path must not contain it.
+const WINDOWS_SEPARATOR: char = '\\';
+
 pub trait Storage {
     /// Returns the sorted names of the files directly in `dir`. The value
     /// `""` means the vault root. Returns an empty list if the directory
@@ -37,7 +50,7 @@ pub fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_string()
     } else {
-        format!("{dir}/{name}")
+        format!("{dir}{SEPARATOR}{name}")
     }
 }
 
@@ -50,7 +63,7 @@ pub fn walk<S: Storage + ?Sized>(storage: &S, dir: &str) -> Result<Vec<String>> 
     let mut pending = vec![dir.to_string()];
     while let Some(current) = pending.pop() {
         for name in storage.list_files(&current)? {
-            if !name.starts_with('.') {
+            if !name.starts_with(HIDDEN_PREFIX) {
                 found.push(join(&current, &name));
             }
         }
@@ -59,7 +72,7 @@ pub fn walk<S: Storage + ?Sized>(storage: &S, dir: &str) -> Result<Vec<String>> 
         // reverse so that the walk visits them in sorted order.
         dirs.reverse();
         for name in dirs {
-            if !name.starts_with('.') {
+            if !name.starts_with(HIDDEN_PREFIX) {
                 pending.push(join(&current, &name));
             }
         }
@@ -69,11 +82,15 @@ pub fn walk<S: Storage + ?Sized>(storage: &S, dir: &str) -> Result<Vec<String>> 
 
 fn check_path(path: &str) -> Result<()> {
     let bad = path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.split('/').any(|part| part.is_empty() || part == "." || part == "..");
+        || path.starts_with(SEPARATOR)
+        || path.contains(WINDOWS_SEPARATOR)
+        || path
+            .split(SEPARATOR)
+            .any(|part| part.is_empty() || part == CURRENT_DIR || part == PARENT_DIR);
     if bad {
-        Err(Error::Invalid(format!("{path:?} is not a valid vault path")))
+        Err(Error::Invalid(format!(
+            "{path:?} is not a valid vault path"
+        )))
     } else {
         Ok(())
     }
@@ -106,7 +123,7 @@ impl MemoryStorage {
             if dir.is_empty() {
                 Some(path.as_str())
             } else {
-                path.strip_prefix(dir)?.strip_prefix('/')
+                path.strip_prefix(dir)?.strip_prefix(SEPARATOR)
             }
         })
     }
@@ -116,7 +133,7 @@ impl Storage for MemoryStorage {
     fn list_files(&self, dir: &str) -> Result<Vec<String>> {
         Ok(self
             .below(dir)
-            .filter(|rest| !rest.contains('/'))
+            .filter(|rest| !rest.contains(SEPARATOR))
             .map(str::to_string)
             .collect())
     }
@@ -124,7 +141,7 @@ impl Storage for MemoryStorage {
     fn list_dirs(&self, dir: &str) -> Result<Vec<String>> {
         let mut dirs: Vec<String> = self
             .below(dir)
-            .filter_map(|rest| rest.split_once('/'))
+            .filter_map(|rest| rest.split_once(SEPARATOR))
             .map(|(first, _)| first.to_string())
             .collect();
         dirs.dedup();
@@ -154,12 +171,39 @@ pub use dir::DirStorage;
 
 #[cfg(not(target_family = "wasm"))]
 mod dir {
+    use std::fmt;
     use std::fs;
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
 
-    use super::{check_path, Storage};
+    use super::{check_path, Storage, SEPARATOR};
     use crate::error::{Error, Result};
+
+    /// The start and the end of the name of a temporary file.
+    const TEMP_PREFIX: &str = ".cairn-";
+    const TEMP_SUFFIX: &str = ".tmp";
+
+    /// The operation that failed, for an error message.
+    #[derive(Debug, Clone, Copy)]
+    enum Action {
+        List,
+        Read,
+        Create,
+        Write,
+        Remove,
+    }
+
+    impl fmt::Display for Action {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(match self {
+                Action::List => "list",
+                Action::Read => "read",
+                Action::Create => "create",
+                Action::Write => "write",
+                Action::Remove => "remove",
+            })
+        }
+    }
 
     /// Storage that keeps the files of a vault in a directory on disk.
     #[derive(Debug, Clone)]
@@ -187,7 +231,7 @@ mod dir {
         fn resolve(&self, path: &str) -> Result<PathBuf> {
             check_path(path)?;
             let mut full = self.root.clone();
-            for part in path.split('/') {
+            for part in path.split(SEPARATOR) {
                 full.push(part);
             }
             Ok(full)
@@ -198,11 +242,11 @@ mod dir {
             let entries = match fs::read_dir(&full) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(error) => return Err(failed("list", &full, &error)),
+                Err(error) => return Err(failed(Action::List, &full, &error)),
             };
             let mut names = Vec::new();
             for entry in entries {
-                let entry = entry.map_err(|error| failed("list", &full, &error))?;
+                let entry = entry.map_err(|error| failed(Action::List, &full, &error))?;
                 // Follow symlinks, so that a symlink to a notes folder works.
                 let is_dir = match fs::metadata(entry.path()) {
                     Ok(metadata) => metadata.is_dir(),
@@ -237,36 +281,36 @@ mod dir {
             match fs::read_to_string(&full) {
                 Ok(text) => Ok(Some(text)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(failed("read", &full, &error)),
+                Err(error) => Err(failed(Action::Read, &full, &error)),
             }
         }
 
         fn write(&mut self, path: &str, contents: &str) -> Result<()> {
             let full = self.resolve(path)?;
             let parent = full.parent().unwrap_or(&self.root).to_path_buf();
-            fs::create_dir_all(&parent).map_err(|error| failed("create", &parent, &error))?;
+            fs::create_dir_all(&parent).map_err(|error| failed(Action::Create, &parent, &error))?;
             // Write a temporary file in the same directory, then rename it
             // to the final name. After a crash, or during a sync, no reader
             // sees a partial file.
             let mut temp = tempfile::Builder::new()
-                .prefix(".cairn-")
-                .suffix(".tmp")
+                .prefix(TEMP_PREFIX)
+                .suffix(TEMP_SUFFIX)
                 .tempfile_in(&parent)
-                .map_err(|error| failed("write", &full, &error))?;
+                .map_err(|error| failed(Action::Write, &full, &error))?;
             temp.write_all(contents.as_bytes())
-                .map_err(|error| failed("write", &full, &error))?;
+                .map_err(|error| failed(Action::Write, &full, &error))?;
             temp.as_file()
                 .sync_all()
-                .map_err(|error| failed("write", &full, &error))?;
+                .map_err(|error| failed(Action::Write, &full, &error))?;
             // A temporary file is readable only by its owner. Copy the
             // permissions of the existing file, so that the people who
             // could read the file before can still read it.
             if let Ok(metadata) = fs::metadata(&full) {
                 fs::set_permissions(temp.path(), metadata.permissions())
-                    .map_err(|error| failed("write", &full, &error))?;
+                    .map_err(|error| failed(Action::Write, &full, &error))?;
             }
             temp.persist(&full)
-                .map_err(|error| failed("write", &full, &error.error))?;
+                .map_err(|error| failed(Action::Write, &full, &error.error))?;
             Ok(())
         }
 
@@ -275,12 +319,12 @@ mod dir {
             match fs::remove_file(&full) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(failed("remove", &full, &error)),
+                Err(error) => Err(failed(Action::Remove, &full, &error)),
             }
         }
     }
 
-    fn failed(action: &str, path: &Path, error: &io::Error) -> Error {
+    fn failed(action: Action, path: &Path, error: &io::Error) -> Error {
         Error::Storage(format!("cannot {action} {}: {error}", path.display()))
     }
 
@@ -302,7 +346,10 @@ mod dir {
             storage.write("notes/a.md", "A").unwrap();
             storage.write("notes/deep/b.md", "B").unwrap();
 
-            assert_eq!(storage.read("todo.txt").unwrap().as_deref(), Some("one\ntwo\n"));
+            assert_eq!(
+                storage.read("todo.txt").unwrap().as_deref(),
+                Some("one\ntwo\n")
+            );
             assert_eq!(storage.list_files("").unwrap(), vec!["todo.txt"]);
             assert_eq!(storage.list_dirs("").unwrap(), vec!["notes"]);
             assert_eq!(
@@ -340,7 +387,10 @@ mod tests {
             ("notes/deep/c.md", ""),
             ("notesfile.md", ""),
         ]);
-        assert_eq!(storage.list_files("").unwrap(), vec!["notesfile.md", "todo.txt"]);
+        assert_eq!(
+            storage.list_files("").unwrap(),
+            vec!["notesfile.md", "todo.txt"]
+        );
         assert_eq!(storage.list_dirs("").unwrap(), vec!["notes"]);
         assert_eq!(storage.list_files("notes").unwrap(), vec!["a.md"]);
         assert_eq!(storage.list_dirs("notes").unwrap(), vec!["deep"]);

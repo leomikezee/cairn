@@ -12,9 +12,7 @@ This is version 1, a draft. The format can change until the first release.
 vault/
   inbox.txt
   todo.txt
-  someday.txt
   done.txt
-  <project>.todo.txt
   notes/
   journal/
   attachments/
@@ -24,43 +22,68 @@ All text files are UTF-8.
 
 ## Todo lists
 
-A todo list is a todo.txt file directly in the vault root.
+A vault has three todo lists. Each one is a todo.txt file directly in the
+vault root.
 
 | File | List | Contents |
 |---|---|---|
 | `inbox.txt` | Inbox | Captures that you have not processed |
-| `todo.txt` | Next actions | Actions that belong to no project |
-| `<project>.todo.txt` | Project list | The actions of one project |
-| `someday.txt` | Someday list | Things that you have not committed to |
+| `todo.txt` | Todo list | Every task that you have processed |
 | `done.txt` | Archive | Completed tasks |
 
-- The inbox, the next actions, the someday list, and the archive always
-  exist. A missing file is an empty list. Cairn creates the file on the
-  first write to the list.
-- Any other file in the vault root with a name that ends in `.todo.txt` is
-  a project list. The project name is the file name without `.todo.txt`.
-  For example, `kitchen-renovation.todo.txt` is the list of the project
-  `kitchen-renovation`.
-- A project name is not empty and does not start with a dot. A project name
-  contains no whitespace, no control characters, no `/`, and no `\`.
-- A file with a name that breaks these rules is not a project list.
-- Cairn does not read or change any file in the vault root that is not a
-  todo list.
+- The three lists always exist. A missing file is an empty list. Cairn
+  creates the file on the first write to the list.
+- Cairn does not read or change any other file in the vault root.
 
-### Project membership
+Words in a task say what the task belongs to. The
+[Todo file format](todo-format.md) specifies each word.
 
-A task belongs to a project in either of these cases:
+| Word | Meaning |
+|---|---|
+| `+name` | The task belongs to the project `name` |
+| `@name` | The task has the context `name` |
 
-- The task is in the project list of that project.
-- The task contains the word `+<project>`.
+### Projects
 
-A task in a project list does not need the word `+<project>`.
+A project has no file. A task belongs to the project `name` if the task
+contains the word `+name`. A task can belong to more than one project.
 
-Cairn adds `+<project>` to a task that leaves its project list. A task
-leaves its project list in these cases:
+A project exists while an open task in `todo.txt` has its word. To record
+more about a project, write a note.
 
-- You archive the completed task to `done.txt`.
-- You move the task to another list.
+### Contexts
+
+A context is the word `@name` in a task. The format gives no meaning to any
+context. You choose the names, for example `@phone`, `@home`, `@waiting`,
+or `@someday`.
+
+### Hidden tasks
+
+The format gives no meaning to any context, and no tag hides a task. A
+front end can hide tasks from a view, such as the next actions or the
+agenda. For each view, the front end has two settings:
+
+- The contexts that hide a task. A task with one of these contexts is
+  hidden.
+- The tags that hide a task. If the value of the tag is a date, the tag
+  hides the task until that date. On that date and after it, the tag hides
+  nothing. If the value is not a date, the tag hides the task always.
+
+These settings belong to the front end and are not part of the vault. The
+[command reference](../docs/command-reference.md#hidden-tasks) lists the
+settings of the `cairn` command and their defaults.
+
+A defer date is a date in a tag that hides a task from the next actions.
+With the default settings of the `cairn` command, the tag is `t:`.
+
+### Next actions
+
+The next actions are the tasks that you can do now. A task is a next
+action if all of these are true:
+
+- The task is in `todo.txt`.
+- The task is open.
+- The settings for the next actions do not hide the task.
 
 ### Order of lines
 
@@ -71,7 +94,8 @@ The order of lines in a todo list belongs to you.
 - A line changes position only when you move the line.
 - A new task goes to the end of its list. On request, Cairn puts the new
   task at the top.
-- When you complete a task, Cairn changes the line in place.
+- When you complete a task, or add or remove a word, Cairn changes the
+  line in place.
 - When you archive, Cairn moves each completed task to the end of
   `done.txt`.
 - A sync merge keeps the order. The [sync design](../designs/sync.md)
