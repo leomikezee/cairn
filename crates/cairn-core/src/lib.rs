@@ -13,11 +13,13 @@
 //! - [`vault`]: the todo lists of a vault and the operations on them.
 //! - [`query`]: the task filter that all front ends share.
 //! - [`note`]: Markdown notes, wikilinks, and backlinks.
+//! - [`pomodoro`]: the pomodoro timer and the log of work sessions.
 //! - [`storage`]: access to the files of a vault.
 
 pub mod date;
 pub mod error;
 pub mod note;
+pub mod pomodoro;
 pub mod query;
 pub mod recur;
 pub mod storage;

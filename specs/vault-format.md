@@ -13,6 +13,7 @@ vault/
   inbox.txt
   todo.txt
   done.txt
+  pomodoro.txt
   notes/
   journal/
   attachments/
@@ -33,7 +34,8 @@ vault root.
 
 - The three lists always exist. A missing file is an empty list. Cairn
   creates the file on the first write to the list.
-- Cairn does not read or change any other file in the vault root.
+- Besides the three lists and `pomodoro.txt`, Cairn does not read or
+  change any file in the vault root.
 
 Words in a task say what the task belongs to. The
 [Todo file format](todo-format.md) specifies each word.
@@ -100,6 +102,38 @@ The order of lines in a todo list belongs to you.
   `done.txt`.
 - A sync merge keeps the order. The [sync design](../designs/sync.md)
   describes the merge.
+
+## Pomodoro log
+
+`pomodoro.txt` in the vault root is the log of the pomodoro timer. Each
+line is one work session or one break that ran to its end.
+
+```
+2026-11-27 10:30 25m Order the tiles +kitchen
+2026-11-27 10:55 5m phase:short-break
+2026-11-27 11:00 25m
+2026-11-27 11:25 15m phase:long-break
+```
+
+| Part | Form |
+|---|---|
+| Start date | `YYYY-MM-DD`, in your time zone |
+| Start time | `HH:MM`, in your time zone, from `00:00` to `23:59` |
+| Length | A whole number of minutes and the letter `m` |
+| Text | For a work session, the text of the task, without the priority and the dates at the start of its line. A work session without a task has no text here. For a break, `phase:short-break` or `phase:long-break`. |
+
+- One space separates the parts.
+- A line is a break only if its text is exactly one of the two `phase:`
+  words. Every other line is a work session.
+- Breaks count as working time. A total of the log adds the minutes of the
+  work sessions and of the breaks.
+- Only work sessions count toward the next long break.
+- Cairn adds a session at the end of the file and does not change the
+  other lines.
+- Cairn ignores a line in another form and keeps it.
+- A work session or a break that you stop before its end is not in the
+  log.
+- The timer that runs is device state, and is not in the vault.
 
 ## Notes
 

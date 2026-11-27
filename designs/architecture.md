@@ -185,12 +185,22 @@ not lose any of your data.
 ## Pomodoro timer
 
 Each device has its own timer. While a timer runs, a small state file holds
-the start time. `cairn pomo status` reads that file, so you can show the
-timer in a shell prompt or a status bar without a daemon.
+the start time and the length. `cairn pomo status` reads that file and
+compares it with the clock, so you can show the timer in a shell prompt or
+a status bar without a daemon.
 
-Cairn appends each completed session to a log in the vault.
+Cairn appends each work session and each break that ran to its end to
+`pomodoro.txt` in the vault. Breaks are in the log because they count as
+working time: a break is part of the pomodoro cycle. The log syncs with the
+vault, and the timer that runs does not.
 `cairn-core` contains the timer logic, and the caller passes the current
-time. Each platform shows its own notifications.
+time.
+
+Without a daemon, nothing runs at the moment that a timer ends. A
+notification therefore needs a process that waits. In the terminal, that
+process is `cairn pomo wait`, which sleeps until the end and then runs a
+command from the config file. The full-screen interface and the phone apps
+show their own notifications while they are open.
 
 ## Planned features that affect the design now
 

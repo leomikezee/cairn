@@ -45,7 +45,7 @@ The commands are in three groups:
   process each one.
 - `cairn note` has every note command: `new`, `list`, `find`, `show`,
   `open`, `backlinks`, `check`, and `import`. A note opens in `$EDITOR`.
-- `cairn pomo` will have every pomodoro command. Phase 3 adds it.
+- `cairn pomo` has every pomodoro command. Phase 3 added it.
 
 `cairn init` creates a vault and writes its path to the config file.
 
@@ -57,13 +57,24 @@ has the numbers and the decision.
 
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
-- A dashboard that uses the `ratatui` crate. The dashboard shows the inbox,
-  the next actions, the projects, the agenda, and the notes. You can move a
-  task up and down, and you can add and remove its words.
+The pomodoro timer is complete. The full-screen interface is not started.
+
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
-  log is in the vault. The commands are `cairn pomo start`,
-  `cairn pomo status`, and `cairn pomo stop`. The desktop shows a
-  notification when a session ends.
+  log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,
+  `break`, `status`, `stop`, `wait`, and `log`. `cairn pomo wait` runs a
+  command from the config file when a session ends, for a notification.
+- A full-screen interface that uses the `ratatui` crate, with these parts:
+  - Tabs for the inbox, the next actions, all tasks, the agenda, the
+    projects, the notes, and the review. The interface opens on the next
+    actions.
+  - A list on the left and the details of the selected item on the right.
+    A narrow terminal shows only the list.
+  - A status line that shows the pomodoro timer and the main keys.
+  - Keys in the style of vim, `j` and `k`, and the arrow keys. You can add,
+    complete, edit, tag, move, and delete a task, and start a timer on it.
+  - The mouse: a click selects a tab, a task, a note, or a key in the
+    status line, and the wheel scrolls. A `[tui]` setting turns the mouse
+    off. A drag that moves a task comes last.
 - A watcher that reloads the vault when another program changes a file.
 
 ## Phase 4: sync engine

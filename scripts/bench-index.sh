@@ -34,6 +34,7 @@ else
 fi
 
 export XDG_CONFIG_HOME="$work/config"
+export XDG_STATE_HOME="$work/state"
 unset CAIRN_VAULT VISUAL EDITOR
 vault="$work/vault"
 

@@ -2,7 +2,9 @@
 //! context of one run, the error type, and the names of lists and tasks.
 
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 
+use cairn_core::pomodoro::Lengths;
 use cairn_core::{Date, DirStorage, Entry, ListKind, Rules};
 
 use crate::cli::Command;
@@ -20,6 +22,18 @@ pub struct Ctx<'a> {
     /// values come from the `[next]`, `[list]`, and `[agenda]` tables of the
     /// config file.
     pub rules: Rules,
+    /// The current time in seconds after 1970-01-01 00:00 UTC. The pomodoro
+    /// timer measures with it.
+    pub now: i64,
+    /// The folder for the state of this device, outside the vault. It holds
+    /// the pomodoro timer that runs.
+    pub state_dir: PathBuf,
+    /// The length of each pomodoro phase, from the `[pomo]` table of the
+    /// config file.
+    pub lengths: Lengths,
+    /// The command that `cairn pomo wait` runs at the end of a timer, from
+    /// the `[pomo]` table of the config file.
+    pub on_finish: Option<String>,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
 }
@@ -71,6 +85,7 @@ pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
         Command::Skill => print_skill(ctx.out),
         Command::Task(command) => crate::task::run(command, ctx),
         Command::Note(command) => crate::note::run(command, ctx),
+        Command::Pomo(command) => crate::pomo::run(command, ctx),
     }
 }
 
@@ -154,9 +169,22 @@ pub mod testing {
     use super::*;
     use crate::cli::Cli;
 
+    /// The time of the tests in seconds after 1970-01-01 00:00 UTC. Only the
+    /// differences between times matter in the tests.
+    pub const NOW: i64 = 1_795_775_400;
+    /// The folder in the test vault for the state of the device. A name
+    /// that starts with a dot is not part of the vault.
+    const STATE_DIR: &str = ".cairn-state";
+
     /// Runs one `cairn` command in the vault `dir` on 2026-11-27 at 10:30,
     /// with no editor. Returns the output.
     pub fn cairn(dir: &Path, args: &[&str], input: &str) -> CliResult<String> {
+        cairn_at(dir, args, input, NOW)
+    }
+
+    /// Runs one `cairn` command as [`cairn`] does, at the time `now` in
+    /// seconds. The date and the time of day stay 2026-11-27 at 10:30.
+    pub fn cairn_at(dir: &Path, args: &[&str], input: &str, now: i64) -> CliResult<String> {
         let mut argv = vec!["cairn"];
         argv.extend_from_slice(args);
         let cli =
@@ -170,6 +198,10 @@ pub mod testing {
             minute: 30,
             editor: None,
             rules: crate::config::Config::default().rules(),
+            now,
+            state_dir: dir.join(STATE_DIR),
+            lengths: Lengths::default(),
+            on_finish: None,
             out: &mut out,
             input: &mut input,
         };

@@ -1,11 +1,11 @@
 # Command reference
 
 The `cairn` command has three groups. `cairn task` has the task commands,
-and `cairn note` has the note commands. `cairn pomo` will have the
-pomodoro commands and does not exist yet.
+`cairn note` has the note commands, and `cairn pomo` has the pomodoro
+commands.
 
 To print the same information in a terminal, run `cairn --help`,
-`cairn task --help`, or `cairn note --help`.
+`cairn task --help`, `cairn note --help`, or `cairn pomo --help`.
 
 ## Vault selection
 
@@ -26,6 +26,13 @@ due = ["due"]
 rec = ["rec"]
 pri = ["pri"]
 note = ["note"]
+
+[pomo]
+work = 25
+short_break = 5
+long_break = 15
+long_break_every = 4
+on_finish = ""
 
 [next]
 hide_contexts = ["waiting", "someday"]
@@ -105,6 +112,27 @@ Each view has a table with the same two settings.
 With the defaults, `t:2026-12-15` defers a task: the task is not a next
 action before December 15. To use another tag, for example `start:`, put
 `start` in `hide_tags`.
+
+## Pomodoro settings
+
+The `[pomo]` table sets the timer.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `work` | The length of a work session in minutes | 25 |
+| `short_break` | The length of a short break in minutes | 5 |
+| `long_break` | The length of a long break in minutes | 15 |
+| `long_break_every` | A long break follows this number of work sessions in one day. With 0, every break is short. | 4 |
+| `on_finish` | The command that `cairn pomo wait` runs at the end of a timer. The message is the last argument of the command. An empty text runs no command. | Empty |
+
+For example, this setting shows a desktop notification on Linux:
+
+```toml
+[pomo]
+on_finish = "notify-send Cairn"
+```
+
+## Commands without a group
 
 | Command | Effect |
 |---|---|
@@ -248,3 +276,42 @@ or edit the notes by hand.
 
 The editor is the value of `$VISUAL`. If `$VISUAL` is not set, the editor
 is the value of `$EDITOR`.
+
+## `cairn pomo`
+
+The pomodoro timer has three phases: work, a short break, and a long break.
+One timer runs at a time on a device.
+
+| Command | Effect |
+|---|---|
+| `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE`. |
+| `break [--long] [--minutes N]` | Starts a break. Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
+| `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time, and prints nothing if no timer runs. |
+| `stop` | Stops the timer. |
+| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. |
+| `log [--days N]` | Shows the work sessions and the breaks of the last `N` days, their counts, and the total of their minutes. The default is 1, which is today. |
+
+- A work session or a break that runs to its end goes to `pomodoro.txt` in
+  the vault. It goes to the log when you run `stop`, or when you start the
+  next phase.
+- A work session or a break that you stop before its end is not in the
+  log.
+- Breaks count as working time. The total of `log` adds the minutes of the
+  work sessions and of the breaks.
+- Only work sessions count toward the next long break.
+- `start` and `break` fail while a timer runs. Run `stop` first.
+
+No process runs while a timer runs. `start` stores the start time in
+`pomo.state`, in the state folder of Cairn. On Linux, the folder is
+`~/.local/state/cairn`. Every other command reads that file. The timer does
+not sync between devices.
+
+To show the timer in a shell prompt or a status bar, call
+`cairn pomo status --short`.
+
+To get a notification at the end of a session, set `on_finish` and run
+`wait` after `start`:
+
+```sh
+cairn pomo start todo:3 && cairn pomo wait &
+```

@@ -12,6 +12,13 @@
 //! pri = ["pri"]
 //! note = ["note"]
 //!
+//! [pomo]
+//! work = 25
+//! short_break = 5
+//! long_break = 15
+//! long_break_every = 4
+//! on_finish = ""
+//!
 //! [next]
 //! hide_contexts = ["waiting", "someday"]
 //! hide_tags = ["t"]
@@ -39,6 +46,7 @@ use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use serde::{Deserialize, Serialize};
 
 use cairn_core::note::NOTE_DIRS;
+use cairn_core::pomodoro::Lengths;
 use cairn_core::task::{
     CONTEXT_PREFIX, DEFAULT_DUE_KEY, DEFAULT_NOTE_KEY, DEFAULT_PRIORITY_KEY,
     DEFAULT_RECURRENCE_KEY, TAG_SEPARATOR,
@@ -53,6 +61,16 @@ const CONFIG_DIR: &str = "cairn";
 const CONFIG_FILE: &str = "config.toml";
 /// The environment variable that names the vault folder.
 pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
+
+/// Returns the folder for the state of this device, such as the pomodoro
+/// timer that runs. The folder is outside the vault, so the state does not
+/// sync. On Linux, the folder is `~/.local/state/cairn`. Returns `None` if
+/// the platform has no folder for state or for local data.
+pub fn state_dir() -> Option<PathBuf> {
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .map(|dir| dir.join(CONFIG_DIR))
+}
 
 /// The contexts and the tags that hide a task from one view when the config
 /// file does not set them.
@@ -177,10 +195,68 @@ impl Tags {
     }
 }
 
+/// The settings of the pomodoro timer. A field that the config file does
+/// not set is `None` and takes the value of the pomodoro technique.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pomo {
+    /// The length of a work session in minutes. The default is 25.
+    pub work: Option<u32>,
+    /// The length of a short break in minutes. The default is 5.
+    pub short_break: Option<u32>,
+    /// The length of a long break in minutes. The default is 15.
+    pub long_break: Option<u32>,
+    /// A long break follows this number of work sessions. The default is 4.
+    /// With 0, every break is short.
+    pub long_break_every: Option<u32>,
+    /// The command that `cairn pomo wait` runs at the end of a timer, for
+    /// example `notify-send Cairn`. The message is its last argument. The
+    /// default is an empty text, which runs no command.
+    pub on_finish: Option<String>,
+}
+
+impl Pomo {
+    /// Returns the length of each phase for `cairn-core`.
+    fn lengths(&self) -> Lengths {
+        let default = Lengths::default();
+        Lengths {
+            work: self.work.unwrap_or(default.work),
+            short_break: self.short_break.unwrap_or(default.short_break),
+            long_break: self.long_break.unwrap_or(default.long_break),
+            long_break_every: self.long_break_every.unwrap_or(default.long_break_every),
+        }
+    }
+
+    /// Returns the command to run at the end of a timer. Returns `None` if
+    /// the setting is empty.
+    fn finish_command(&self) -> Option<String> {
+        self.on_finish
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Returns the settings with the default in every field that is not
+    /// set.
+    fn with_defaults(&self) -> Pomo {
+        let lengths = self.lengths();
+        Pomo {
+            work: Some(lengths.work),
+            short_break: Some(lengths.short_break),
+            long_break: Some(lengths.long_break),
+            long_break_every: Some(lengths.long_break_every),
+            on_finish: Some(self.on_finish.clone().unwrap_or_default()),
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     /// The default vault folder.
     pub vault: Option<PathBuf>,
+    /// The settings of the pomodoro timer.
+    #[serde(default)]
+    pub pomo: Pomo,
     /// The keys of the tags that have a meaning.
     #[serde(default)]
     pub tags: Tags,
@@ -206,11 +282,23 @@ impl Config {
         }
     }
 
+    /// Returns the length of each pomodoro phase.
+    pub fn lengths(&self) -> Lengths {
+        self.pomo.lengths()
+    }
+
+    /// Returns the command that `cairn pomo wait` runs at the end of a
+    /// timer.
+    pub fn on_finish(&self) -> Option<String> {
+        self.pomo.finish_command()
+    }
+
     /// Returns the config with the default in every setting that is not
     /// set. `cairn init` writes this config, so the file shows every setting
     /// that a person can change.
     pub fn with_defaults(self) -> Config {
         Config {
+            pomo: self.pomo.with_defaults(),
             next: self.next.with_defaults(&NEXT_DEFAULTS),
             list: self.list.with_defaults(&LIST_DEFAULTS),
             agenda: self.agenda.with_defaults(&AGENDA_DEFAULTS),
@@ -350,6 +438,10 @@ mod tests {
             "rec = [\"rec\"]",
             "pri = [\"pri\"]",
             "note = [\"note\"]",
+            "[pomo]",
+            "work = 25",
+            "long_break_every = 4",
+            "on_finish = \"\"",
             "[next]",
             "[list]",
             "[agenda]",
@@ -377,6 +469,26 @@ mod tests {
             assert!(rules.agenda.tags.is_empty(), "{text:?}");
         }
         assert!(Config::parse("vault = 3").is_err());
+    }
+
+    #[test]
+    fn pomodoro_settings_come_from_the_config() {
+        let default = Config::parse("").unwrap();
+        assert_eq!(default.lengths(), Lengths::default());
+        assert_eq!(default.on_finish(), None);
+
+        let text = "[pomo]\n\
+                    work = 50\n\
+                    long_break_every = 0\n\
+                    on_finish = \" notify-send Cairn \"\n";
+        let config = Config::parse(text).unwrap();
+        let lengths = config.lengths();
+        assert_eq!(lengths.work, 50);
+        assert_eq!(lengths.long_break_every, 0);
+        // The setting that the file leaves out keeps its default.
+        assert_eq!(lengths.short_break, 5);
+        assert_eq!(lengths.long_break, 15);
+        assert_eq!(config.on_finish(), Some("notify-send Cairn".to_string()));
     }
 
     #[test]

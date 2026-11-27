@@ -34,11 +34,12 @@ The [command reference](docs/command-reference.md) lists every command.
 
 ```
 vault/
-  inbox.txt   captures that you have not processed
-  todo.txt    every task that you have processed
-  done.txt    completed tasks
-  notes/      notes in Markdown, linked with [[wikilinks]]
-  journal/    one note for each day
+  inbox.txt     captures that you have not processed
+  todo.txt      every task that you have processed
+  done.txt      completed tasks
+  pomodoro.txt  the log of your pomodoro work sessions and breaks
+  notes/        notes in Markdown, linked with [[wikilinks]]
+  journal/      one note for each day
 ```
 
 Words in a task say what the task belongs to:

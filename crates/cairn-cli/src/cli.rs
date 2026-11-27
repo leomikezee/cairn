@@ -38,6 +38,46 @@ pub enum Command {
     /// Work with notes
     #[command(subcommand)]
     Note(NoteCommand),
+    /// Use the pomodoro timer
+    #[command(subcommand)]
+    Pomo(PomoCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PomoCommand {
+    /// Start a work session
+    Start {
+        /// The task that you work on, in the form LIST:LINE
+        task: Option<String>,
+        /// The length in minutes. The default comes from the config file.
+        #[arg(long, value_name = "N")]
+        minutes: Option<u32>,
+    },
+    /// Start a break. Cairn chooses a short break or a long break.
+    Break {
+        /// Start a long break
+        #[arg(long)]
+        long: bool,
+        /// The length in minutes. The default comes from the config file.
+        #[arg(long, value_name = "N")]
+        minutes: Option<u32>,
+    },
+    /// Show the timer
+    Status {
+        /// Print only the time that remains, for a prompt or a status bar
+        #[arg(long)]
+        short: bool,
+    },
+    /// Stop the timer. A work session that is over goes to the log.
+    Stop,
+    /// Wait until the timer ends, then ring the bell and notify
+    Wait,
+    /// Show the work sessions in the log
+    Log {
+        /// The number of days to show. 1 is today.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        days: u32,
+    },
 }
 
 #[derive(Debug, Subcommand)]

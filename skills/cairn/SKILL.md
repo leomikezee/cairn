@@ -37,6 +37,7 @@ the vault to the config file.
 | `inbox.txt` | `inbox` | Captures that the user has not processed |
 | `todo.txt` | `todo` | Every task that the user has processed |
 | `done.txt` | `done` | Completed tasks, moved here by `cairn task archive` |
+| `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
 | `notes/` | | Notes. Subfolders are allowed. |
 | `journal/` | | One note for each day, named `YYYY-MM-DD.md` |
 
@@ -218,6 +219,27 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 Do not run `cairn note open`. It starts an editor and waits for it.
 
 To edit a note, edit its file. Keep the front matter and the `id`.
+
+## Pomodoro timer
+
+One timer runs at a time. No process runs while the timer runs, so each
+command returns at once, except `cairn pomo wait`.
+
+| Command | Effect |
+|---|---|
+| `cairn pomo start [TASK] [--minutes N]` | Starts a work session, for a task in the form `LIST:LINE` |
+| `cairn pomo break [--long]` | Starts a break |
+| `cairn pomo status` | Shows the phase, the time that remains, and the task |
+| `cairn pomo stop` | Stops the timer. A work session or a break that ran to its end goes to the log. |
+| `cairn pomo log [--days N]` | Shows the work sessions and the breaks of the last `N` days, with the total of their minutes |
+
+Do not run `cairn pomo wait`. It blocks until the timer ends.
+
+A line of `pomodoro.txt` is the start, the length, and the task:
+`2026-11-27 10:30 25m Order the tiles +kitchen`. A break has the word
+`phase:short-break` or `phase:long-break` in place of the task. Breaks
+count as working time in a total. Read the file to answer questions about
+past work. Do not edit it.
 
 ## Convert imported notes
 

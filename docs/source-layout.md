@@ -15,6 +15,7 @@ The repository has two crates. `cairn-core` is the core library, and
 | `vault.rs` | The todo lists of a vault and the operations on them |
 | `query.rs` | The task filter |
 | `note.rs` | Notes, wikilinks, backlinks, and search |
+| `pomodoro.rs` | The pomodoro timer and the log of work sessions |
 | `storage.rs` | The `Storage` trait, with storage in memory and in a directory |
 | `error.rs` | The error type |
 
@@ -33,6 +34,7 @@ ls crates/cairn-core/src
 | `app.rs` | The context of one run, the error type, and the names of lists and tasks |
 | `task.rs` | The `cairn task` commands |
 | `note.rs` | The `cairn note` commands |
+| `pomo.rs` | The `cairn pomo` commands |
 | `config.rs` | The config file and the choice of the vault folder |
 
 To list the files, run this command from the repository root:

@@ -18,6 +18,8 @@ trap 'rm -rf "$work"' EXIT
 
 # `cairn init` writes the config file here, not in ~/.config.
 export XDG_CONFIG_HOME="$work/config"
+# `cairn pomo` keeps the timer that runs here, not in ~/.local/state.
+export XDG_STATE_HOME="$work/state"
 # The config file selects the vault, so these must not override it.
 unset CAIRN_VAULT VISUAL EDITOR
 
@@ -93,7 +95,7 @@ for name in inbox.txt todo.txt done.txt notes journal; do
 done
 exists "$config"
 settings="$(cat "$config")"
-for part in "[tags]" 'due = ["due"]' "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[tags]" 'due = ["due"]' "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
     has "the config file has $part" "$settings" "$part"
 done
 
@@ -224,6 +226,31 @@ out="$("$cairn" note backlinks "Sync design")"
 has "note backlinks finds the linking note" "$out" "other"
 out="$("$cairn" note check)"
 has "note check reports a broken link" "$out" "[[missing note]]"
+
+echo
+echo "== pomodoro timer =="
+out="$("$cairn" pomo status)"
+has "status reports no timer" "$out" "no timer runs"
+out="$("$cairn" pomo start todo:1)"
+has "start shows the phase and the length" "$out" "work 25:00"
+has "start shows the task" "$out" "Quote from Ann"
+exists "$XDG_STATE_HOME/cairn/pomo.state"
+out="$("$cairn" pomo status)"
+has "status shows the timer that runs" "$out" "work 2"
+out="$("$cairn" pomo status --short)"
+lines "status --short prints one line" "$out" 1
+if "$cairn" pomo start >/dev/null 2>&1; then
+    fail "a second start must fail while a timer runs" ""
+fi
+steps=$((steps + 1))
+echo "ok  a second timer cannot start"
+out="$("$cairn" pomo stop)"
+has "stop reports a session that stopped early" "$out" "The log does not get a session"
+out="$("$cairn" pomo break --long)"
+has "break --long starts a long break" "$out" "long-break 15:00"
+"$cairn" pomo stop >/dev/null
+out="$("$cairn" pomo log)"
+has "log counts the sessions" "$out" "work sessions: 0, breaks: 0, minutes: 0"
 
 echo
 echo "== skill =="
