@@ -45,6 +45,14 @@ const DAY_MARK: &str = "•";
 const NO_MARK: &str = " ";
 /// The text before the selected row of the list.
 const SELECTED_MARK: &str = "> ";
+/// The character between the two keys of one entry of the bottom rows, as
+/// in `t/T`.
+const KEY_SEPARATOR: char = '/';
+/// The names of the keys in the bottom rows that are not one character.
+pub const KEY_ENTER: &str = "Enter";
+pub const KEY_TAB: &str = "Tab";
+pub const KEY_ESC: &str = "Esc";
+pub const KEY_BACKSPACE: &str = "Bksp";
 /// The text between two keys in the bottom rows.
 const KEY_GAP: &str = "  ";
 /// The text before the first key of a bottom row.
@@ -481,6 +489,19 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
             .rows()
             .iter()
             .map(|row| ListItem::new(theme.row(row, today, due_keys)))
+            .enumerate()
+            .map(|(index, item)| {
+                // While the mouse drags a task, the row under the mouse is
+                // the place where the task goes. It is bold and underlined.
+                if app
+                    .row_drag()
+                    .is_some_and(|(from, over)| over == index && over != from)
+                {
+                    item.style(Theme::today())
+                } else {
+                    item
+                }
+            })
             .collect();
         let list = List::new(items)
             .highlight_symbol(SELECTED_MARK)
@@ -1050,6 +1071,54 @@ fn key_rows(app: &App, width: u16) -> Vec<Vec<(&'static str, &'static str)>> {
     rows
 }
 
+/// Returns the key of the bottom rows at a place of the screen, such as
+/// `x` or `Enter`. A click on a key does what the key does.
+///
+/// An entry of the bottom rows can have two keys, as in `t/T tag`. A place
+/// on one of the two keys gives that key. A place on the word for the
+/// action gives the first key.
+pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<&'static str> {
+    let status = areas.status;
+    if !contains(status, column, row) {
+        return None;
+    }
+    // The first bottom row has the timer and the message.
+    let line = usize::from(row.checked_sub(status.y.saturating_add(1))?);
+    let rows = key_rows(app, status.width);
+    let column = usize::from(column);
+    let mut start = usize::from(status.x) + KEY_INDENT.len();
+    for (key, action) in rows.get(line)? {
+        // A key, a space, and its action.
+        let end = start + key.chars().count() + 1 + action.chars().count();
+        if (start..end).contains(&column) {
+            return Some(key_part(key, column - start));
+        }
+        start = end + KEY_GAP.len();
+    }
+    None
+}
+
+/// Returns the key at a column of the keys of one entry, such as `T` for
+/// column 2 of `t/T`. Returns the first key for a column on the separator
+/// or after the keys.
+fn key_part(keys: &'static str, column: usize) -> &'static str {
+    // One character is one key, also when it is the separator itself: the
+    // key for the filter is `/`.
+    if keys.chars().count() == 1 {
+        return keys;
+    }
+    let mut start = 0;
+    for part in keys.split(KEY_SEPARATOR) {
+        let end = start + part.chars().count();
+        if (start..end).contains(&column) {
+            return part;
+        }
+        // The separator takes one column.
+        start = end + 1;
+    }
+    keys.split(KEY_SEPARATOR).next().unwrap_or(keys)
+}
+
 /// Draws the bottom rows. The first row has the timer, the filter, and the
 /// message about the last action, or the input line, or the question
 /// before a task is deleted. The rows below it have every key that works
@@ -1247,6 +1316,47 @@ mod tests {
         for part in without {
             assert!(!keys.contains(part), "{part:?} is in:\n{keys}");
         }
+    }
+
+    #[test]
+    fn a_click_on_a_key_of_the_bottom_rows_finds_the_key() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob +work\nSend mail\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let areas = Areas::for_app(screen(200, 30), &app);
+        // A wide screen has all the keys in one row, below the row with
+        // the timer.
+        let line = key_lines(&app, 200).join("\n");
+        assert_eq!(key_lines(&app, 200).len(), 1);
+        let row = areas.status.y + 1;
+        let at = |text: &str, offset: usize| {
+            let column = line.find(text).expect(text) + offset;
+            key_at(&app, &areas, u16::try_from(column).unwrap(), row)
+        };
+        // A place on a key, on the space after it, and on the word for its
+        // action gives the key.
+        assert_eq!(at("a add", 0), Some("a"));
+        assert_eq!(at("a add", 1), Some("a"));
+        assert_eq!(at("a add", 4), Some("a"));
+        assert_eq!(at("Enter next pane", 2), Some(KEY_ENTER));
+        // An entry with two keys gives the key under the mouse. The
+        // separator and the word give the first key.
+        assert_eq!(at("t/T tag", 0), Some("t"));
+        assert_eq!(at("t/T tag", 2), Some("T"));
+        assert_eq!(at("t/T tag", 1), Some("t"));
+        assert_eq!(at("t/T tag", 5), Some("t"));
+        assert_eq!(at("x/X done", 2), Some("X"));
+        assert_eq!(at("Tab/1-6 tab", 1), Some(KEY_TAB));
+        assert_eq!(at("Tab/1-6 tab", 5), Some("1-6"));
+        // The key for the filter is the character that separates two keys.
+        assert_eq!(at("/ filter", 0), Some("/"));
+        assert_eq!(at("/ filter", 3), Some("/"));
+        // The gap between two entries, the row with the timer, and a place
+        // above the bottom rows give no key.
+        let gap = line.find("a add").unwrap() - 1;
+        assert_eq!(key_at(&app, &areas, u16::try_from(gap).unwrap(), row), None);
+        assert_eq!(key_at(&app, &areas, 3, areas.status.y), None);
+        assert_eq!(key_at(&app, &areas, 3, 5), None);
     }
 
     #[test]

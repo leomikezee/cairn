@@ -57,8 +57,10 @@ has the numbers and the decision.
 
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
-The pomodoro timer is complete. These parts of the full-screen interface
-are complete:
+Phase 3 is complete. The
+[command reference](../docs/command-reference.md#cairn-tui) describes the
+full-screen interface. The pomodoro timer and these parts of the interface
+exist:
 
 - The tabs, the list, the details pane, and the status line with the
   timer.
@@ -82,9 +84,10 @@ are complete:
 - The look of the interface: the colours, the `[tui.theme]` table, the
   scrollbars, and the borders in the grids of days.
 - A program from the config file for the preview of a note.
+- A click on a key in the bottom rows, and the drag that moves a task to
+  another row.
 
-A click on a key in the bottom rows and the drag that moves a task are not
-started.
+The list below is the plan that phase 3 followed.
 
 - The pomodoro timer. The timer logic is in `cairn-core`, and the session
   log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,

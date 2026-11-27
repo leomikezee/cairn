@@ -308,6 +308,10 @@ pub struct App {
     splits: Splits,
     /// The line that the mouse drags, while a button is down on it.
     drag: Option<Divider>,
+    /// The task that the mouse drags to another place of its list, while a
+    /// button is down on it: the row where the drag started, and the row
+    /// under the mouse.
+    row_drag: Option<(usize, usize)>,
     /// A message for the status line, about the last action.
     pub message: String,
     pub quit: bool,
@@ -340,6 +344,7 @@ impl App {
             list_scroll: None,
             splits: Splits::default(),
             drag: None,
+            row_drag: None,
             message: String::new(),
             quit: false,
         };
@@ -1370,6 +1375,81 @@ impl App {
     /// Starts or ends the drag of a line between two panes.
     pub fn set_drag(&mut self, divider: Option<Divider>) {
         self.drag = divider;
+    }
+
+    /// Returns true if the tasks of the list are in the order of their
+    /// file, so that a person can move a task to another row.
+    fn in_file_order(&self) -> bool {
+        self.focus == Focus::List && matches!(self.tab, Tab::Inbox | Tab::Next)
+    }
+
+    /// Returns the list of the task of a row. Returns `None` for a row
+    /// that is not a task.
+    fn list_of_row(&self, index: usize) -> Option<ListKind> {
+        match self.rows.get(index)?.kind {
+            RowKind::Task(kind, _) => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// Starts the drag of the task of a row, when the mouse button goes
+    /// down on it. A drag starts only in a tab that shows the tasks in the
+    /// order of their file.
+    pub fn start_row_drag(&mut self, index: usize) {
+        self.row_drag =
+            (self.in_file_order() && self.list_of_row(index).is_some()).then_some((index, index));
+    }
+
+    /// Moves the drag of a task to the row under the mouse. A task moves
+    /// only in its own list, so a row of another list is not a place for
+    /// it.
+    pub fn drag_row_to(&mut self, index: usize) {
+        let Some((from, _)) = self.row_drag else {
+            return;
+        };
+        if self.list_of_row(from).is_some() && self.list_of_row(from) == self.list_of_row(index) {
+            self.row_drag = Some((from, index));
+        }
+    }
+
+    /// Returns the drag of a task: the row where it started, and the row
+    /// under the mouse.
+    pub fn row_drag(&self) -> Option<(usize, usize)> {
+        self.row_drag
+    }
+
+    /// Ends the drag of a task, when the mouse button goes up. Returns the
+    /// row where the drag started and the row where it ended, if the task
+    /// goes to another row.
+    pub fn end_row_drag(&mut self) -> Option<(usize, usize)> {
+        self.row_drag.take().filter(|(from, to)| from != to)
+    }
+
+    /// Moves the task of one row to the place of another row of the same
+    /// list, and writes the change. The selection follows the task.
+    pub fn move_row<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        from: usize,
+        to: usize,
+    ) -> CliResult<()> {
+        let (Some(RowKind::Task(kind, index)), Some(RowKind::Task(other_kind, other))) = (
+            self.rows.get(from).map(|row| row.kind.clone()),
+            self.rows.get(to).map(|row| row.kind.clone()),
+        ) else {
+            return Ok(());
+        };
+        if kind != other_kind || !self.in_file_order() {
+            return Ok(());
+        }
+        let moved = self.change(storage, |vault| {
+            vault.reorder(&kind, index, other)?;
+            Ok(format!("moved to {}", task_ref(&kind, other)))
+        })?;
+        if moved {
+            self.select_task(&kind, other);
+        }
+        Ok(())
     }
 
     /// Moves a line between two panes to a place, in thousandths of the
@@ -3086,6 +3166,47 @@ mod tests {
         app.set_tab(Tab::Notes);
         app.reopen(&mut storage).unwrap();
         assert_eq!(app.message, NEEDS_TASK);
+    }
+
+    #[test]
+    fn a_drag_moves_a_task_to_another_row_of_its_list() {
+        let lines = "one\ntwo\nthree\nfour\n";
+        let mut storage = MemoryStorage::with_files(&[("todo.txt", lines)]);
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The button goes down on the first task and up on the third one.
+        app.start_row_drag(0);
+        assert_eq!(app.row_drag(), Some((0, 0)));
+        app.drag_row_to(1);
+        app.drag_row_to(2);
+        assert_eq!(app.row_drag(), Some((0, 2)));
+        let (from, to) = app.end_row_drag().unwrap();
+        assert_eq!(app.row_drag(), None);
+        app.move_row(&mut storage, from, to).unwrap();
+        assert_eq!(todo(&storage), "two\nthree\none\nfour\n");
+        assert_eq!(app.message, "moved to todo:3");
+        // The selection follows the task.
+        assert_eq!(app.selected(), 2);
+
+        // A drag upward works the same way.
+        app.start_row_drag(3);
+        app.drag_row_to(0);
+        let (from, to) = app.end_row_drag().unwrap();
+        app.move_row(&mut storage, from, to).unwrap();
+        assert_eq!(todo(&storage), "four\ntwo\nthree\none\n");
+
+        // A press and a release on one row is a click, and it moves
+        // nothing.
+        app.start_row_drag(1);
+        assert_eq!(app.end_row_drag(), None);
+        assert_eq!(todo(&storage), "four\ntwo\nthree\none\n");
+
+        // A tab that is not in the order of the file starts no drag.
+        app.set_tab(Tab::Review);
+        app.start_row_drag(1);
+        assert_eq!(app.row_drag(), None);
+        app.set_tab(Tab::Agenda);
+        app.start_row_drag(0);
+        assert_eq!(app.row_drag(), None);
     }
 
     #[test]

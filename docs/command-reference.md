@@ -613,6 +613,8 @@ new lists and a message, and you do the action again.
 | The wheel over a list | Scrolls the list by 3 rows, if the list has more rows than its pane. The selected row stays as it is, so it can go out of view. A key that moves the selection brings the list back to the selected row. |
 | The wheel over the preview of a note | Scrolls the preview by 3 lines, if the preview has more rows than its pane |
 | A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. |
+| A drag of a task to another row | Moves the task in its file to the place of that row, when the button goes up. While you drag, the row under the mouse is bold and underlined. This works in the Inbox tab and the Next tab, where `J` and `K` work. A task moves only in its own list. |
+| A click on a key in the bottom rows | Does what the key does. In an entry with two keys, such as `t/T tag`, a click on one of the keys does that key, and a click on the word does the first key. |
 
 The lists, the grids of the Agenda tab, and the columns of the Notes tab
 each keep their own lines. The interface does not store the lines, so they

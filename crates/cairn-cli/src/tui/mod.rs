@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    MouseButton, MouseEvent, MouseEventKind,
+    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
@@ -38,7 +38,7 @@ use crate::pomo;
 
 use self::preview::Previewer;
 use self::state::{AgendaView, App, Focus, Mode, Prompt, Tab};
-use self::view::Areas;
+use self::view::{Areas, KEY_BACKSPACE, KEY_ENTER, KEY_ESC, KEY_TAB};
 use self::watch::Watch;
 
 /// The longest time without a new drawing of the screen. The pomodoro timer
@@ -117,13 +117,31 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             // A terminal can report the release of a key too. Act only on
             // the press.
             Event::Key(key) if key.kind == KeyEventKind::Press => on_key(key, app, ctx)?,
-            // The mouse does nothing while the input line or a question is
-            // open.
-            Event::Mouse(mouse) if matches!(app.mode(), Mode::Normal) => {
+            Event::Mouse(mouse) => {
                 let size = terminal.size()?;
                 let screen = Rect::new(0, 0, size.width, size.height);
                 let areas = Areas::for_app(screen, app);
-                on_mouse(mouse, &areas, list_state.offset(), app);
+                // A click on a key of the bottom rows does what the key
+                // does. This works while the input line or a question is
+                // open too, for the keys that accept and cancel.
+                let key = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    .then(|| view::key_at(app, &areas, mouse.column, mouse.row))
+                    .flatten()
+                    .and_then(key_code);
+                if let Some(code) = key {
+                    on_key(KeyEvent::new(code, KeyModifiers::NONE), app, ctx)?;
+                } else if matches!(app.mode(), Mode::Normal) {
+                    // The other uses of the mouse do nothing while the
+                    // input line or a question is open. When the button
+                    // goes up after a drag of a task, the task moves to the
+                    // row under the mouse.
+                    if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
+                        if let Some((from, to)) = app.end_row_drag() {
+                            app.move_row(&mut ctx.storage, from, to)?;
+                        }
+                    }
+                    on_mouse(mouse, &areas, list_state.offset(), app);
+                }
             }
             _ => {}
         }
@@ -259,6 +277,26 @@ fn show_timer_result(app: &mut App, result: CliResult<Vec<String>>) {
     };
 }
 
+/// Returns the key for the text of a key in the bottom rows, such as `x`,
+/// `Enter`, or `Tab`. Returns `None` for a text that is not one key, such
+/// as `1-6`.
+fn key_code(text: &str) -> Option<KeyCode> {
+    match text {
+        KEY_ENTER => Some(KeyCode::Enter),
+        KEY_TAB => Some(KeyCode::Tab),
+        KEY_ESC => Some(KeyCode::Esc),
+        KEY_BACKSPACE => Some(KeyCode::Backspace),
+        _ => {
+            let mut characters = text.chars();
+            let character = characters.next()?;
+            characters
+                .next()
+                .is_none()
+                .then_some(KeyCode::Char(character))
+        }
+    }
+}
+
 /// Returns the tab for a number key. The key `1` is the first tab.
 fn tab_for_digit(digit: char) -> Option<Tab> {
     let number = digit.to_digit(10)? as usize;
@@ -273,6 +311,12 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
         MouseEventKind::Drag(MouseButton::Left) => {
             if let Some(divider) = app.drag() {
                 app.move_divider(divider, areas.place_of(mouse.column));
+            } else if let Some(index) =
+                areas.row_at(mouse.column, mouse.row, offset, app.rows().len())
+            {
+                // A drag of a task goes to the row under the mouse. The
+                // task moves when the button goes up.
+                app.drag_row_to(index);
             }
         }
         MouseEventKind::Up(MouseButton::Left) => app.set_drag(None),
@@ -340,6 +384,8 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
                 } else {
                     app.select(index);
                 }
+                // The press can be the start of a drag that moves the task.
+                app.start_row_drag(index);
             } else if let Some(pane) = areas.pane_at(column, row) {
                 // A click on the border of a pane, or on a place of it
                 // without a row, only gives the pane the focus. A pane that
@@ -384,7 +430,6 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use cairn_core::{Date, MemoryStorage};
-    use ratatui::crossterm::event::KeyModifiers;
 
     fn app() -> App {
         let storage = MemoryStorage::with_files(&[
@@ -402,6 +447,22 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         }
+    }
+
+    #[test]
+    fn the_text_of_a_key_in_the_bottom_rows_gives_the_key() {
+        assert_eq!(key_code("x"), Some(KeyCode::Char('x')));
+        assert_eq!(key_code("X"), Some(KeyCode::Char('X')));
+        assert_eq!(key_code("["), Some(KeyCode::Char('[')));
+        assert_eq!(key_code("/"), Some(KeyCode::Char('/')));
+        assert_eq!(key_code(KEY_ENTER), Some(KeyCode::Enter));
+        assert_eq!(key_code(KEY_TAB), Some(KeyCode::Tab));
+        assert_eq!(key_code(KEY_ESC), Some(KeyCode::Esc));
+        assert_eq!(key_code(KEY_BACKSPACE), Some(KeyCode::Backspace));
+        // A range of keys and a word are not one key.
+        assert_eq!(key_code("1-6"), None);
+        assert_eq!(key_code("another key"), None);
+        assert_eq!(key_code(""), None);
     }
 
     #[test]
