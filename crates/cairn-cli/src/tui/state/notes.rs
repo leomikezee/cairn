@@ -1,0 +1,207 @@
+//! The Notes tab: the folders, the preview of a note, and the things that
+//! belong to a note.
+
+use cairn_core::Link;
+
+use super::*;
+
+/// The character before a tag of a note in the details pane.
+const NOTE_TAG_MARK: char = '#';
+/// The character between two lines of a text.
+const LINE_BREAK: &str = "\n";
+/// The text before a line that is below a title in the details pane.
+const DETAIL_INDENT: &str = "  ";
+
+impl App {
+    /// Returns true if the Notes tab shows the folders, in three columns.
+    /// With a filter, the tab shows one list of the notes that match.
+    pub fn browser(&self) -> bool {
+        self.tab == Tab::Notes && self.filter.is_empty()
+    }
+
+    /// Returns the folder that the Notes tab shows, as a path from the
+    /// vault folder.
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Opens the selected folder. Does nothing on a row that is not a
+    /// folder.
+    pub fn open_selected(&mut self) {
+        if let Some(RowKind::Folder(path)) = self.list_row().map(|row| row.kind.clone()) {
+            self.folder = path;
+            self.selected[self.tab.index()] = 0;
+            self.message.clear();
+            self.refresh();
+        }
+    }
+
+    /// Goes to the folder above the folder that the Notes tab shows, and
+    /// selects the folder that it comes from. Does nothing in the vault
+    /// folder.
+    pub fn go_up(&mut self) {
+        if !self.browser() {
+            return;
+        }
+        let Some(above) = browse::parent(&self.folder).map(str::to_string) else {
+            return;
+        };
+        let from = RowKind::Folder(std::mem::replace(&mut self.folder, above));
+        self.message.clear();
+        self.refresh();
+        if let Some(position) = self.rows.iter().position(|row| row.kind == from) {
+            self.select_list(position);
+        }
+    }
+
+    /// Returns the rows of the folder above the folder that the Notes tab
+    /// shows, for the first column. The value is empty in the vault folder.
+    pub fn parent_rows(&self) -> Vec<Row> {
+        if !self.browser() {
+            return Vec::new();
+        }
+        match browse::parent(&self.folder) {
+            Some(above) => self.folder_rows(above),
+            None => Vec::new(),
+        }
+    }
+
+    /// Returns the position of the shown folder in [`App::parent_rows`].
+    pub fn parent_selected(&self) -> Option<usize> {
+        let shown = RowKind::Folder(self.folder.clone());
+        self.parent_rows().iter().position(|row| row.kind == shown)
+    }
+
+    /// Returns one row for each folder and each note of a folder.
+    pub(super) fn folder_rows(&self, folder: &str) -> Vec<Row> {
+        browse::items(self.notes.notes(), folder)
+            .iter()
+            .map(|item| self.item_row(item))
+            .collect()
+    }
+
+    pub(super) fn item_row(&self, item: &Item) -> Row {
+        match item {
+            Item::Folder { name, path, notes } => Row {
+                text: format!("{name}{SEPARATOR}  ({notes})"),
+                kind: RowKind::Folder(path.clone()),
+            },
+            Item::Note(index) => {
+                let text = match self.notes.notes().get(*index) {
+                    Some(note) => format!("{}  {}", note.id, note.title),
+                    None => String::new(),
+                };
+                Row {
+                    text,
+                    kind: RowKind::Note(*index),
+                }
+            }
+        }
+    }
+
+    /// Returns the rows of the details of a folder: its path and its
+    /// contents.
+    pub(super) fn folder_detail(&self, path: &str) -> Vec<Row> {
+        let mut rows = vec![title(format!("{path}{SEPARATOR}")), heading(String::new())];
+        rows.extend(self.folder_rows(path));
+        rows
+    }
+
+    /// Returns the lines of the preview of a note, while the list shows a
+    /// note: its title, its type, its tags, and its text. Returns `None`
+    /// for another row. The preview is text to read. The details pane
+    /// below it has the things that belong to the note.
+    #[cfg(test)]
+    pub fn preview(&self) -> Option<Vec<String>> {
+        let mut lines = self.preview_header()?;
+        lines.push(String::new());
+        lines.extend(self.preview_body()?.lines().map(str::to_string));
+        Some(lines)
+    }
+
+    /// Returns the note of the preview: the note that the selected row of
+    /// the list shows. Returns `None` for another row and in a grid of
+    /// days.
+    pub fn preview_note(&self) -> Option<&Note> {
+        if self.grid_day().is_some() {
+            return None;
+        }
+        let RowKind::Note(index) = self.list_row()?.kind else {
+            return None;
+        };
+        self.notes.notes().get(index)
+    }
+
+    /// Returns the text of the note of the preview, in Markdown, without
+    /// its front matter.
+    pub fn preview_body(&self) -> Option<String> {
+        let note = self.preview_note()?;
+        let lines: Vec<&str> = note.body_lines().collect();
+        Some(lines.join(LINE_BREAK))
+    }
+
+    /// Returns the lines above the text in the preview of a note: its
+    /// title, its type, and its tags.
+    pub fn preview_header(&self) -> Option<Vec<String>> {
+        let note = self.preview_note()?;
+        let mut lines = vec![note.title.clone()];
+        if let Some(kind) = &note.kind {
+            lines.push(format!("type  {kind}"));
+        }
+        if !note.tags.is_empty() {
+            let tags: Vec<String> = note
+                .tags
+                .iter()
+                .map(|tag| format!("{NOTE_TAG_MARK}{tag}"))
+                .collect();
+            lines.push(tags.join(" "));
+        }
+        Some(lines)
+    }
+
+    /// Returns the rows of the things that belong to a note: the notes that
+    /// it links to, the notes that link to it, its projects, and its tasks.
+    /// A person can select each of them, to go to it or to work on it.
+    ///
+    /// - A task belongs to a note if the task is open and refers to the
+    ///   note with its note tag.
+    /// - A project belongs to a note if the note has a tag with the name of
+    ///   the project, or if one of those tasks is in the project.
+    pub(super) fn note_detail(&self, note: &Note) -> Vec<Row> {
+        let related = self.notes.related(&self.vault, note);
+        let note_line = |other: &Note| Row {
+            text: format!("{DETAIL_INDENT}{}", other.title),
+            kind: self.note_row(other).kind,
+        };
+        let mut rows = Vec::new();
+        if !related.links.is_empty() {
+            rows.push(title(format!("Links to ({})", related.links.len())));
+            rows.extend(related.links.iter().map(|link| match link {
+                Link::To(target) => note_line(target),
+                Link::Broken(text) => heading(format!("{DETAIL_INDENT}{text} (no such note)")),
+            }));
+        }
+        if !related.backlinks.is_empty() {
+            let count = related.backlinks.len();
+            rows.push(title(format!("Linked from ({count})")));
+            rows.extend(related.backlinks.iter().map(|other| note_line(other)));
+        }
+        if !related.projects.is_empty() {
+            rows.push(title(format!("Projects ({})", related.projects.len())));
+            for name in &related.projects {
+                rows.push(Row {
+                    text: format!("{DETAIL_INDENT}{PROJECT_PREFIX}{name}"),
+                    kind: RowKind::Project(name.to_string()),
+                });
+            }
+        }
+        if !related.tasks.is_empty() {
+            rows.push(title(format!("Tasks ({})", related.tasks.len())));
+            rows.extend(task_rows(&related.tasks).into_iter().map(indented));
+        }
+        if rows.is_empty() {
+            rows.push(heading(NOTHING_RELATED.to_string()));
+        }
+        rows
+    }
+}

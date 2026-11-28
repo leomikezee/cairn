@@ -10,13 +10,15 @@
 use pulldown_cmark::{
     Event, HeadingLevel, LinkType, MetadataBlockKind, Options, Parser, Tag, TagEnd,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::date::Date;
 use crate::error::{Error, Result};
 use crate::storage::{join, walk, Storage, SEPARATOR};
+use crate::task::Task;
+use crate::vault::{Entry, ListKind, Vault};
 
 /// The directory that contains the notes.
 pub const NOTES_DIR: &str = "notes";
@@ -169,6 +171,38 @@ impl Note {
     /// Returns the file name without the directories and without `.md`.
     pub fn stem(&self) -> &str {
         file_stem(&self.path)
+    }
+
+    /// Returns the day of a journal note, from its file name
+    /// `YYYY-MM-DD.md`. Returns `None` for a note that is not in the
+    /// journal folder, and for a journal note with another name.
+    pub fn journal_date(&self) -> Option<Date> {
+        let in_journal = self
+            .path
+            .strip_prefix(JOURNAL_DIR)
+            .is_some_and(|rest| rest.starts_with(SEPARATOR));
+        if in_journal {
+            Date::parse(self.stem())
+        } else {
+            None
+        }
+    }
+
+    /// Returns the lines of the note after its front matter, without the
+    /// blank lines at the start. A front end shows these lines as the text
+    /// of the note.
+    pub fn body_lines(&self) -> impl Iterator<Item = &str> {
+        let mut lines = self.text.lines().peekable();
+        if lines.peek().is_some_and(|line| line.trim_end() == FENCE) {
+            lines.next();
+            // Skip to the line after the fence that ends the front matter.
+            for line in lines.by_ref() {
+                if line.trim_end() == FENCE {
+                    break;
+                }
+            }
+        }
+        lines.skip_while(|line| line.trim().is_empty())
     }
 }
 
@@ -377,6 +411,42 @@ impl Lookup {
     }
 }
 
+/// A wikilink of a note, with the note that it names.
+#[derive(Debug, Clone, Copy)]
+pub enum Link<'a> {
+    /// The link names this note.
+    To(&'a Note),
+    /// No note has the text of the link. The value is that text.
+    Broken(&'a str),
+}
+
+impl PartialEq for Link<'_> {
+    /// Two links are equal if they name the same note of the index, or if
+    /// they are broken and have the same text.
+    fn eq(&self, other: &Link<'_>) -> bool {
+        match (self, other) {
+            (Link::To(a), Link::To(b)) => std::ptr::eq(*a, *b),
+            (Link::Broken(a), Link::Broken(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// The things that belong to a note. [`NoteIndex::related`] builds the
+/// value.
+#[derive(Debug, Clone)]
+pub struct Related<'a> {
+    /// The notes that the note links to, in the order of the links.
+    pub links: Vec<Link<'a>>,
+    /// The notes that link to the note, in index order.
+    pub backlinks: Vec<&'a Note>,
+    /// The names of the projects of the note, in the order of the names.
+    pub projects: BTreeSet<&'a str>,
+    /// The open tasks that refer to the note, in list order and then in
+    /// file order.
+    pub tasks: Vec<Entry<'a>>,
+}
+
 /// All the notes of a vault, in memory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteIndex {
@@ -531,6 +601,84 @@ impl NoteIndex {
             .iter()
             .filter(|note| note.tags.iter().any(|tag| tag.to_lowercase() == wanted))
             .collect()
+    }
+
+    /// Returns the notes that belong to a project, in index order. A note
+    /// belongs to a project in one of two ways:
+    ///
+    /// - The note has a tag with the name of the project. Case does not
+    ///   matter.
+    /// - An open task of the project in `vault` refers to the note with its
+    ///   note tag.
+    pub fn of_project(&self, vault: &Vault, name: &str) -> Vec<&Note> {
+        let keys = &vault.rules().tags;
+        let referred: Vec<&Note> = vault
+            .open_in_project(name)
+            .iter()
+            .filter_map(|entry| entry.task.note_id(keys))
+            .filter_map(|id| self.resolve(id))
+            .collect();
+        let tagged = self.tagged(name);
+        let belongs = |note: &Note| {
+            let same = |other: &&Note| std::ptr::eq(*other, note);
+            tagged.iter().any(same) || referred.iter().any(same)
+        };
+        self.notes.iter().filter(|note| belongs(note)).collect()
+    }
+
+    /// Returns the things that belong to a note: the notes that it links
+    /// to, the notes that link to it, its projects, and its tasks.
+    ///
+    /// - A task belongs to a note if the task is open, is not in the
+    ///   archive, and refers to the note with its note tag.
+    /// - A project belongs to a note if the note has a tag with the name of
+    ///   the project, or if one of those tasks is in the project. Case does
+    ///   not matter for the tag.
+    pub fn related<'a>(&'a self, vault: &'a Vault, note: &'a Note) -> Related<'a> {
+        // A note can link to another note in more than one way: by its id,
+        // by its title, and by an alias. Each note is in the result one
+        // time. A link without a note is there one time for each text.
+        let mut links: Vec<Link<'a>> = Vec::new();
+        for text in &note.links {
+            let link = match self.resolve(text) {
+                Some(target) => Link::To(target),
+                None => Link::Broken(text),
+            };
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+
+        let keys = &vault.rules().tags;
+        let refers = |task: &Task| {
+            let target = task.note_id(keys).and_then(|id| self.resolve(id));
+            target.is_some_and(|target| std::ptr::eq(target, note))
+        };
+        let tasks: Vec<Entry<'a>> = [ListKind::Inbox, ListKind::Todo]
+            .iter()
+            .flat_map(|kind| vault.open_in(kind))
+            .filter(|entry| refers(entry.task))
+            .collect();
+
+        let has_tag = |name: &str| {
+            let name = name.to_lowercase();
+            note.tags.iter().any(|tag| tag.to_lowercase() == name)
+        };
+        let mut projects: BTreeSet<&'a str> = vault
+            .projects()
+            .into_iter()
+            .filter(|name| has_tag(name))
+            .collect();
+        for entry in &tasks {
+            projects.extend(entry.task.projects());
+        }
+
+        Related {
+            links,
+            backlinks: self.backlinks(note),
+            projects,
+            tasks,
+        }
     }
 
     /// Returns the notes that contain every word of the query in the title
@@ -691,6 +839,114 @@ mod tests {
 
     fn d(text: &str) -> Date {
         Date::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_journal_note_has_its_day_and_a_note_has_its_body() {
+        let journal = Note::parse("journal/2026-11-27.md", "Worked.\n");
+        assert_eq!(journal.journal_date(), Some(d("2026-11-27")));
+        // Only a file of the journal folder with a date as its name is the
+        // note of a day.
+        for path in [
+            "journal/ideas.md",
+            "notes/2026-11-27.md",
+            "journalx/2026-11-27.md",
+        ] {
+            assert_eq!(Note::parse(path, "").journal_date(), None, "{path}");
+        }
+
+        let note = Note::parse(
+            "notes/a.md",
+            "---\ntitle: A\n---\n\n\nFirst line.\n\nSecond.\n",
+        );
+        let body: Vec<&str> = note.body_lines().collect();
+        assert_eq!(body, vec!["First line.", "", "Second."]);
+        let plain = Note::parse("notes/b.md", "\n# B\ntext\n");
+        let body: Vec<&str> = plain.body_lines().collect();
+        assert_eq!(body, vec!["# B", "text"]);
+    }
+
+    #[test]
+    fn a_note_belongs_to_a_project_by_its_tag_or_by_an_open_task() {
+        let storage = MemoryStorage::with_files(&[
+            (
+                "todo.txt",
+                "Order tiles +kitchen note:202611271030\n\
+                 x 2026-11-20 Old +kitchen note:c\n\
+                 Call +garden note:b\n",
+            ),
+            ("notes/202611271030-tiles.md", "# Tiles\n"),
+            ("notes/b.md", "---\ntags: [Kitchen]\n---\n# B\n"),
+            ("notes/c.md", "# C\n"),
+        ]);
+        let index = NoteIndex::load(&storage).unwrap();
+        let vault = Vault::load(&storage).unwrap();
+        // The first note has an open task of the project, and the second
+        // note has the tag. The third note has only a completed task.
+        assert_eq!(
+            paths(&index.of_project(&vault, "kitchen")),
+            vec!["notes/202611271030-tiles.md", "notes/b.md"]
+        );
+        assert_eq!(
+            paths(&index.of_project(&vault, "garden")),
+            vec!["notes/b.md"]
+        );
+        assert!(index.of_project(&vault, "none").is_empty());
+    }
+
+    #[test]
+    fn a_note_has_its_links_its_projects_and_its_tasks() {
+        let storage = MemoryStorage::with_files(&[
+            (
+                "todo.txt",
+                "Order tiles +kitchen note:tiles\n\
+                 x 2026-11-20 Old +garden note:tiles\n\
+                 Call Bob +work\n",
+            ),
+            ("inbox.txt", "Ask about grout note:Tiles\n"),
+            ("done.txt", "Archived +attic note:tiles\n"),
+            (
+                "notes/tiles.md",
+                "---\ntags: [Work]\n---\n# Tiles\n\nSee [[grout]], [[Grout|the grout]], and [[missing]].\n",
+            ),
+            ("notes/grout.md", "# Grout\n\nBack to [[tiles]].\n"),
+        ]);
+        let index = NoteIndex::load(&storage).unwrap();
+        let vault = Vault::load(&storage).unwrap();
+        let tiles = index.resolve("tiles").unwrap();
+        let grout = index.resolve("grout").unwrap();
+        let related = index.related(&vault, tiles);
+
+        // The two links to one note are one link. A link without a note
+        // keeps its text.
+        assert_eq!(
+            related.links,
+            vec![Link::To(grout), Link::Broken("missing")]
+        );
+        assert_eq!(paths(&related.backlinks), vec!["notes/grout.md"]);
+        // The open tasks of the inbox and of the todo list refer to the
+        // note. The completed task and the task of the archive do not
+        // count.
+        let tasks: Vec<String> = related
+            .tasks
+            .iter()
+            .map(|entry| entry.task.to_string())
+            .collect();
+        assert_eq!(
+            tasks,
+            vec![
+                "Ask about grout note:Tiles",
+                "Order tiles +kitchen note:tiles"
+            ]
+        );
+        // A project comes from a task of the note, or from a tag of the
+        // note that names a project with an open task.
+        let projects: Vec<&str> = related.projects.iter().copied().collect();
+        assert_eq!(projects, vec!["kitchen", "work"]);
+
+        let none = index.related(&vault, grout);
+        assert!(none.tasks.is_empty() && none.projects.is_empty());
+        assert_eq!(none.links, vec![Link::To(tiles)]);
     }
 
     #[test]

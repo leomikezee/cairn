@@ -622,7 +622,9 @@ The arrow keys, Home, End, Backspace, and Delete edit the text.
 
 The interface watches the vault folder. When another program changes a
 todo file or a note, the interface reads the file again and shows a
-message. If the operating system cannot watch the folder, press `r`.
+message. The selection stays on the same task, also when the task is on
+another line after the change. If the operating system cannot watch the
+folder, press `r`.
 
 The interface has the same write check as the commands. If another program
 changed a todo file that an action writes, the interface does not write. It

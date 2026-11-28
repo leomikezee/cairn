@@ -8,6 +8,7 @@ The repository has two crates. `cairn-core` is the core library, and
 | File | Contents |
 |---|---|
 | `lib.rs` | The crate root and the public exports |
+| `agenda.rs` | What a calendar shows for each day |
 | `date.rs` | Calendar dates, built on the `jiff` crate |
 | `task.rs` | One line of a todo file |
 | `todo_file.rs` | One todo file |
@@ -37,7 +38,12 @@ ls crates/cairn-core/src
 | `note.rs` | The `cairn note` commands |
 | `pomo.rs` | The `cairn pomo` commands |
 | `tui/mod.rs` | The full-screen interface: the terminal, the keys, and the mouse |
-| `tui/state.rs` | The tab, the rows, the selection, the input line, and the task actions of the interface |
+| `tui/state.rs` | The state of the interface: the loaded vault, the tab, the focus, and the selection |
+| `tui/state/actions.rs` | The input line, and the changes that the interface writes to the todo files |
+| `tui/state/agenda.rs` | The views of the Agenda tab and their rows |
+| `tui/state/layout.rs` | The lines between the panes, and the drags of the mouse |
+| `tui/state/notes.rs` | The folders of the Notes tab, the preview of a note, and the things that belong to a note |
+| `tui/state/rows.rs` | The rows of a pane, and the functions that build them |
 | `tui/browse.rs` | The folders of the notes, for the Notes tab |
 | `tui/calendar.rs` | The month grid of the calendar |
 | `tui/keys.rs` | The table of the keys: what each key does and when the bottom rows show it |
@@ -50,7 +56,7 @@ ls crates/cairn-core/src
 To list the files, run this command from the repository root:
 
 ```sh
-ls crates/cairn-cli/src crates/cairn-cli/src/tui
+ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state
 ```
 
 ## Other directories

@@ -342,37 +342,19 @@ impl Theme {
     /// color of a project. The other words, such as the numbers of its
     /// tasks, are dim.
     fn project(self, text: &str) -> Line<'static> {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        for (position, word) in text.split(SPACE).enumerate() {
-            if position > 0 {
-                spans.push(Span::raw(SPACE.to_string()));
-            }
-            if word.is_empty() {
-                continue;
-            }
-            let style = if word.starts_with(PROJECT_PREFIX) {
+        styled_words(text, |_, word| {
+            if word.starts_with(PROJECT_PREFIX) {
                 self.paint(self.palette.project)
             } else {
                 Theme::dim()
-            };
-            spans.push(Span::styled(word.to_string(), style));
-        }
-        Line::from(spans)
+            }
+        })
     }
 
     /// Returns a dim line of text. A `+project` and an `@context` keep
     /// their colors.
     pub fn faded(self, text: &str) -> Line<'static> {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        for (position, word) in text.split(SPACE).enumerate() {
-            if position > 0 {
-                spans.push(Span::raw(SPACE.to_string()));
-            }
-            if !word.is_empty() {
-                spans.push(Span::styled(word.to_string(), self.faded_word(word)));
-            }
-        }
-        Line::from(spans)
+        styled_words(text, |_, word| self.faded_word(word))
     }
 
     /// Returns the style of one word of a dim line: a completed task, or a
@@ -397,22 +379,13 @@ impl Theme {
         let label = text
             .split_once(SPACE)
             .is_some_and(|(first, rest)| !first.is_empty() && rest.starts_with(SPACE));
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        for (position, word) in text.split(SPACE).enumerate() {
-            if position > 0 {
-                spans.push(Span::raw(SPACE.to_string()));
-            }
-            if word.is_empty() {
-                continue;
-            }
-            let style = if position == 0 && label {
+        styled_words(text, |position, word| {
+            if position == 0 && label {
                 Theme::dim()
             } else {
                 self.word(word, today, due_keys)
-            };
-            spans.push(Span::styled(word.to_string(), style));
-        }
-        Line::from(spans)
+            }
+        })
     }
 
     /// Returns the line of a task with a style for each word:
@@ -425,19 +398,12 @@ impl Theme {
     /// - A completed task is dim. Its projects and its contexts keep their
     ///   colors.
     pub fn task(self, text: &str, today: Date, due_keys: &[String]) -> Line<'static> {
-        let mut spans: Vec<Span<'static>> = Vec::new();
         let mut completed = false;
         // The words before the body of the task: the reference, the
         // completion marker, and the priority.
         let mut in_head = true;
-        for (position, word) in text.split(SPACE).enumerate() {
-            if position > 0 {
-                spans.push(Span::raw(SPACE.to_string()));
-            }
-            if word.is_empty() {
-                continue;
-            }
-            let style = if in_head && word.parse::<TaskRef>().is_ok() {
+        styled_words(text, |_, word| {
+            if in_head && word.parse::<TaskRef>().is_ok() {
                 Theme::dim()
             } else if in_head && word == COMPLETED_MARK {
                 completed = true;
@@ -451,10 +417,8 @@ impl Theme {
             } else {
                 in_head = false;
                 self.word(word, today, due_keys)
-            };
-            spans.push(Span::styled(word.to_string(), style));
-        }
-        Line::from(spans)
+            }
+        })
     }
 
     fn priority(self, priority: Option<char>) -> Style {
@@ -494,6 +458,24 @@ impl Theme {
             _ => Theme::dim(),
         }
     }
+}
+
+/// Returns a line with a style for each word of a text. `style` gets the
+/// position of a word and the word. One space separates two words, and the
+/// line keeps every space of the text, so that the columns of a row stay
+/// where they are.
+fn styled_words(text: &str, mut style: impl FnMut(usize, &str) -> Style) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (position, word) in text.split(SPACE).enumerate() {
+        if position > 0 {
+            spans.push(Span::raw(SPACE.to_string()));
+        }
+        // Two spaces in the text give an empty word between them.
+        if !word.is_empty() {
+            spans.push(Span::styled(word.to_string(), style(position, word)));
+        }
+    }
+    Line::from(spans)
 }
 
 /// Returns a style without its colors.

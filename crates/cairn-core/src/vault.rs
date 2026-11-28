@@ -419,6 +419,24 @@ impl Vault {
             .collect()
     }
 
+    /// Returns the open tasks that are due on a day, as the agenda shows
+    /// them on the date `today`.
+    pub fn due_on(&self, day: Date, today: Date) -> Vec<Entry<'_>> {
+        self.agenda(today, day)
+            .into_iter()
+            .filter(|(date, _)| *date == day)
+            .map(|(_, entry)| entry)
+            .collect()
+    }
+
+    /// Returns the tasks that were completed on a day, from every list.
+    pub fn completed_on(&self, day: Date) -> Vec<Entry<'_>> {
+        self.entries()
+            .into_iter()
+            .filter(|entry| entry.task.completion_date() == Some(day))
+            .collect()
+    }
+
     /// Returns the open tasks with a due date on or before `until`, with the
     /// earliest due date first. The result includes overdue tasks, and
     /// excludes the archive and the tasks that the agenda rules hide on the
@@ -880,6 +898,24 @@ mod tests {
                 ..Rules::default()
             }),
             "File taxes due:2027-04-15 t:2026-04-01 start:2027-04-05 rec:+1y"
+        );
+    }
+
+    #[test]
+    fn a_day_has_its_due_tasks_and_its_completed_tasks() {
+        let mut vault = Vault::load(&sample()).unwrap();
+        let today = d("2026-11-27");
+        assert_eq!(
+            bodies(&vault.due_on(d("2026-11-28"), today)),
+            vec!["(A) Call Bob @phone due:2026-11-28"]
+        );
+        assert!(vault.due_on(d("2026-11-29"), today).is_empty());
+        assert!(vault.completed_on(today).is_empty());
+
+        vault.complete(&ListKind::Todo, 2, today).unwrap();
+        assert_eq!(
+            bodies(&vault.completed_on(today)),
+            vec!["x 2026-11-27 Buy milk @errands"]
         );
     }
 

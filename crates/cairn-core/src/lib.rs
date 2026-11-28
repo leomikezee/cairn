@@ -13,10 +13,12 @@
 //! - [`vault`]: the todo lists of a vault and the operations on them.
 //! - [`query`]: the task filter that all front ends share.
 //! - [`review`]: the lists of a weekly review.
+//! - [`agenda`]: what a calendar shows for each day.
 //! - [`note`]: Markdown notes, wikilinks, and backlinks.
 //! - [`pomodoro`]: the pomodoro timer and the log of work sessions.
 //! - [`storage`]: access to the files of a vault.
 
+pub mod agenda;
 pub mod date;
 pub mod error;
 pub mod note;
@@ -31,7 +33,7 @@ pub mod vault;
 
 pub use date::Date;
 pub use error::{Error, Result};
-pub use note::{NewNote, Note, NoteIndex};
+pub use note::{Link, NewNote, Note, NoteIndex, Related};
 pub use query::{Filter, Show};
 pub use review::{Review, Section, SectionKind};
 pub use storage::{MemoryStorage, Storage};
