@@ -16,7 +16,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 use crate::date::Date;
 use crate::error::{Error, Result};
-use crate::storage::{join, walk, Storage, SEPARATOR};
+use crate::storage::{join, walk, Storage, HIDDEN_PREFIX, SEPARATOR};
 use crate::task::Task;
 use crate::vault::{Entry, ListKind, Vault};
 
@@ -304,6 +304,9 @@ pub struct NewNote<'a> {
     /// The `type` field, such as `fleeting`.
     pub kind: Option<&'a str>,
     pub tags: &'a [&'a str],
+    /// The folder of the note below `notes/`, such as `projects/kitchen`.
+    /// An empty value is `notes/` itself.
+    pub folder: &'a str,
 }
 
 /// Returns the id for a note with this creation time, in the form
@@ -526,9 +529,11 @@ impl NoteIndex {
         Err(Error::Invalid(format!("no free note id left on {date}")))
     }
 
-    /// Creates the note `notes/<id>-<slug>.md` with front matter, writes the
-    /// file, and adds the note to the index. If a note has the id or the
-    /// file exists, returns an error and writes nothing.
+    /// Creates the note `<id>-<slug>.md` with front matter, writes the file,
+    /// and adds the note to the index. The note goes to `notes/`, or to the
+    /// folder below `notes/` that `new` names. The storage creates a folder
+    /// that does not exist. If a note has the id or the file exists, returns
+    /// an error and writes nothing.
     pub fn create<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -545,7 +550,25 @@ impl NoteIndex {
         if self.notes.iter().any(|note| note.id == id) {
             return Err(Error::NoteIdTaken(id.to_string()));
         }
-        let path = join(NOTES_DIR, &file_name(id, title));
+        let folder = new.folder.trim_matches(SEPARATOR);
+        // The note index does not read a hidden folder, so a note in one
+        // would not show anywhere. A name of dots would also leave `notes/`.
+        if folder
+            .split(SEPARATOR)
+            .any(|part| part.starts_with(HIDDEN_PREFIX))
+        {
+            return Err(Error::Invalid(format!(
+                "{folder:?} is not a folder for notes. A folder name does not start with a dot."
+            )));
+        }
+        let dir = if folder.is_empty() {
+            NOTES_DIR.to_string()
+        } else {
+            join(NOTES_DIR, folder)
+        };
+        let path = join(&dir, &file_name(id, title));
+        // The storage refuses a path that is not a vault path, such as one
+        // with an empty part.
         if storage.exists(&path)? {
             return Err(Error::FileExists(path));
         }
@@ -1122,6 +1145,7 @@ mod tests {
                     title,
                     kind: Some("permanent"),
                     tags: &["sync", "#design", " "],
+                    folder: "",
                 },
             )
             .unwrap();
@@ -1156,6 +1180,7 @@ mod tests {
             title: "Taken",
             kind: None,
             tags: &[],
+            folder: "",
         };
         let before = storage.clone();
 
@@ -1176,6 +1201,54 @@ mod tests {
     }
 
     #[test]
+    fn creates_a_note_in_a_folder_below_notes() {
+        let mut storage = MemoryStorage::with_files(&[("notes/7-first.md", "# First\n")]);
+        let mut index = NoteIndex::load(&storage).unwrap();
+        let new = |folder| NewNote {
+            title: "Tile choices",
+            kind: None,
+            tags: &[],
+            folder,
+        };
+
+        // The folder does not exist yet. A slash at an end changes nothing.
+        let created = index
+            .create(&mut storage, "8", &new("/projects/kitchen/"))
+            .unwrap();
+        assert_eq!(created.path, "notes/projects/kitchen/8-tile-choices.md");
+        assert!(storage.exists(&created.path).unwrap());
+        // A new load finds the note in its folder, and a link finds it by
+        // its id.
+        let reloaded = NoteIndex::load(&storage).unwrap();
+        assert_eq!(reloaded.resolve("8"), Some(&created));
+
+        // An id is unique in the whole vault, and not only in a folder.
+        assert_eq!(
+            index.create(&mut storage, "8", &new("other")),
+            Err(Error::NoteIdTaken("8".to_string()))
+        );
+
+        // A folder cannot leave `notes/`, cannot be hidden, and cannot have
+        // an empty name in its path.
+        let before = storage.clone();
+        for folder in [
+            "..",
+            "../journal",
+            "a/../..",
+            ".hidden",
+            "a/.b",
+            "a//b",
+            "a\\b",
+        ] {
+            assert!(
+                index.create(&mut storage, "9", &new(folder)).is_err(),
+                "{folder:?}"
+            );
+        }
+        assert_eq!(storage, before);
+    }
+
+    #[test]
     fn finds_a_free_id_when_the_minute_is_taken() {
         let mut storage = MemoryStorage::new();
         let mut index = NoteIndex::default();
@@ -1183,6 +1256,7 @@ mod tests {
             title: "First",
             kind: None,
             tags: &[],
+            folder: "",
         };
         let day = d("2026-11-27");
         assert_eq!(index.free_id(day, 10, 59).unwrap(), "202611271059");

@@ -165,7 +165,7 @@ struct Situation {
     view: Option<AgendaView>,
     /// The focus is on the folders of the Notes tab, in the list pane.
     browser: bool,
-    /// The shown folder of the Notes tab is not the vault folder.
+    /// The Notes tab can go from the shown folder to a folder above it.
     in_folder: bool,
     /// The selected row is a folder.
     folder: bool,
@@ -203,7 +203,7 @@ impl Situation {
             grid: app.grid_day().is_some() && in_list,
             view: app.agenda_view(),
             browser: app.browser() && in_list,
-            in_folder: !app.folder().is_empty(),
+            in_folder: app.can_go_up(),
             folder: matches!(selected, Some(RowKind::Folder(_))),
             target: matches!(
                 selected,
@@ -775,6 +775,7 @@ mod tests {
             ("inbox.txt", "An idea\n"),
             ("todo.txt", "Call Bob\nSend mail\n"),
             ("notes/a.md", "# A\n"),
+            ("notes/projects/b.md", "# B\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
         App::load(&storage, Config::default().rules(), today).unwrap()
@@ -852,7 +853,10 @@ mod tests {
         app.open_selected();
         assert_eq!(edit(&app), Some(Action::EditNote));
         assert!(shown(&app).contains(&"edit note"));
-        assert_eq!(app.current_note_path(), Some("notes/a.md".to_string()));
+        assert_eq!(
+            app.current_note_path(),
+            Some("notes/projects/b.md".to_string())
+        );
     }
 
     #[test]

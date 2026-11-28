@@ -14,6 +14,19 @@ form `YYYYMMDDHHMM`.
 notes/202611271030-sync-design.md
 ```
 
+Cairn creates a note in `notes/`, or in a folder below `notes/` that you
+name:
+
+```
+notes/projects/kitchen/202611271030-tile-choices.md
+```
+
+- Cairn creates the folder if it does not exist.
+- A folder name does not start with a dot, because Cairn does not read
+  such a folder.
+- The id of a note is unique in the whole vault, and not only in its
+  folder. A wikilink finds a note by its id in every folder.
+
 - To make the slug, Cairn changes the title to lowercase and keeps the
   letters and the digits. Cairn replaces each run of other characters with
   one hyphen and keeps at most 60 characters.

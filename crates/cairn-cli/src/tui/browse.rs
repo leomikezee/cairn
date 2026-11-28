@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use cairn_core::note::NOTES_DIR;
 use cairn_core::storage::{SEPARATOR, VAULT_ROOT};
 use cairn_core::Note;
 
@@ -53,16 +54,16 @@ pub fn items(notes: &[Note], folder: &str) -> Vec<Item> {
     items
 }
 
-/// Returns the folder above a folder. Returns `None` for the vault folder.
+/// The folder that the Notes tab opens in. It is the top of the folders of
+/// that tab.
+pub const HOME: &str = NOTES_DIR;
+
+/// Returns the folder above a folder, for the Notes tab. Returns `None`
+/// for a folder directly in the vault folder, such as `notes` and
+/// `journal`. The tab does not show the vault folder, because the vault
+/// folder has the todo files and no notes of its own.
 pub fn parent(folder: &str) -> Option<&str> {
-    if folder == VAULT_ROOT {
-        return None;
-    }
-    Some(
-        folder
-            .rsplit_once(SEPARATOR)
-            .map_or(VAULT_ROOT, |(above, _)| above),
-    )
+    folder.rsplit_once(SEPARATOR).map(|(above, _)| above)
 }
 
 /// Returns the part of a path after a folder. Returns `None` if the path
@@ -146,7 +147,9 @@ mod tests {
     fn a_folder_has_a_folder_above_it() {
         assert_eq!(parent("notes/projects/kitchen"), Some("notes/projects"));
         assert_eq!(parent("notes/projects"), Some("notes"));
-        assert_eq!(parent("notes"), Some(VAULT_ROOT));
+        // The Notes tab does not go above a folder of the vault folder.
+        assert_eq!(parent("notes"), None);
+        assert_eq!(parent("journal"), None);
         assert_eq!(parent(VAULT_ROOT), None);
     }
 }

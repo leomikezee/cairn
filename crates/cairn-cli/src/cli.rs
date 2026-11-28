@@ -218,6 +218,10 @@ pub enum NoteCommand {
         /// A tag. Repeat the option for more tags.
         #[arg(short, long = "tag", value_name = "TAG")]
         tags: Vec<String>,
+        /// A folder below notes/ for the note, such as projects/kitchen.
+        /// Cairn creates the folder if it does not exist.
+        #[arg(long, value_name = "DIR")]
+        dir: Option<String>,
         /// Do not open the note in the editor
         #[arg(long)]
         no_edit: bool,

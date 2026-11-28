@@ -12,7 +12,7 @@
 //! - [`rows`] has the rows and the functions that build them.
 
 use cairn_core::pomodoro::{read_log, Session};
-use cairn_core::storage::{SEPARATOR, VAULT_ROOT};
+use cairn_core::storage::SEPARATOR;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
     Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Show, Storage, Task, Vault,
@@ -299,7 +299,7 @@ impl App {
             rows: Vec::new(),
             mode: Mode::Normal,
             filter: String::new(),
-            folder: VAULT_ROOT.to_string(),
+            folder: browse::HOME.to_string(),
             view: AgendaView::Schedule,
             day: today,
             sessions: read_log(storage)?,
@@ -604,10 +604,11 @@ impl App {
                 self.refresh();
             }
             RowKind::Note(_) => {
-                let above = browse::parent(&self.folder)
-                    .unwrap_or(VAULT_ROOT)
-                    .to_string();
-                self.show_in_notes(above, &row.kind);
+                // The first column shows the folder above, so that folder
+                // exists.
+                if let Some(above) = browse::parent(&self.folder).map(str::to_string) {
+                    self.show_in_notes(above, &row.kind);
+                }
             }
             _ => {}
         }
@@ -732,12 +733,12 @@ impl App {
                 let folder = note
                     .path
                     .rsplit_once(SEPARATOR)
-                    .map_or(VAULT_ROOT, |(folder, _)| folder)
+                    .map_or(browse::HOME, |(folder, _)| folder)
                     .to_string();
                 self.show_in_notes(folder, &RowKind::Note(index));
             }
             RowKind::Folder(path) => {
-                let above = browse::parent(&path).unwrap_or(VAULT_ROOT).to_string();
+                let above = browse::parent(&path).unwrap_or(browse::HOME).to_string();
                 self.show_in_notes(above, &RowKind::Folder(path));
             }
             RowKind::Project(name) => {
@@ -973,10 +974,13 @@ impl App {
                 .collect(),
             Tab::Notes => {
                 // A reload can remove the folder. Show the nearest folder
-                // above it that still has notes.
+                // above it that still has notes, or the home folder.
                 while browse::items(self.notes.notes(), &self.folder).is_empty() {
                     match browse::parent(&self.folder) {
                         Some(above) => self.folder = above.to_string(),
+                        None if self.folder != browse::HOME => {
+                            self.folder = browse::HOME.to_string();
+                        }
                         None => break,
                     }
                 }
@@ -1209,11 +1213,9 @@ mod tests {
             texts(&app),
             vec!["+kitchen  2 open, 1 next", "+travel  1 open, 0 next"]
         );
-        // The Notes tab starts in the vault folder. The notes are one
-        // folder down.
+        // The Notes tab starts in the folder of the notes.
         app.set_tab(Tab::Notes);
-        assert_eq!(texts(&app), vec!["notes/  (2)"]);
-        app.open_selected();
+        assert_eq!(app.folder(), "notes");
         assert_eq!(
             texts(&app),
             vec!["202611271030  Tile choices", "grout  Grout"]
@@ -1513,9 +1515,12 @@ mod tests {
         app.set_tab(Tab::Notes);
         assert_eq!(texts(&app), vec!["grout  Grout"]);
 
-        // Without the filter, the tab shows the folders again.
+        // Without the filter, the tab shows its folder again.
         assert!(app.clear_filter());
-        assert_eq!(texts(&app), vec!["notes/  (2)"]);
+        assert_eq!(
+            texts(&app),
+            vec!["202611271030  Tile choices", "grout  Grout"]
+        );
         assert!(!app.clear_filter());
     }
 
@@ -1673,7 +1678,6 @@ mod tests {
 
         storage.write("notes/new.md", "# A new note\n").unwrap();
         app.set_tab(Tab::Notes);
-        app.open_selected();
         assert_eq!(app.rows().len(), 2);
         app.reload_changed(&storage, false, true).unwrap();
         assert_eq!(app.rows().len(), 3);
@@ -1702,42 +1706,69 @@ mod tests {
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
         app.set_tab(Tab::Notes);
         assert!(app.browser());
-        assert_eq!(texts(&app), vec!["journal/  (1)", "notes/  (3)"]);
-        // The vault folder has no folder above it.
-        assert!(app.parent_rows().is_empty());
-        assert_eq!(app.parent_selected(), None);
-        app.go_up();
-        assert_eq!(app.folder, "");
-
-        // The details of a folder show its contents.
-        app.move_by(1);
-        assert_eq!(
-            app.detail(),
-            vec!["notes/", "", "projects/  (2)", "202611271030  Tiles"]
-        );
-        app.open_selected();
+        // The tab opens in the folder of the notes. That folder is the top
+        // of the tab, so it has no folder above it.
         assert_eq!(app.folder, "notes");
         assert_eq!(texts(&app), vec!["projects/  (2)", "202611271030  Tiles"]);
+        assert!(app.parent_rows().is_empty());
+        assert_eq!(app.parent_selected(), None);
+        assert!(!app.has_folder_above());
+        assert!(!app.can_go_up());
+        app.go_up();
+        assert_eq!(app.folder, "notes");
+
+        // The details of a folder show its contents.
+        assert_eq!(
+            app.detail(),
+            vec!["notes/projects/", "", "kitchen/  (1)", "plan  Plan"]
+        );
+        app.open_selected();
+        assert_eq!(app.folder, "notes/projects");
+        assert_eq!(texts(&app), vec!["kitchen/  (1)", "plan  Plan"]);
         // The first column shows the folder above, with this folder
         // selected.
         let above: Vec<String> = app.parent_rows().into_iter().map(|row| row.text).collect();
-        assert_eq!(above, vec!["journal/  (1)", "notes/  (3)"]);
-        assert_eq!(app.parent_selected(), Some(1));
+        assert_eq!(above, vec!["projects/  (2)", "202611271030  Tiles"]);
+        assert_eq!(app.parent_selected(), Some(0));
+        assert!(app.has_folder_above());
 
-        app.open_selected();
-        assert_eq!(texts(&app), vec!["kitchen/  (1)", "plan  Plan"]);
         // A note does not open as a folder.
         app.move_by(1);
         app.open_selected();
         assert_eq!(app.folder, "notes/projects");
+        app.move_by(-1);
+        app.open_selected();
+        assert_eq!(app.folder, "notes/projects/kitchen");
 
-        // The way up selects the folder that it comes from.
+        // The way up selects the folder that it comes from, and stops at
+        // the top.
+        app.go_up();
+        assert_eq!(app.folder, "notes/projects");
+        assert_eq!(app.selected(), 0);
         app.go_up();
         assert_eq!(app.folder, "notes");
         assert_eq!(app.selected(), 0);
         app.go_up();
-        assert_eq!(app.folder, "");
-        assert_eq!(app.selected(), 1);
+        assert_eq!(app.folder, "notes");
+    }
+
+    #[test]
+    fn the_journal_folder_has_no_folder_above_and_leads_back_to_the_notes() {
+        let storage = filed_notes();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Notes);
+        // A link to a journal note opens the folder of the journal.
+        app.show_in_notes("journal".to_string(), &RowKind::Note(0));
+        assert_eq!(app.folder, "journal");
+        assert_eq!(app.rows().len(), 1);
+        // The journal is beside the notes, and not below them. The tab
+        // shows no folder above it, and the way up goes to the notes.
+        assert!(app.parent_rows().is_empty());
+        assert!(!app.has_folder_above());
+        assert!(app.can_go_up());
+        app.go_up();
+        assert_eq!(app.folder, "notes");
+        assert_eq!(texts(&app), vec!["projects/  (2)", "202611271030  Tiles"]);
     }
 
     #[test]
@@ -1745,8 +1776,6 @@ mod tests {
         let mut storage = filed_notes();
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
         app.set_tab(Tab::Notes);
-        app.move_by(1);
-        app.open_selected();
         app.open_selected();
         app.open_selected();
         assert_eq!(app.folder, "notes/projects/kitchen");
@@ -2100,7 +2129,6 @@ mod tests {
         ]);
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
         app.set_tab(Tab::Notes);
-        app.open_selected();
         // The second note links to the first one by its title, its id, and
         // an alias. The count is the number of rows.
         app.move_by(1);
@@ -2134,20 +2162,14 @@ mod tests {
 
         // A note has a preview and the things that belong to it.
         app.set_tab(Tab::Notes);
-        app.open_selected();
-        // The round of the panes: the list, the preview, the things that
-        // belong to the note, and the folder above.
+        // The round of the panes: the list, the preview, and the things
+        // that belong to the note. The top folder of the tab has no folder
+        // above it, so the round has no first column.
         assert_eq!(
             app.panes(),
-            vec![Focus::List, Focus::Preview, Focus::Detail, Focus::Parent]
+            vec![Focus::List, Focus::Preview, Focus::Detail]
         );
-        for focus in [
-            Focus::Preview,
-            Focus::Detail,
-            Focus::Parent,
-            Focus::List,
-            Focus::Preview,
-        ] {
+        for focus in [Focus::Preview, Focus::Detail, Focus::List, Focus::Preview] {
             app.toggle_focus();
             assert_eq!(app.focus(), focus);
         }
@@ -2155,7 +2177,7 @@ mod tests {
         app.cycle_focus(-1);
         assert_eq!(app.focus(), Focus::List);
         app.cycle_focus(-1);
-        assert_eq!(app.focus(), Focus::Parent);
+        assert_eq!(app.focus(), Focus::Detail);
         app.cycle_focus(2);
         assert_eq!(app.focus(), Focus::Preview);
         // Another note starts at the top of its preview.
@@ -2174,60 +2196,47 @@ mod tests {
     fn the_folder_above_takes_the_focus_and_opens_its_rows() {
         let storage = filed_notes();
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        let current = |app: &App| app.current().map(|row| row.text);
         app.set_tab(Tab::Notes);
-        // The vault folder has no folder above it, so the first column
-        // does not take the focus.
+        // The top folder of the tab has no folder above it, so the first
+        // column does not take the focus.
         app.set_focus(Focus::Parent);
         assert_eq!(app.focus(), Focus::List);
         assert!(!app.panes().contains(&Focus::Parent));
 
-        // In notes/, the first column shows the vault folder, and it
-        // starts on the folder that the list shows.
-        app.move_by(1);
-        app.open_selected();
-        app.set_focus(Focus::Parent);
-        assert_eq!(app.focus(), Focus::Parent);
-        assert_eq!(app.parent_cursor(), 1);
-        assert_eq!(
-            app.current().map(|row| row.text),
-            Some("notes/  (3)".to_string())
-        );
-        // The keys move the selection in the first column. Enter opens the
-        // selected folder, and the list has the focus again.
-        app.move_by(-1);
-        assert_eq!(
-            app.current().map(|row| row.text),
-            Some("journal/  (1)".to_string())
-        );
-        app.move_by(-1);
-        assert_eq!(app.parent_cursor(), 0);
-        app.enter();
-        assert_eq!(app.focus(), Focus::List);
-        assert_eq!(app.folder(), "journal");
-        assert_eq!(texts(&app), vec!["2026-11-27  Friday"]);
-
-        app.set_focus(Focus::Parent);
-        app.select_last();
-        app.enter();
-        assert_eq!(app.folder(), "notes");
-
-        // A note in the first column opens in the folder above, as the
-        // selected note.
+        // In notes/projects/, the first column shows notes/, and it starts
+        // on the folder that the list shows.
         app.open_selected();
         assert_eq!(app.folder(), "notes/projects");
         app.set_focus(Focus::Parent);
+        assert_eq!(app.focus(), Focus::Parent);
+        assert_eq!(app.parent_cursor(), 0);
+        assert_eq!(current(&app), Some("projects/  (2)".to_string()));
+        // The keys move the selection in the first column.
         app.move_by(1);
-        assert_eq!(
-            app.current().map(|row| row.text),
-            Some("202611271030  Tiles".to_string())
-        );
+        assert_eq!(current(&app), Some("202611271030  Tiles".to_string()));
+
+        // A note in the first column opens in the folder above, as the
+        // selected note. The list has the focus again.
         app.enter();
         assert_eq!(app.focus(), Focus::List);
         assert_eq!(app.folder(), "notes");
-        assert_eq!(
-            app.current().map(|row| row.text),
-            Some("202611271030  Tiles".to_string())
-        );
+        assert_eq!(current(&app), Some("202611271030  Tiles".to_string()));
+
+        // Enter on a folder of the first column opens that folder.
+        app.select(0);
+        app.open_selected();
+        app.open_selected();
+        assert_eq!(app.folder(), "notes/projects/kitchen");
+        app.set_focus(Focus::Parent);
+        app.move_by(1);
+        assert_eq!(current(&app), Some("plan  Plan".to_string()));
+        app.move_by(-1);
+        assert_eq!(current(&app), Some("kitchen/  (1)".to_string()));
+        app.enter();
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.folder(), "notes/projects/kitchen");
+        assert_eq!(texts(&app), vec!["grout  Grout"]);
     }
 
     #[test]
@@ -2365,7 +2374,6 @@ mod tests {
             vec!["+travel", "", "todo:4  Renew passport +travel t:2026-12-15",]
         );
         app.set_tab(Tab::Notes);
-        app.open_selected();
         // A note has a preview to read, and below it the things that
         // belong to the note.
         assert_eq!(

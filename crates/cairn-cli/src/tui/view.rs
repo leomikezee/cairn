@@ -890,12 +890,7 @@ pub fn detail_offset(app: &App, height: u16) -> usize {
 /// does not count the titles in a list, such as the name of a day.
 fn list_title(app: &App) -> String {
     if app.browser() {
-        let folder = app.folder();
-        return if folder.is_empty() {
-            format!(" {} ", app.tab().title())
-        } else {
-            format!(" {folder}{SEPARATOR} ")
-        };
+        return format!(" {}{SEPARATOR} ", app.folder());
     }
     if app.grid_day().is_some() {
         return format!(" {} ", app.tab().title());
@@ -1257,6 +1252,7 @@ mod tests {
             ("inbox.txt", "An idea\n"),
             ("todo.txt", "Call Bob +work\nSend mail\n"),
             ("notes/plan.md", "# Plan\n"),
+            ("notes/projects/tiles.md", "# Tiles\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
         let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
@@ -1305,7 +1301,8 @@ mod tests {
             &["J/K move task", "j/k move"],
         );
 
-        // The Notes tab starts in the vault folder, on a folder.
+        // The Notes tab starts in the folder of the notes, on a folder.
+        // That folder is the top of the tab, so no key goes above it.
         app.set_tab(Tab::Notes);
         assert_keys(
             &app,
@@ -1430,7 +1427,19 @@ mod tests {
         assert_eq!(plain.views, None);
         assert_eq!(columns(plain.list_frame), (0, 55));
 
+        // The Notes tab opens in notes/. That folder has no folder above
+        // it, so the first of the three columns is empty there.
         app.set_tab(Tab::Notes);
+        let top = Areas::for_app(screen(100, 30), &app);
+        assert_eq!(top.parent_frame.map(columns), Some((0, 20)));
+        assert_eq!(columns(top.list_frame), (20, 30));
+        assert_eq!(top.detail_frame.map(columns), Some((50, 50)));
+        assert!(app.parent_rows().is_empty());
+        assert!(drawn(&app).contains(" notes/ "));
+        assert!(drawn(&app).contains(PARENT_TITLE));
+
+        // Inside a folder, the first column shows the folder above.
+        app.open_selected();
         let areas = Areas::for_app(screen(100, 30), &app);
         assert_eq!(areas.parent_frame.map(columns), Some((0, 20)));
         assert_eq!(columns(areas.list_frame), (20, 30));
@@ -1443,18 +1452,21 @@ mod tests {
         assert_eq!(areas.pane_at(5, 5), Some(Focus::Parent));
         assert_eq!(areas.pane_at(0, 1), Some(Focus::Parent));
         assert_eq!(areas.pane_at(25, 5), Some(Focus::List));
-        assert_eq!(areas.pane_at(70, 5), Some(Focus::Detail));
+        // The selected row is a note, so the third column has the preview
+        // above the things that belong to the note.
+        assert_eq!(areas.pane_at(70, 5), Some(Focus::Preview));
+        let related = areas.detail_frame.unwrap();
+        assert_eq!(areas.pane_at(70, related.y + 1), Some(Focus::Detail));
         assert_eq!(areas.pane_at(5, 0), None);
         // A narrow terminal shows only the folder.
         let narrow = Areas::for_app(screen(60, 20), &app);
         assert_eq!(narrow.parent_frame, None);
         assert_eq!(narrow.detail_frame, None);
 
-        // Open notes/ and then projects/. The first column shows notes/
-        // with projects/ in it, and the third shows the note.
-        app.open_selected();
-        app.open_selected();
+        // In projects/, the first column shows notes/ with projects/ in
+        // it, and the third shows the note.
         let text = drawn(&app);
+        assert!(text.contains(PARENT_TITLE), "{text}");
         assert!(text.contains("projects/  (1)"), "{text}");
         assert!(text.contains("> plan  Plan"), "{text}");
         assert!(text.contains("Buy tiles first."), "{text}");

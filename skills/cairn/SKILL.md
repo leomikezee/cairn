@@ -187,8 +187,8 @@ stay valid:
 
 ## Notes
 
-A new note is `notes/<id>-<slug>.md`. The id is the creation time,
-`YYYYMMDDHHMM`.
+A new note is `notes/<id>-<slug>.md`, or `notes/<DIR>/<id>-<slug>.md` with
+`--dir <DIR>`. The id is the creation time, `YYYYMMDDHHMM`.
 
 ```markdown
 ---
@@ -213,7 +213,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 
 | Command | Effect |
 |---|---|
-| `cairn note new [--type TYPE] [-t TAG]... --no-edit TITLE...` | Creates a note and prints its path. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note new [--type TYPE] [-t TAG]... [--dir DIR] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note journal [DATE] --no-edit` | Creates the journal note of a day, `journal/YYYY-MM-DD.md`, if the day has none, and prints its path. The default day is today. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note list [-t TAG]` | Shows the id and the title of each note |
 | `cairn note find WORD...` | Shows the notes that contain every word |

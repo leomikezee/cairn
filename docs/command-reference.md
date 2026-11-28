@@ -304,7 +304,7 @@ note.
 
 | Command | Effect |
 |---|---|
-| `new [--type TYPE] [-t TAG]... [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. |
+| `new [--type TYPE] [-t TAG]... [--dir DIR] [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. Cairn creates the folder if it does not exist. |
 | `journal [DATE] [--no-edit]` | Opens the journal note of a day, `journal/YYYY-MM-DD.md`, in the editor. Creates the note first if the day has none, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
 | `list [-t TAG]` | Shows the id and the title of each note. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `find WORD...` | Shows the notes that contain every word in the title or in the text. |
@@ -519,12 +519,14 @@ The review shows the tasks that the next actions hide.
 ### The folders of the Notes tab
 
 Cairn does not prescribe how you file your notes. A note can be in any
-folder below `notes/` and `journal/`, and the Notes tab shows the folders
-as they are. A wide terminal shows three columns.
+folder below `notes/`, and the Notes tab shows the folders as they are.
+The tab opens in `notes/`, which is the top folder of the tab.
+
+A wide terminal shows three columns.
 
 | Column | Contents |
 |---|---|
-| First | The folder above, with the shown folder in bold. Empty in the vault folder. |
+| First | The folder above, with the shown folder in bold. Empty in `notes/`, which has no folder above it. |
 | Second | The folders and then the notes of the shown folder. A folder shows the number of notes in it and below it. |
 | Third | The preview of the selected note, or the contents of the selected folder |
 
@@ -534,9 +536,15 @@ folder without notes does not appear.
 | Key | Action |
 |---|---|
 | `l`, Right, Enter | Opens the selected folder |
-| `h`, Left, Backspace | Goes to the folder above |
+| `h`, Left, Backspace | Goes to the folder above. Does nothing in `notes/`. |
 
 A click on the selected folder opens it.
+
+The journal notes are in `journal/`, which is beside `notes/` and not
+below it. The tab shows `journal/` when you go to a journal note from
+another place, for example with Enter on a journal row of the Agenda tab.
+From `journal/`, `h` goes to `notes/`. A filter finds the journal notes
+too.
 
 The first column can have the focus too. Press `o` or `O` until its
 border is bold, or click one of its rows. Then `j` and `k` move the

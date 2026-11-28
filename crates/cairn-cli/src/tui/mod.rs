@@ -510,30 +510,35 @@ mod tests {
         let screen = Rect::new(0, 0, 100, 30);
         let click = MouseEventKind::Down(MouseButton::Left);
 
-        // In the Notes tab, the list is the second of three columns. A
-        // click on the selected folder opens it.
+        // The Notes tab opens in the folder of the notes, and the list is
+        // the second of three columns. A click on the selected folder
+        // opens it.
         app.set_tab(Tab::Notes);
         let areas = Areas::for_app(screen, &app);
         let list = areas.list;
         assert!(areas.parent.is_some());
-        on_mouse(mouse(click, list.x + 1, list.y), &areas, 0, &mut app);
         assert_eq!(app.rows().len(), 2);
         assert_eq!(app.rows()[0].text, "projects/  (1)");
-        // A click on the border of the first column only gives that
-        // column the focus. The shown folder stays.
+        on_mouse(mouse(click, list.x + 1, list.y), &areas, 0, &mut app);
+        assert_eq!(app.folder(), "notes/projects");
+        // Inside a folder, the first column shows the folder above. A
+        // click on the border of the first column only gives that column
+        // the focus. The shown folder stays.
         let areas = Areas::for_app(screen, &app);
         on_mouse(mouse(click, 1, 1), &areas, 0, &mut app);
         assert_eq!(app.focus(), Focus::Parent);
-        assert_eq!(app.rows()[0].text, "projects/  (1)");
+        assert_eq!(app.folder(), "notes/projects");
         // A click on the border of the list gives the focus back to it.
         let border = areas.list_frame;
         on_mouse(mouse(click, border.x + 3, border.y), &areas, 0, &mut app);
         assert_eq!(app.focus(), Focus::List);
-        // In the vault folder, the first column has no rows, so a click on
-        // it leaves the focus on the list.
+        // Back in the top folder, the first column has no rows, so a click
+        // on it leaves the focus on the list.
         app.go_up();
+        let areas = Areas::for_app(screen, &app);
         on_mouse(mouse(click, 1, 1), &areas, 0, &mut app);
         assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.folder(), "notes");
 
         // In the Agenda tab, a click on the name of a view opens it. The
         // bar with the names is the first row inside the border of the list.
@@ -637,7 +642,6 @@ mod tests {
         let today = Date::new(2026, 11, 27).unwrap();
         let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
         app.set_tab(Tab::Notes);
-        app.open_selected();
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
         let preview = areas.preview.expect("a note has a preview");

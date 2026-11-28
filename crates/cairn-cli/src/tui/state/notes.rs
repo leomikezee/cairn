@@ -54,16 +54,31 @@ impl App {
         }
     }
 
+    /// Returns true if the folder that the Notes tab shows has a folder
+    /// above it. The first column shows that folder.
+    pub fn has_folder_above(&self) -> bool {
+        self.browser() && browse::parent(&self.folder).is_some()
+    }
+
+    /// Returns true if [`App::go_up`] goes to another folder.
+    pub fn can_go_up(&self) -> bool {
+        self.has_folder_above() || (self.browser() && self.folder != browse::HOME)
+    }
+
     /// Goes to the folder above the folder that the Notes tab shows, and
-    /// selects the folder that it comes from. Does nothing in the vault
-    /// folder.
+    /// selects the folder that it comes from. Does nothing in `notes/`,
+    /// which is the top of the tab.
+    ///
+    /// A person can be in `journal/`, after a link to a journal note. That
+    /// folder has no folder above it in the tab, so the way out goes to
+    /// `notes/`.
     pub fn go_up(&mut self) {
-        if !self.browser() {
+        if !self.can_go_up() {
             return;
         }
-        let Some(above) = browse::parent(&self.folder).map(str::to_string) else {
-            return;
-        };
+        let above = browse::parent(&self.folder)
+            .unwrap_or(browse::HOME)
+            .to_string();
         let from = RowKind::Folder(std::mem::replace(&mut self.folder, above));
         self.message.clear();
         self.refresh();
@@ -73,7 +88,8 @@ impl App {
     }
 
     /// Returns the rows of the folder above the folder that the Notes tab
-    /// shows, for the first column. The value is empty in the vault folder.
+    /// shows, for the first column. The value is empty in `notes/`, which
+    /// has no folder above it in the tab.
     pub fn parent_rows(&self) -> Vec<Row> {
         if !self.browser() {
             return Vec::new();

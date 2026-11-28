@@ -16,6 +16,7 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         NoteCommand::New {
             kind,
             tags,
+            dir,
             no_edit,
             title,
         } => {
@@ -28,6 +29,7 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                     title: &join_words(&title),
                     kind: kind.as_deref(),
                     tags: &tags,
+                    folder: dir.as_deref().unwrap_or_default(),
                 },
             )?;
             writeln!(ctx.out, "{}", note.path)?;
@@ -255,6 +257,36 @@ mod tests {
             "notes/a.md  [[ghost]]\n"
         );
         assert!(cairn(dir, &["note", "show", "ghost"], "").is_err());
+    }
+
+    #[test]
+    fn creates_a_note_in_a_folder_below_notes() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        let new = [
+            "note",
+            "new",
+            "--no-edit",
+            "--dir",
+            "projects/kitchen",
+            "Tile choices",
+        ];
+        assert_eq!(
+            cairn(dir, &new, "").unwrap(),
+            "notes/projects/kitchen/202611271030-tile-choices.md\n"
+        );
+        assert!(dir
+            .join("notes/projects/kitchen/202611271030-tile-choices.md")
+            .exists());
+        // The other commands find the note in its folder.
+        assert_eq!(
+            cairn(dir, &["note", "list"], "").unwrap(),
+            "202611271030  Tile choices\n"
+        );
+        // A folder cannot leave `notes/`.
+        let outside = ["note", "new", "--no-edit", "--dir", "../journal", "Out"];
+        assert!(cairn(dir, &outside, "").is_err());
+        assert!(!dir.join("journal").exists());
     }
 
     #[test]
