@@ -264,6 +264,10 @@ out="$("$cairn" note backlinks "Sync design")"
 has "note backlinks finds the linking note" "$out" "other"
 out="$("$cairn" note check)"
 has "note check reports a broken link" "$out" "[[missing note]]"
+out="$("$cairn" note related other)"
+has "note related shows a link to a note" "$out" "Sync design"
+has "note related shows a link without a note" "$out" "missing note  (no such note)"
+has "note related counts the tasks" "$out" "Tasks: 0"
 
 echo
 echo "== pomodoro timer =="

@@ -310,6 +310,7 @@ note.
 | `show NOTE` | Prints the note. |
 | `open NOTE` | Opens the note in the editor. |
 | `backlinks NOTE` | Shows the notes that link to the note. |
+| `related NOTE` | Shows what belongs to the note in four groups: the notes that it links to, the notes that link to it, its projects, and the open tasks that refer to it with a `note:` tag. Each group starts with its name and its count. |
 | `check` | Shows each wikilink that matches no note. |
 | `import DIR` | Copies the Markdown files of a folder into `notes/`, with the same paths and the same text. Does not replace a file that exists. |
 

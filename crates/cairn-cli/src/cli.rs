@@ -251,6 +251,12 @@ pub enum NoteCommand {
         /// The id, the file name, the title, or an alias of the note
         note: String,
     },
+    /// Show what belongs to a note: its links, the notes that link to it,
+    /// its projects, and the open tasks that refer to it
+    Related {
+        /// The id, the file name, the title, or an alias of the note
+        note: String,
+    },
     /// Show the wikilinks that match no note
     Check,
     /// Copy the Markdown files of a folder into notes/

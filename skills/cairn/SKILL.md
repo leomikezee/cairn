@@ -218,6 +218,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | `cairn note find WORD...` | Shows the notes that contain every word |
 | `cairn note show NOTE` | Prints a note |
 | `cairn note backlinks NOTE` | Shows the notes that link to a note |
+| `cairn note related NOTE` | Shows the links of a note, the notes that link to it, its projects, and the open tasks that refer to it |
 | `cairn note check` | Shows the wikilinks that match no note |
 | `cairn note import DIR` | Copies the Markdown files of a folder into `notes/`, unchanged |
 

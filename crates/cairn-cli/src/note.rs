@@ -4,9 +4,10 @@ use std::process::Command;
 
 use cairn_core::note::{NOTES_DIR, NOTE_EXTENSION};
 use cairn_core::storage::{join, walk, SEPARATOR, VAULT_ROOT};
-use cairn_core::{DirStorage, NewNote, Note, NoteIndex, Storage};
+use cairn_core::task::PROJECT_PREFIX;
+use cairn_core::{DirStorage, Link, NewNote, Note, NoteIndex, Related, Storage, Vault};
 
-use crate::app::{command_line, fail, join_words, CliResult, Ctx};
+use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
 use crate::cli::NoteCommand;
 
 pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
@@ -55,6 +56,13 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         NoteCommand::Backlinks { note } => {
             let note = find(&index, &note)?;
             print_notes(ctx, &index.backlinks(note))?;
+        }
+        NoteCommand::Related { note } => {
+            let note = find(&index, &note)?;
+            // The tasks and the projects of a note come from the todo
+            // lists, with the tag keys of the settings.
+            let vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
+            print_related(ctx, &index.related(&vault, note))?;
         }
         NoteCommand::Check => {
             for (path, target) in index.broken_links() {
@@ -106,6 +114,37 @@ fn print_notes(ctx: &mut Ctx<'_>, notes: &[&Note]) -> CliResult<()> {
     let width = notes.iter().map(|note| note.id.len()).max().unwrap_or(0);
     for note in notes {
         writeln!(ctx.out, "{:<width$}  {}", note.id, note.title)?;
+    }
+    Ok(())
+}
+
+/// Prints the things that belong to a note in four groups. Each group has
+/// a line with its name and its count, and then one line for each thing, as
+/// `cairn task review` prints its groups.
+fn print_related(ctx: &mut Ctx<'_>, related: &Related<'_>) -> CliResult<()> {
+    writeln!(ctx.out, "Links to: {}", related.links.len())?;
+    for link in &related.links {
+        match link {
+            Link::To(note) => writeln!(ctx.out, "  {}  {}", note.id, note.title)?,
+            Link::Broken(text) => writeln!(ctx.out, "  {text}  (no such note)")?,
+        }
+    }
+    writeln!(ctx.out, "Linked from: {}", related.backlinks.len())?;
+    for note in &related.backlinks {
+        writeln!(ctx.out, "  {}  {}", note.id, note.title)?;
+    }
+    writeln!(ctx.out, "Projects: {}", related.projects.len())?;
+    for name in &related.projects {
+        writeln!(ctx.out, "  {PROJECT_PREFIX}{name}")?;
+    }
+    writeln!(ctx.out, "Tasks: {}", related.tasks.len())?;
+    for entry in &related.tasks {
+        writeln!(
+            ctx.out,
+            "  {}  {}",
+            task_ref(entry.list, entry.index),
+            entry.task
+        )?;
     }
     Ok(())
 }
@@ -200,6 +239,49 @@ mod tests {
             "notes/a.md  [[ghost]]\n"
         );
         assert!(cairn(dir, &["note", "show", "ghost"], "").is_err());
+    }
+
+    #[test]
+    fn shows_what_belongs_to_a_note() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::create_dir(dir.join("notes")).unwrap();
+        std::fs::write(
+            dir.join("notes/tiles.md"),
+            "---\ntags: [Work]\n---\n# Tiles\n\nSee [[grout]] and [[missing]].\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("notes/grout.md"),
+            "# Grout\n\nBack to [[tiles]].\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("todo.txt"),
+            "Order tiles +kitchen note:tiles\nCall Bob +work\nx 2026-11-20 Old note:tiles\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cairn(dir, &["note", "related", "Tiles"], "").unwrap(),
+            "Links to: 2\n\
+             \x20 grout  Grout\n\
+             \x20 missing  (no such note)\n\
+             Linked from: 1\n\
+             \x20 grout  Grout\n\
+             Projects: 2\n\
+             \x20 +kitchen\n\
+             \x20 +work\n\
+             Tasks: 1\n\
+             \x20 todo:1  Order tiles +kitchen note:tiles\n"
+        );
+        // A note with nothing still has the four groups, so that a script
+        // can read the counts.
+        std::fs::write(dir.join("notes/alone.md"), "# Alone\n").unwrap();
+        assert_eq!(
+            cairn(dir, &["note", "related", "alone"], "").unwrap(),
+            "Links to: 0\nLinked from: 0\nProjects: 0\nTasks: 0\n"
+        );
+        assert!(cairn(dir, &["note", "related", "nothing"], "").is_err());
     }
 
     #[test]
