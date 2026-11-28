@@ -111,8 +111,9 @@ fn print_notes(ctx: &mut Ctx<'_>, notes: &[&Note]) -> CliResult<()> {
 }
 
 /// Opens a file of the vault in the editor and waits for the editor to
-/// exit. Prints a hint if no editor is set.
-fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
+/// exit. Prints a hint if no editor is set. The full-screen interface calls
+/// this function too, after it gives the terminal to the editor.
+pub fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
     let Some(editor) = &ctx.editor else {
         writeln!(ctx.out, "Set $EDITOR to open notes from cairn.")?;
         return Ok(());

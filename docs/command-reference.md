@@ -496,7 +496,7 @@ The review shows the tasks that the next actions hide.
 | Tab | Opens the tab at the right |
 | Shift+Tab | Opens the tab at the left |
 | `a` | Asks for the text of a new task and adds it to the inbox |
-| `e` | Asks for the new line of the selected task |
+| `e` | Asks for the new line of the selected task. On a note, opens the note in the editor that `$VISUAL` or `$EDITOR` names. The interface leaves the screen to the editor, and comes back and reads the vault again when the editor ends. |
 | `t` | Asks for words to add to the selected task: `+project`, `@context`, or `key:value` |
 | `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
@@ -730,6 +730,6 @@ While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
-The interface does not yet create or open a note, or archive the completed
-tasks. Use the `cairn note` and `cairn task` commands for those actions,
-then press `r`.
+The interface does not yet create a note, or archive the completed tasks.
+Use the `cairn note` and `cairn task` commands for those actions, then
+press `r`.

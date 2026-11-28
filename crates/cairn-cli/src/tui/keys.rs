@@ -42,6 +42,8 @@ pub enum Action {
     PreviousTab,
     SetTab(Tab),
     Ask(Prompt),
+    /// Opens the selected note in the editor of the person.
+    EditNote,
     Complete,
     Reopen,
     AskDelete,
@@ -157,6 +159,8 @@ struct Situation {
     folder: bool,
     /// The selected row is a note, a folder, or a project.
     target: bool,
+    /// The selected row is a note.
+    note: bool,
     /// The list of the selected task. `None` if the selected row is not a
     /// task.
     task: Option<ListKind>,
@@ -187,6 +191,7 @@ impl Situation {
                 selected,
                 Some(RowKind::Note(_) | RowKind::Folder(_) | RowKind::Project(_))
             ),
+            note: matches!(selected, Some(RowKind::Note(_))),
             task: match selected {
                 Some(RowKind::Task(kind, _)) => Some(kind),
                 _ => None,
@@ -474,9 +479,18 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // On a note, `e` opens the note in the editor. On every other row,
+        // `e` edits the line of a task.
         bind(vec![letter('e', Ask(Prompt::Edit))], |s| {
-            if s.normal() {
+            if s.normal() && !s.note {
                 When::shown_if(s.task.is_some(), "edit")
+            } else {
+                When::Off
+            }
+        }),
+        bind(vec![letter('e', EditNote)], |s| {
+            if s.normal() && s.note {
+                When::Shown("edit note")
             } else {
                 When::Off
             }
@@ -746,6 +760,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_edit_key_edits_a_task_or_opens_a_note() {
+        let mut app = app();
+        let edit = |app: &App| action_for(app, KeyCode::Char('e'));
+        let shown = |app: &App| -> Vec<&'static str> {
+            hints(app).iter().map(|hint| hint.action).collect()
+        };
+        // The Next tab has a task under the selection.
+        assert_eq!(edit(&app), Some(Action::Ask(Prompt::Edit)));
+        assert!(shown(&app).contains(&"edit"));
+
+        // In the Notes tab, the first row is a folder, and a folder has
+        // nothing to edit. The key still answers, with a message.
+        app.set_tab(Tab::Notes);
+        assert_eq!(edit(&app), Some(Action::Ask(Prompt::Edit)));
+        assert!(!shown(&app).contains(&"edit"));
+
+        // Inside the folder, the row is a note.
+        app.open_selected();
+        assert_eq!(edit(&app), Some(Action::EditNote));
+        assert!(shown(&app).contains(&"edit note"));
+        assert_eq!(app.current_note_path(), Some("notes/a.md".to_string()));
     }
 
     #[test]

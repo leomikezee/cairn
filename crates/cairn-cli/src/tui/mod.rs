@@ -50,6 +50,8 @@ use self::watch::Watch;
 const TICK: Duration = Duration::from_millis(500);
 /// The number of rows that one step of the mouse wheel moves the selection.
 const WHEEL_ROWS: isize = 3;
+/// The message when a person asks for the editor and no editor is set.
+const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
 /// The text between two lines of a timer command in the status line.
 const LINE_SEPARATOR: &str = "  ";
 
@@ -124,7 +126,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             // A terminal can report the release of a key too. Act only on
             // the press.
             Event::Key(key) if key.kind == KeyEventKind::Press => {
-                let result = on_key(key, app, ctx);
+                let result = on_key(key, app, ctx, terminal);
                 report(app, result);
             }
             Event::Mouse(mouse) => {
@@ -138,7 +140,8 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
                     .then(|| view::key_at(app, &areas, mouse.column, mouse.row))
                     .flatten();
                 if let Some(code) = key {
-                    let result = on_key(KeyEvent::new(code, KeyModifiers::NONE), app, ctx);
+                    let key = KeyEvent::new(code, KeyModifiers::NONE);
+                    let result = on_key(key, app, ctx, terminal);
                     report(app, result);
                 } else if matches!(app.mode(), Mode::Normal) {
                     // The other uses of the mouse do nothing while the
@@ -165,9 +168,14 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
 /// A key that the table does not have in this state has the default of the
 /// mode. The input line takes the key as text, the question before a delete
 /// takes it as a no, and the tab ignores it.
-fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
+fn on_key(
+    key: KeyEvent,
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    terminal: &mut DefaultTerminal,
+) -> CliResult<()> {
     if let Some(action) = keys::action_for(app, key.code) {
-        return apply(action, app, ctx);
+        return apply(action, app, ctx, terminal);
     }
     if matches!(app.mode(), Mode::ConfirmDelete(..)) {
         app.cancel();
@@ -179,8 +187,42 @@ fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
     Ok(())
 }
 
-/// Applies an action of a key to the state.
-fn apply(action: Action, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
+/// Opens the selected note in the editor of the person, and reads the vault
+/// again after the editor ends.
+///
+/// The editor needs the whole terminal. The interface leaves its screen,
+/// waits for the editor, and takes the screen back.
+fn edit_note(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
+    let Some(path) = app.current_note_path() else {
+        return Ok(());
+    };
+    if ctx.editor.is_none() {
+        app.message = NO_EDITOR.to_string();
+        return Ok(());
+    }
+    if ctx.mouse {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+    }
+    ratatui::restore();
+    let edited = crate::note::open_in_editor(ctx, &path);
+    // Take the screen back before anything else, also after an error of
+    // the editor. A new terminal draws the whole screen again.
+    *terminal = ratatui::try_init()?;
+    if ctx.mouse {
+        execute!(io::stdout(), EnableMouseCapture)?;
+    }
+    edited?;
+    app.reload(&ctx.storage)
+}
+
+/// Applies an action of a key to the state. The terminal is here for the
+/// one action that gives it to another program.
+fn apply(
+    action: Action,
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    terminal: &mut DefaultTerminal,
+) -> CliResult<()> {
     match action {
         Action::Quit => app.quit = true,
         Action::Escape => {
@@ -204,6 +246,7 @@ fn apply(action: Action, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
         Action::PreviousTab => app.previous_tab(),
         Action::SetTab(tab) => app.set_tab(tab),
         Action::Ask(prompt) => app.ask(prompt),
+        Action::EditNote => edit_note(app, ctx, terminal)?,
         Action::Complete => app.complete(&mut ctx.storage)?,
         Action::Reopen => app.reopen(&mut ctx.storage)?,
         Action::AskDelete => app.ask_delete(),

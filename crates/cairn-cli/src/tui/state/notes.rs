@@ -13,6 +13,15 @@ const LINE_BREAK: &str = "\n";
 const DETAIL_INDENT: &str = "  ";
 
 impl App {
+    /// Returns the vault path of the selected note, in the pane that has
+    /// the focus. Returns `None` if the selected row is not a note.
+    pub fn current_note_path(&self) -> Option<String> {
+        match self.current()?.kind {
+            RowKind::Note(index) => self.notes.notes().get(index).map(|note| note.path.clone()),
+            _ => None,
+        }
+    }
+
     /// Returns true if the Notes tab shows the folders, in three columns.
     /// With a filter, the tab shows one list of the notes that match.
     pub fn browser(&self) -> bool {
