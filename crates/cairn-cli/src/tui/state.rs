@@ -1273,6 +1273,30 @@ mod tests {
         assert_eq!(storage.read("todo.txt").unwrap().unwrap(), text);
     }
 
+    #[test]
+    fn archiving_moves_the_completed_tasks_to_the_archive() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        assert_eq!(app.unarchived(), 0);
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.unarchived(), 1);
+
+        app.archive(&mut storage).unwrap();
+        assert_eq!(app.message, "archived 1 completed tasks");
+        assert_eq!(app.unarchived(), 0);
+        assert_eq!(
+            storage.read("done.txt").unwrap().unwrap(),
+            "x 2026-11-27 Call Bob @phone due:2026-11-28 pri:A\n"
+        );
+        assert!(!todo(&storage).contains("Call Bob"));
+
+        // With nothing to archive, the files stay as they are.
+        let before = storage.clone();
+        app.archive(&mut storage).unwrap();
+        assert_eq!(app.message, "archived 0 completed tasks");
+        assert_eq!(storage, before);
+    }
+
     /// Opens the input line for a question, types a text, and presses
     /// Enter.
     fn answer(app: &mut App, storage: &mut MemoryStorage, prompt: Prompt, text: &str) {

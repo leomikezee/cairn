@@ -50,6 +50,8 @@ pub enum Action {
     /// Moves the selected task in its file by a number of rows.
     MoveTask(isize),
     ToTodo,
+    /// Moves every completed task to the archive.
+    Archive,
     StartWork,
     StartBreak,
     StopTimer,
@@ -165,6 +167,8 @@ struct Situation {
     /// task.
     task: Option<ListKind>,
     more_panes: bool,
+    /// The inbox or the todo list has a completed task.
+    archivable: bool,
     /// The tab has more than one row.
     many_rows: bool,
     /// A filter is set.
@@ -197,6 +201,7 @@ impl Situation {
                 _ => None,
             },
             more_panes: app.panes().len() > 1,
+            archivable: app.unarchived() > 0,
             many_rows: app.rows().len() > 1,
             filtered: !app.filter().is_empty(),
         }
@@ -541,6 +546,15 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('m', ToTodo)], |s| {
             if s.normal() {
                 When::shown_if(s.task == Some(ListKind::Inbox), "to todo")
+            } else {
+                When::Off
+            }
+        }),
+        // The key works in every tab, because it is about all the lists and
+        // not about the selected row.
+        bind(vec![letter('A', Archive)], |s| {
+            if s.normal() {
+                When::shown_if(s.archivable, "archive")
             } else {
                 When::Off
             }

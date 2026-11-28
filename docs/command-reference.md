@@ -504,6 +504,7 @@ The review shows the tasks that the next actions hide.
 | `d` | Deletes the selected task after you press `y` |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
+| `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab. |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
 | `b` | Starts a break |
@@ -730,6 +731,5 @@ While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
-The interface does not yet create a note, or archive the completed tasks.
-Use the `cairn note` and `cairn task` commands for those actions, then
-press `r`.
+The interface does not yet create a note. Use `cairn note new` for that
+action, then press `r`.

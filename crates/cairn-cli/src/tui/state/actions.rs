@@ -216,6 +216,25 @@ impl App {
         Ok(())
     }
 
+    /// Returns the number of completed tasks in the inbox and in the todo
+    /// list. The archive key moves these tasks.
+    pub fn unarchived(&self) -> usize {
+        [ListKind::Inbox, ListKind::Todo]
+            .iter()
+            .flat_map(|kind| self.vault.list(kind).file().tasks())
+            .filter(|task| task.is_completed())
+            .count()
+    }
+
+    /// Moves every completed task to the archive and writes the change.
+    pub fn archive<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        self.change(storage, |vault| {
+            let count = vault.archive();
+            Ok(format!("archived {count} completed tasks"))
+        })?;
+        Ok(())
+    }
+
     /// Moves the selected task from the inbox to the end of the todo list.
     pub fn move_to_todo<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
         let Some((kind, index)) = self.current_task() else {

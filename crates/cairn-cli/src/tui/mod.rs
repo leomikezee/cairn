@@ -252,6 +252,7 @@ fn apply(
         Action::AskDelete => app.ask_delete(),
         Action::MoveTask(delta) => app.move_task(&mut ctx.storage, delta)?,
         Action::ToTodo => app.move_to_todo(&mut ctx.storage)?,
+        Action::Archive => app.archive(&mut ctx.storage)?,
         Action::StartWork => {
             let task = app.current_task_text();
             let result = pomo::start_work(ctx, task.as_deref(), None);
