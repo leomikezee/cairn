@@ -187,19 +187,28 @@ fn on_key(
     Ok(())
 }
 
-/// Opens the selected note in the editor of the person, and reads the vault
-/// again after the editor ends.
+/// Opens a note in the editor of the person, and reads the vault again
+/// after the editor ends. `path` gives the vault path of the note, and it
+/// runs only if an editor is set, so that it can create the note.
 ///
 /// The editor needs the whole terminal. The interface leaves its screen,
 /// waits for the editor, and takes the screen back.
-fn edit_note(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
-    let Some(path) = app.current_note_path() else {
-        return Ok(());
-    };
+fn edit_note<F>(
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    terminal: &mut DefaultTerminal,
+    path: F,
+) -> CliResult<()>
+where
+    F: FnOnce(&mut App, &mut Ctx<'_>) -> CliResult<Option<String>>,
+{
     if ctx.editor.is_none() {
         app.message = NO_EDITOR.to_string();
         return Ok(());
     }
+    let Some(path) = path(app, ctx)? else {
+        return Ok(());
+    };
     if ctx.mouse {
         let _ = execute!(io::stdout(), DisableMouseCapture);
     }
@@ -246,7 +255,12 @@ fn apply(
         Action::PreviousTab => app.previous_tab(),
         Action::SetTab(tab) => app.set_tab(tab),
         Action::Ask(prompt) => app.ask(prompt),
-        Action::EditNote => edit_note(app, ctx, terminal)?,
+        Action::EditNote => {
+            edit_note(app, ctx, terminal, |app, _| Ok(app.current_note_path()))?;
+        }
+        Action::Journal => edit_note(app, ctx, terminal, |app, ctx| {
+            app.journal_note(&mut ctx.storage).map(Some)
+        })?,
         Action::Complete => app.complete(&mut ctx.storage)?,
         Action::Reopen => app.reopen(&mut ctx.storage)?,
         Action::AskDelete => app.ask_delete(),

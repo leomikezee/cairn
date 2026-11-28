@@ -27,6 +27,16 @@ notes/202611271030-sync-design.md
 A note with a different file name is valid. The file name of a note in
 `journal/` is `YYYY-MM-DD.md`.
 
+When Cairn creates the journal note of a day, the file has one line, a
+heading with the date:
+
+```
+# 2026-11-27
+```
+
+The title of the note is therefore the date. Cairn creates the file only if
+no file has that name. A journal note that exists stays as it is.
+
 ## Front matter
 
 A note can start with YAML front matter between two `---` lines. Every

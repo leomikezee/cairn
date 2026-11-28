@@ -214,6 +214,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | Command | Effect |
 |---|---|
 | `cairn note new [--type TYPE] [-t TAG]... --no-edit TITLE...` | Creates a note and prints its path. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note journal [DATE] --no-edit` | Creates the journal note of a day, `journal/YYYY-MM-DD.md`, if the day has none, and prints its path. The default day is today. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note list [-t TAG]` | Shows the id and the title of each note |
 | `cairn note find WORD...` | Shows the notes that contain every word |
 | `cairn note show NOTE` | Prints a note |

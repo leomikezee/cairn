@@ -21,6 +21,19 @@ const DAYS_IN_WEEK: i64 = 7;
 const MONTHS_IN_YEAR: i64 = 12;
 /// The title above the journal note in the day view.
 const JOURNAL_TITLE: &str = "Journal";
+/// The text for a journal note that has no line of text yet. A day of a
+/// calendar still shows that the day has a note.
+const EMPTY_JOURNAL: &str = "journal";
+
+/// Returns the text of a journal note in a day of a calendar: its label, or
+/// a word if the note has no text yet. The day is already on the screen,
+/// so the text does not repeat the date.
+fn journal_text(note: &Note) -> String {
+    match note.label() {
+        "" => EMPTY_JOURNAL.to_string(),
+        label => label.to_string(),
+    }
+}
 
 impl App {
     /// Returns the view of the Agenda tab. Returns `None` in another tab.
@@ -178,7 +191,7 @@ impl App {
         if let Some((index, note)) = self.journal_of(day) {
             rows.push(title(JOURNAL_TITLE.to_string()));
             rows.push(indented(Row {
-                text: note.title.clone(),
+                text: journal_text(note),
                 kind: RowKind::Note(index),
             }));
         }
@@ -212,7 +225,7 @@ impl App {
             rows.extend(task_rows(&done).into_iter().map(indented));
             if let Some((index, note)) = self.journal_of(date) {
                 rows.push(indented(Row {
-                    text: format!("{NOTE_ITEM_MARK}{}", note.title),
+                    text: format!("{NOTE_ITEM_MARK}{}", journal_text(note)),
                     kind: RowKind::Note(index),
                 }));
             }
@@ -261,7 +274,7 @@ impl App {
                     lines.push(format!("{PROJECT_PREFIX}{name}"));
                 }
                 for note in &day.journal {
-                    lines.push(format!("{NOTE_ITEM_MARK}{}", note.title));
+                    lines.push(format!("{NOTE_ITEM_MARK}{}", journal_text(note)));
                 }
                 if day.pomodoros > 0 {
                     lines.push(pomodoro_count(day.pomodoros));

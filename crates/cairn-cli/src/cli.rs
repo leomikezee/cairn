@@ -6,10 +6,10 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use cairn_core::vault::INBOX_NAME;
-use cairn_core::{ListKind, TaskRef};
+use cairn_core::{Date, ListKind, TaskRef};
 use clap::{Parser, Subcommand};
 
-use crate::app::parse_open_list;
+use crate::app::{parse_date, parse_open_list};
 use crate::config::VAULT_VARIABLE;
 
 #[derive(Debug, Parser)]
@@ -250,6 +250,16 @@ pub enum NoteCommand {
     Backlinks {
         /// The id, the file name, the title, or an alias of the note
         note: String,
+    },
+    /// Open the journal note of a day in the editor of $VISUAL or $EDITOR.
+    /// Create the note first if the day has none.
+    Journal {
+        /// The day, as YYYY-MM-DD. The default is today.
+        #[arg(value_name = "DATE", value_parser = parse_date)]
+        date: Option<Date>,
+        /// Do not open the note in the editor
+        #[arg(long)]
+        no_edit: bool,
     },
     /// Show what belongs to a note: its links, the notes that link to it,
     /// its projects, and the open tasks that refer to it

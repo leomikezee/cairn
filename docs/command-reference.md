@@ -305,7 +305,8 @@ note.
 | Command | Effect |
 |---|---|
 | `new [--type TYPE] [-t TAG]... [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. |
-| `list [-t TAG]` | Shows the id and the title of each note. |
+| `journal [DATE] [--no-edit]` | Opens the journal note of a day, `journal/YYYY-MM-DD.md`, in the editor. Creates the note first if the day has none, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
+| `list [-t TAG]` | Shows the id and the title of each note. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `find WORD...` | Shows the notes that contain every word in the title or in the text. |
 | `show NOTE` | Prints the note. |
 | `open NOTE` | Opens the note in the editor. |
@@ -559,6 +560,11 @@ the tab opens with the schedule.
 The views show only the journal note of a day, `journal/YYYY-MM-DD.md`,
 if it exists. They do not show other notes.
 
+A journal note shows as its title. The note that `n` creates has the date
+as its title, and the day is already on the screen. Such a note shows as
+the first line of its text below the heading. If the note has no text yet,
+it shows as the word `journal`.
+
 A task that was completed on a day shows as its whole line, which starts
 with an `x` and the date. The line is dim. A completed task stays in its
 list until `cairn task archive` moves it to the archive, so its reference
@@ -581,6 +587,7 @@ also press Enter until the day view opens.
 | `h`, `l`, Left, Right | In the day view and the week view, the same as `[` and `]`. In a grid, selects the day before or the next day. |
 | `j`, `k`, Down, Up | In a grid, selects the day one week later or one week before. In the other views, selects the next row or the previous row. |
 | `.` | Selects today |
+| `n` | Opens the journal note of the day in the editor, and creates the note first if the day has none. The day is the day of the view. In the schedule and in the other tabs, the day is today. |
 | Enter | In a grid, opens the view with more detail: the month from the year, and the day from the month |
 
 | Mouse | Action |
@@ -733,5 +740,5 @@ While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
-The interface does not yet create a note. Use `cairn note new` for that
-action, then press `r`.
+The interface creates a journal note with `n`. It does not yet create
+another note. Use `cairn note new` for that action, then press `r`.

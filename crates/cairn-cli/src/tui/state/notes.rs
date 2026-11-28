@@ -13,6 +13,15 @@ const LINE_BREAK: &str = "\n";
 const DETAIL_INDENT: &str = "  ";
 
 impl App {
+    /// Returns the vault path of the journal note of a day, and creates the
+    /// note if the day has none. The day is the day of a dated view of the
+    /// Agenda tab. In the schedule and in the other tabs, the day is today.
+    pub fn journal_note<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<String> {
+        let dated = matches!(self.agenda_view(), Some(view) if view != AgendaView::Schedule);
+        let day = if dated { self.day } else { self.today };
+        Ok(self.notes.journal(storage, day)?.path)
+    }
+
     /// Returns the vault path of the selected note, in the pane that has
     /// the focus. Returns `None` if the selected row is not a note.
     pub fn current_note_path(&self) -> Option<String> {
@@ -97,7 +106,7 @@ impl App {
             },
             Item::Note(index) => {
                 let text = match self.notes.notes().get(*index) {
-                    Some(note) => format!("{}  {}", note.id, note.title),
+                    Some(note) => note_text(note),
                     None => String::new(),
                 };
                 Row {

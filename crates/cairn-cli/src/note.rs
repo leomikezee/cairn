@@ -57,6 +57,14 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let note = find(&index, &note)?;
             print_notes(ctx, &index.backlinks(note))?;
         }
+        NoteCommand::Journal { date, no_edit } => {
+            let day = date.unwrap_or(ctx.today);
+            let note = index.journal(&mut ctx.storage, day)?;
+            writeln!(ctx.out, "{}", note.path)?;
+            if !no_edit {
+                open_in_editor(ctx, &note.path)?;
+            }
+        }
         NoteCommand::Related { note } => {
             let note = find(&index, &note)?;
             // The tasks and the projects of a note come from the todo
@@ -109,11 +117,19 @@ fn find<'a>(index: &'a NoteIndex, target: &str) -> CliResult<&'a Note> {
     }
 }
 
-/// Prints the id and the title of each note.
+/// Returns the line of a note in a list: its id in a column of a width,
+/// and its label. A new journal note has no label yet, so its line is the
+/// id alone.
+fn note_line(note: &Note, width: usize) -> String {
+    let line = format!("{:<width$}  {}", note.id, note.label());
+    line.trim_end().to_string()
+}
+
+/// Prints the id and the label of each note.
 fn print_notes(ctx: &mut Ctx<'_>, notes: &[&Note]) -> CliResult<()> {
     let width = notes.iter().map(|note| note.id.len()).max().unwrap_or(0);
     for note in notes {
-        writeln!(ctx.out, "{:<width$}  {}", note.id, note.title)?;
+        writeln!(ctx.out, "{}", note_line(note, width))?;
     }
     Ok(())
 }
@@ -125,13 +141,13 @@ fn print_related(ctx: &mut Ctx<'_>, related: &Related<'_>) -> CliResult<()> {
     writeln!(ctx.out, "Links to: {}", related.links.len())?;
     for link in &related.links {
         match link {
-            Link::To(note) => writeln!(ctx.out, "  {}  {}", note.id, note.title)?,
+            Link::To(note) => writeln!(ctx.out, "  {}", note_line(note, 0))?,
             Link::Broken(text) => writeln!(ctx.out, "  {text}  (no such note)")?,
         }
     }
     writeln!(ctx.out, "Linked from: {}", related.backlinks.len())?;
     for note in &related.backlinks {
-        writeln!(ctx.out, "  {}  {}", note.id, note.title)?;
+        writeln!(ctx.out, "  {}", note_line(note, 0))?;
     }
     writeln!(ctx.out, "Projects: {}", related.projects.len())?;
     for name in &related.projects {
@@ -239,6 +255,30 @@ mod tests {
             "notes/a.md  [[ghost]]\n"
         );
         assert!(cairn(dir, &["note", "show", "ghost"], "").is_err());
+    }
+
+    #[test]
+    fn creates_the_journal_note_of_a_day_and_keeps_one_that_exists() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        // Without a date, the day is today. The test clock is 2026-11-27.
+        let journal = ["note", "journal", "--no-edit"];
+        assert_eq!(cairn(dir, &journal, "").unwrap(), "journal/2026-11-27.md\n");
+        assert_eq!(file(dir, "journal/2026-11-27.md"), "# 2026-11-27\n");
+
+        // A second run does not change what a person wrote in the note.
+        std::fs::write(dir.join("journal/2026-11-27.md"), "# Friday\n\nNotes.\n").unwrap();
+        assert_eq!(cairn(dir, &journal, "").unwrap(), "journal/2026-11-27.md\n");
+        assert_eq!(file(dir, "journal/2026-11-27.md"), "# Friday\n\nNotes.\n");
+
+        // A date selects another day. A text that is not a date is an
+        // error, and no file is written.
+        assert_eq!(
+            cairn(dir, &["note", "journal", "2026-12-01", "--no-edit"], "").unwrap(),
+            "journal/2026-12-01.md\n"
+        );
+        assert!(cairn(dir, &["note", "journal", "tomorrow"], "").is_err());
+        assert!(!dir.join("journal/tomorrow.md").exists());
     }
 
     #[test]

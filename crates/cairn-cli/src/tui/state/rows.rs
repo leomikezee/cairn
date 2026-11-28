@@ -4,7 +4,7 @@
 //! state builds rows for the list of each tab and for the details pane.
 
 use cairn_core::pomodoro::Session;
-use cairn_core::{Entry, ListKind};
+use cairn_core::{Entry, ListKind, Note};
 
 use crate::app::task_ref;
 
@@ -71,6 +71,13 @@ pub(super) fn pomodoro_count(count: usize) -> String {
     } else {
         format!("{count} pomodoros")
     }
+}
+
+/// Returns the line of a note in a list: its id and its label. A new
+/// journal note has no label yet, so its line is the id alone.
+pub(super) fn note_text(note: &Note) -> String {
+    let line = format!("{}  {}", note.id, note.label());
+    line.trim_end().to_string()
 }
 
 /// Returns a row that is the title of a group of rows.

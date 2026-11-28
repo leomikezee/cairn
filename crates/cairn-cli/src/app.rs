@@ -176,6 +176,18 @@ pub fn parse_open_list(name: &str) -> CliResult<ListKind> {
     }
 }
 
+/// Returns the date for a text that a person typed, in the form
+/// `YYYY-MM-DD`. The command-line grammar calls this function for an
+/// argument that is a day.
+pub fn parse_date(text: &str) -> CliResult<Date> {
+    match Date::parse(text) {
+        Some(date) => Ok(date),
+        None => fail(format!(
+            "{text:?} is not a date. Write YYYY-MM-DD, such as 2026-11-27."
+        )),
+    }
+}
+
 /// Returns the reference of a task in the form `LIST:LINE`, such as
 /// `todo:3`. [`TaskRef`] has the form.
 pub fn task_ref(kind: &ListKind, index: usize) -> String {

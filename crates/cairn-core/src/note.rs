@@ -188,6 +188,26 @@ impl Note {
         }
     }
 
+    /// Returns the text that a list shows beside the id of the note. For
+    /// most notes, the text is the title.
+    ///
+    /// The journal note that Cairn creates has the date as its title, and
+    /// the date is also its id. A list would show the date two times. For
+    /// such a note, the text is the first line that a person wrote below
+    /// the heading. The text is empty if the note has no such line yet.
+    pub fn label(&self) -> &str {
+        let dated = self
+            .journal_date()
+            .is_some_and(|date| self.title == date.to_string());
+        if !dated {
+            return &self.title;
+        }
+        self.body_lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with(HEADING_MARK))
+            .unwrap_or_default()
+    }
+
     /// Returns the lines of the note after its front matter, without the
     /// blank lines at the start. A front end shows these lines as the text
     /// of the note.
@@ -552,6 +572,31 @@ impl NoteIndex {
         let text = format!("{FENCE}\n{}\n{FENCE}\n\n", yaml.trim_end());
 
         storage.write(&path, &text)?;
+        let note = Note::parse(&path, &text);
+        self.lookup.add(self.notes.len(), &note);
+        self.notes.push(note.clone());
+        Ok(note)
+    }
+
+    /// Returns the journal note of a day, `journal/YYYY-MM-DD.md`. If no
+    /// file has that path, creates the file with one heading, the date,
+    /// and adds the note to the index. A journal note that exists stays as
+    /// it is.
+    pub fn journal<S: Storage + ?Sized>(&mut self, storage: &mut S, day: Date) -> Result<Note> {
+        let path = join(JOURNAL_DIR, &format!("{day}{NOTE_EXTENSION}"));
+        if let Some(note) = self.notes.iter().find(|note| note.path == path) {
+            return Ok(note.clone());
+        }
+        // Another program can create the file after the index read the
+        // vault. Then the file is not in the index, and it must not change.
+        let text = match storage.read(&path)? {
+            Some(text) => text,
+            None => {
+                let text = format!("# {day}\n");
+                storage.write(&path, &text)?;
+                text
+            }
+        };
         let note = Note::parse(&path, &text);
         self.lookup.add(self.notes.len(), &note);
         self.notes.push(note.clone());
@@ -990,6 +1035,78 @@ mod tests {
         assert_eq!(slug("Größe & Maß"), "größe-maß");
         assert_eq!(slug("???"), "");
         assert_eq!(slug(&"word ".repeat(40)).chars().count(), 59);
+    }
+
+    #[test]
+    fn the_label_of_a_note_is_its_title_or_its_first_line() {
+        let label = |path: &str, text: &str| Note::parse(path, text).label().to_string();
+        // A note shows its title.
+        assert_eq!(label("notes/a.md", "# Tiles\n\nWhite or grey.\n"), "Tiles");
+        assert_eq!(
+            label("journal/2026-11-27.md", "# Trip to Kyoto\n\nPacked.\n"),
+            "Trip to Kyoto"
+        );
+        // The journal note that Cairn creates has the date as its title.
+        // The date is already its id, so the label is the first line of
+        // the text below the heading.
+        assert_eq!(
+            label(
+                "journal/2026-11-27.md",
+                "# 2026-11-27\n\nWorked on the merge.\nMore.\n"
+            ),
+            "Worked on the merge."
+        );
+        // A journal note without a heading has the date as its title too.
+        assert_eq!(
+            label("journal/2026-11-27.md", "- called Bob\n"),
+            "- called Bob"
+        );
+        // A new journal note has no text yet.
+        assert_eq!(label("journal/2026-11-27.md", "# 2026-11-27\n"), "");
+        // A note outside the journal keeps a date as its title.
+        assert_eq!(label("notes/2026-11-27.md", "# 2026-11-27\n"), "2026-11-27");
+    }
+
+    #[test]
+    fn creates_the_journal_note_of_a_day_one_time() {
+        let mut storage = MemoryStorage::with_files(&[(
+            "journal/2026-11-26.md",
+            "# Thursday\n\nWorked on the merge.\n",
+        )]);
+        let mut index = NoteIndex::load(&storage).unwrap();
+
+        // A day without a note gets a file with the date as its heading.
+        let friday = index.journal(&mut storage, d("2026-11-27")).unwrap();
+        assert_eq!(friday.path, "journal/2026-11-27.md");
+        assert_eq!(friday.title, "2026-11-27");
+        assert_eq!(friday.journal_date(), Some(d("2026-11-27")));
+        assert_eq!(
+            storage.read("journal/2026-11-27.md").unwrap().as_deref(),
+            Some("# 2026-11-27\n")
+        );
+        assert_eq!(index.resolve("2026-11-27"), Some(&friday));
+
+        // A second call and a call for a day with a note change nothing.
+        let before = storage.clone();
+        assert_eq!(
+            index.journal(&mut storage, d("2026-11-27")).unwrap(),
+            friday
+        );
+        let thursday = index.journal(&mut storage, d("2026-11-26")).unwrap();
+        assert_eq!(thursday.title, "Thursday");
+        assert_eq!(storage, before);
+        assert_eq!(index.notes().len(), 2);
+
+        // A file that another program wrote after the load stays as it is.
+        storage
+            .write("journal/2026-11-28.md", "# Saturday\n")
+            .unwrap();
+        let saturday = index.journal(&mut storage, d("2026-11-28")).unwrap();
+        assert_eq!(saturday.title, "Saturday");
+        assert_eq!(
+            storage.read("journal/2026-11-28.md").unwrap().as_deref(),
+            Some("# Saturday\n")
+        );
     }
 
     #[test]

@@ -28,7 +28,9 @@ mod layout;
 mod notes;
 mod rows;
 
-use self::rows::{clamp_row, heading, indented, prefixed, relative_day, task_rows, title};
+use self::rows::{
+    clamp_row, heading, indented, note_text, prefixed, relative_day, task_rows, title,
+};
 pub use self::rows::{Row, RowKind};
 use super::browse::{self, Item};
 use super::theme::Theme;
@@ -937,7 +939,7 @@ impl App {
         }
     }
 
-    /// Returns the row of a note, with its id and its title.
+    /// Returns the row of a note, with its id and its label.
     fn note_row(&self, note: &Note) -> Row {
         let position = self
             .notes
@@ -945,7 +947,7 @@ impl App {
             .iter()
             .position(|other| std::ptr::eq(other, note));
         Row {
-            text: format!("{}  {}", note.id, note.title),
+            text: note_text(note),
             // Every note comes from the note index, so it has a position.
             kind: position.map_or(RowKind::Heading, RowKind::Note),
         }
@@ -1273,6 +1275,36 @@ mod tests {
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, NEEDS_TASK);
         assert_eq!(storage.read("todo.txt").unwrap().unwrap(), text);
+    }
+
+    #[test]
+    fn the_journal_note_is_for_the_day_of_the_view_or_for_today() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The Next tab has no day, so the note is for today.
+        assert_eq!(
+            app.journal_note(&mut storage).unwrap(),
+            "journal/2026-11-27.md"
+        );
+        assert_eq!(
+            storage.read("journal/2026-11-27.md").unwrap().as_deref(),
+            Some("# 2026-11-27\n")
+        );
+
+        // The schedule of the Agenda tab has no day either.
+        app.set_tab(Tab::Agenda);
+        assert_eq!(
+            app.journal_note(&mut storage).unwrap(),
+            "journal/2026-11-27.md"
+        );
+        // A dated view has a day, and the note is for that day.
+        app.set_view(AgendaView::Day);
+        app.move_day(3);
+        assert_eq!(
+            app.journal_note(&mut storage).unwrap(),
+            "journal/2026-11-30.md"
+        );
+        assert!(storage.exists("journal/2026-11-30.md").unwrap());
     }
 
     #[test]

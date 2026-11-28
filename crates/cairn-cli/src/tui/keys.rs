@@ -44,6 +44,9 @@ pub enum Action {
     Ask(Prompt),
     /// Opens the selected note in the editor of the person.
     EditNote,
+    /// Opens the journal note of a day in the editor, and creates the note
+    /// first if the day has none.
+    Journal,
     Complete,
     Reopen,
     AskDelete,
@@ -506,6 +509,15 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('.', Today)], |s| {
             if s.normal() && s.dated() {
                 When::Shown("today")
+            } else {
+                When::Off
+            }
+        }),
+        // The journal note of the day that a dated view shows. In the
+        // schedule and in the other tabs, the day is today.
+        bind(vec![letter('n', Journal)], |s| {
+            if s.normal() {
+                When::shown_if(s.view.is_some(), "journal")
             } else {
                 When::Off
             }
