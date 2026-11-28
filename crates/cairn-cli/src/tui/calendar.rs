@@ -197,12 +197,6 @@ fn month_index(month: u32) -> u16 {
     u16::try_from(month.clamp(1, 12) - 1).unwrap_or(0)
 }
 
-/// Returns the Monday of the week of a date.
-pub fn week_start(date: Date) -> Option<Date> {
-    let back = i64::try_from(weekday_index(date)).unwrap_or(0);
-    date.add_days(-back)
-}
-
 /// One week of the grid, from Monday to Sunday. A place before the first
 /// day or after the last day of the month is `None`.
 pub type Week = [Option<Date>; WEEK];
@@ -217,7 +211,7 @@ pub struct Month {
 impl Month {
     /// Returns the month of a date.
     pub fn of(date: Date) -> Option<Month> {
-        let first = Date::new(date.year(), date.month(), 1)?;
+        let first = date.month_start()?;
         Some(Month { first })
     }
 
@@ -228,21 +222,14 @@ impl Month {
 
     /// Returns the days of the month, from the first day.
     pub fn days(&self) -> Vec<Date> {
-        let count = match self.first.add_months(1) {
-            Some(next) => self.first.days_until(next),
-            // The last month of the supported range has 31 days.
-            None => 31,
-        };
-        (0..count)
-            .filter_map(|offset| self.first.add_days(offset))
-            .collect()
+        self.first.month_days()
     }
 
     /// Returns the weeks of the grid, from the week of the first day.
     pub fn weeks(&self) -> Vec<Week> {
         let mut weeks: Vec<Week> = Vec::new();
         for date in self.days() {
-            let column = weekday_index(date);
+            let column = date.weekday_index();
             if column == 0 || weeks.is_empty() {
                 weeks.push([None; WEEK]);
             }
@@ -262,11 +249,6 @@ impl Month {
     }
 }
 
-/// Returns the position of the weekday of a date, from 0 for Monday.
-pub fn weekday_index(date: Date) -> usize {
-    usize::try_from(date.weekday().to_monday_zero_offset()).unwrap_or(0)
-}
-
 fn month_name(date: Date) -> &'static str {
     let index = usize::try_from(date.month().saturating_sub(1)).unwrap_or(0);
     MONTH_NAMES.get(index).copied().unwrap_or_default()
@@ -276,7 +258,7 @@ fn month_name(date: Date) -> &'static str {
 pub fn long_date(date: Date) -> String {
     format!(
         "{} {} {} {}",
-        WEEKDAY_NAMES[weekday_index(date)],
+        WEEKDAY_NAMES[date.weekday_index()],
         date.day(),
         month_name(date),
         date.year()
@@ -456,13 +438,6 @@ mod tests {
         // In a year that scrolls, the first row that shows is not January.
         let small = YearGrid::fit(65, 10, 11);
         assert_eq!(small.date_at(2026, 1 + 16, 6), Some(date(2026, 11, 27)));
-    }
-
-    #[test]
-    fn a_week_starts_on_monday() {
-        assert_eq!(week_start(date(2026, 11, 27)), Some(date(2026, 11, 23)));
-        assert_eq!(week_start(date(2026, 11, 23)), Some(date(2026, 11, 23)));
-        assert_eq!(week_start(date(2026, 11, 1)), Some(date(2026, 10, 26)));
     }
 
     #[test]

@@ -66,6 +66,39 @@ impl Date {
         self.0.weekday()
     }
 
+    /// Returns the position of the weekday in a week, from 0 for Monday to
+    /// 6 for Sunday. In every calendar of Cairn, a week starts on Monday.
+    pub fn weekday_index(&self) -> usize {
+        usize::try_from(self.weekday().to_monday_zero_offset()).unwrap_or(0)
+    }
+
+    /// Returns the Monday of the week of the date. Returns `None` if that
+    /// day is outside the supported years.
+    pub fn week_start(&self) -> Option<Date> {
+        let back = i64::try_from(self.weekday_index()).unwrap_or(0);
+        self.add_days(-back)
+    }
+
+    /// Returns the first day of the month of the date.
+    pub fn month_start(&self) -> Option<Date> {
+        Date::new(self.year(), self.month(), 1)
+    }
+
+    /// Returns the days of the month of the date, from the first day.
+    pub fn month_days(&self) -> Vec<Date> {
+        let Some(first) = self.month_start() else {
+            return Vec::new();
+        };
+        let count = match first.add_months(1) {
+            Some(next) => first.days_until(next),
+            // The last month of the supported years is December.
+            None => 31,
+        };
+        (0..count)
+            .filter_map(|offset| first.add_days(offset))
+            .collect()
+    }
+
     /// Returns the date `days` days later. A negative number gives an
     /// earlier date. Returns `None` if the result is outside the supported
     /// years.
@@ -181,6 +214,33 @@ mod tests {
         assert_eq!(d("2026-12-01").days_until(d("2026-11-27")), -4);
         assert_eq!(d("2026-11-27").days_until(d("2026-11-27")), 0);
         assert_eq!(d("2026-01-01").days_until(d("2027-01-01")), 365);
+    }
+
+    #[test]
+    fn a_week_starts_on_monday() {
+        // 2026-11-27 is a Friday.
+        assert_eq!(d("2026-11-27").weekday_index(), 4);
+        assert_eq!(d("2026-11-23").weekday_index(), 0);
+        assert_eq!(d("2026-11-29").weekday_index(), 6);
+        assert_eq!(d("2026-11-27").week_start(), Some(d("2026-11-23")));
+        assert_eq!(d("2026-11-23").week_start(), Some(d("2026-11-23")));
+        // The week of the first day of a month can start in the month
+        // before.
+        assert_eq!(d("2026-11-01").week_start(), Some(d("2026-10-26")));
+    }
+
+    #[test]
+    fn a_month_has_its_days() {
+        assert_eq!(d("2026-11-27").month_start(), Some(d("2026-11-01")));
+        let november = d("2026-11-27").month_days();
+        assert_eq!(november.len(), 30);
+        assert_eq!(november.first(), Some(&d("2026-11-01")));
+        assert_eq!(november.last(), Some(&d("2026-11-30")));
+        // February has 29 days in a leap year.
+        assert_eq!(d("2028-02-10").month_days().len(), 29);
+        assert_eq!(d("2027-02-10").month_days().len(), 28);
+        // The last month of the supported years has all its days.
+        assert_eq!(d("9999-12-05").month_days().len(), 31);
     }
 
     #[test]

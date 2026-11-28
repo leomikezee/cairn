@@ -7,7 +7,7 @@ use cairn_core::agenda::day_summaries;
 
 use super::rows::{pomodoro_count, session_count, task_count};
 use super::*;
-use crate::tui::calendar::{long_date, week_start};
+use crate::tui::calendar::long_date;
 
 /// The number of days after today that the schedule of the Agenda tab
 /// shows.
@@ -195,7 +195,7 @@ impl App {
     /// were completed on the day, the journal note, and the count of the
     /// pomodoro sessions.
     pub(super) fn week_rows(&self, day: Date) -> Vec<Row> {
-        let Some(monday) = week_start(day) else {
+        let Some(monday) = day.week_start() else {
             return Vec::new();
         };
         let mut rows = Vec::new();
