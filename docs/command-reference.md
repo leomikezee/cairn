@@ -437,6 +437,8 @@ preview_command = "bat --color=always --style=plain --paging=never"
 
 - The program must print the note and stop. A program that waits for keys
   does not work in a pane. Use the mode of the program that only prints.
+  The interface stops a program that runs longer than 3 seconds, and shows
+  a message and the text of the note.
 - Most programs print no colors when their output is not a terminal. Add
   the option that forces the colors, such as `--color=always`.
 - Spaces separate the words of the command. To put a space in one word,

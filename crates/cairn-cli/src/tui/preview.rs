@@ -5,8 +5,11 @@
 //! what the program prints. The program must print and stop. A program that
 //! waits for keys does not work in a pane.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use ansi_to_tui::IntoText;
 use ratatui::text::Line;
@@ -21,6 +24,12 @@ const WIDTH_PLACEHOLDER: &str = "{width}";
 /// The environment variable that tells a program the number of columns.
 /// Many programs wrap their lines to this width.
 const COLUMNS_VARIABLE: &str = "COLUMNS";
+/// The longest time that one run of the preview program can take. The
+/// interface waits for the program, so a longer run would feel like a stop
+/// of the interface.
+const RUN_LIMIT: Duration = Duration::from_secs(3);
+/// The time between two looks at a program that still runs.
+const WAIT_STEP: Duration = Duration::from_millis(5);
 
 /// The program and the arguments of one run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,27 +74,74 @@ pub fn lines_of(output: &[u8]) -> Result<Vec<Line<'static>>, String> {
         .map_err(|error| format!("the output is not text for a terminal: {error}"))
 }
 
+/// Reads everything that a program writes to one of its outputs. The
+/// reading runs beside the wait for the program, so that a program with a
+/// long output does not stop at a full pipe.
+fn read_all<R: Read + Send + 'static>(source: Option<R>) -> JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut source) = source {
+            // A read error leaves the bytes that came before it.
+            let _ = source.read_to_end(&mut bytes);
+        }
+        bytes
+    })
+}
+
 /// Runs the command on a file and returns the lines that it prints.
-fn run(command: &str, file: &Path, width: u16) -> Result<Vec<Line<'static>>, String> {
+///
+/// The interface waits for the program, so the program has a time limit.
+/// After `limit`, the function stops the program and returns an error. A
+/// program that never ends, such as one that waits for a key, therefore
+/// cannot stop the interface for ever.
+fn run(
+    command: &str,
+    file: &Path,
+    width: u16,
+    limit: Duration,
+) -> Result<Vec<Line<'static>>, String> {
     let path = file.to_string_lossy();
     let invocation = invocation(command, &path, width).map_err(|error| error.to_string())?;
-    let output = Command::new(&invocation.program)
+    let program = &invocation.program;
+    let mut child = Command::new(program)
         .args(&invocation.arguments)
         .env(COLUMNS_VARIABLE, width.to_string())
         // The program gets no keys, so a program that asks for input stops
         // at once and does not hang the interface.
         .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot run {}: {error}", invocation.program))?;
-    if !output.status.success() {
-        let reason = String::from_utf8_lossy(&output.stderr);
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run {program}: {error}"))?;
+    let stdout = read_all(child.stdout.take());
+    let stderr = read_all(child.stderr.take());
+
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= limit => {
+                // Stop the program and collect it, so that no process stays
+                // behind. The threads that read its output end with it.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{program} did not end after {} seconds. The program must print and stop.",
+                    limit.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(WAIT_STEP),
+            Err(error) => return Err(format!("cannot wait for {program}: {error}")),
+        }
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    if !status.success() {
+        let reason = String::from_utf8_lossy(&stderr);
         let reason = reason.lines().next().unwrap_or_default();
-        return Err(format!(
-            "{} failed ({}): {reason}",
-            invocation.program, output.status
-        ));
+        return Err(format!("{program} failed ({status}): {reason}"));
     }
-    lines_of(&output.stdout)
+    lines_of(&stdout)
 }
 
 /// The note and the width of the last run, with the lines that the program
@@ -104,11 +160,14 @@ pub struct Previewer {
     /// The command from the config file. `None` for the built-in preview.
     command: Option<String>,
     cached: Option<Cached>,
+    /// The longest time that one run of the program can take.
+    limit: Duration,
 }
 
 impl Previewer {
     pub fn new(command: Option<String>) -> Previewer {
         Previewer {
+            limit: RUN_LIMIT,
             command,
             cached: None,
         }
@@ -133,7 +192,8 @@ impl Previewer {
             cached.path == path && cached.text == text && cached.width == width
         });
         if !fresh {
-            let lines = run(command, &root.join(path), width).unwrap_or_else(|reason| {
+            let result = run(command, &root.join(path), width, self.limit);
+            let lines = result.unwrap_or_else(|reason| {
                 let mut lines = vec![
                     Line::from(format!("preview_command: {reason}")),
                     Line::default(),
@@ -251,5 +311,42 @@ mod tests {
         // Another width runs the program again too.
         std::fs::write(&file, "third\n").unwrap();
         assert_eq!(shown(&mut previewer, "second\n", 60), "third");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_does_not_end_is_stopped_after_the_limit() {
+        // The shell gets the path of the note as an argument and ignores it.
+        let mut previewer = Previewer::new(Some("sh -c 'sleep 30'".to_string()));
+        previewer.limit = Duration::from_millis(100);
+        let started = Instant::now();
+        let lines = previewer
+            .lines(Path::new("/vault"), "notes/a.md", "one\ntwo", 40)
+            .unwrap();
+        // The interface gets its answer soon after the limit, and not after
+        // the 30 seconds of the program.
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert!(
+            text[0].starts_with("preview_command: sh did not end"),
+            "{}",
+            text[0]
+        );
+        // The pane still shows the text of the note.
+        assert_eq!(text[1..], ["", "one", "two"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_long_output_does_not_stop_the_program() {
+        // The output is larger than a pipe holds. The program can end only
+        // if the interface reads the output while it waits.
+        let command = "sh -c 'head -c 300000 /dev/zero | tr \"\\0\" a'";
+        let mut previewer = Previewer::new(Some(command.to_string()));
+        let lines = previewer
+            .lines(Path::new("/vault"), "notes/a.md", "text", 40)
+            .unwrap();
+        let length: usize = lines.iter().map(|line| line.to_string().len()).sum();
+        assert_eq!(length, 300_000);
     }
 }
