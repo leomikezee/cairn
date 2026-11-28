@@ -10,7 +10,7 @@ name = "cairn"
 path = "src/main.rs"
 
 [dependencies]
-# Reads the colours in the output of the program that previews a note.
+# Reads the colors in the output of the program that previews a note.
 ansi-to-tui = "9"
 cairn-core = { path = "../cairn-core" }
 clap = { version = "4", features = ["derive", "env"] }
@@ -24,8 +24,14 @@ notify = "9"
 # and the mouse.
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
+# Splits a command from a setting into its words, with the quoting rules of a
+# shell.
+shlex = "2"
 thiserror = "2"
 toml = "1"
+# `cairn init` edits the config file and keeps its comments. The toml crate
+# cannot do that, because it writes a new file from the parsed settings.
+toml_edit = "0.25"
 # The input line of the full-screen interface: the cursor and the editing
 # keys.
 tui-input = "0.15"

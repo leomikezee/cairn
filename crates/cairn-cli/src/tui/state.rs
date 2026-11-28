@@ -15,7 +15,6 @@ use ratatui::text::Line;
 use tui_input::Input;
 
 use crate::app::{task_ref, CliResult};
-use crate::task::{add_word, remove_word};
 
 use super::browse::{self, Item};
 use super::calendar::{long_date, week_start};
@@ -24,7 +23,8 @@ use super::theme::Theme;
 /// The character before a tag of a note in the details pane.
 const NOTE_TAG_MARK: char = '#';
 
-/// The number of days after today that the Agenda tab shows.
+/// The number of days after today that the schedule of the Agenda tab
+/// shows.
 const AGENDA_DAYS: i64 = 30;
 /// The character between two lines of a text.
 const LINE_BREAK: &str = "\n";
@@ -33,7 +33,8 @@ const LINE_BREAK: &str = "\n";
 const NOTHING_RELATED: &str = "Nothing belongs to this note.";
 /// The line that starts and ends the front matter of a note.
 const FENCE: &str = "---";
-/// The text before a note, in a day of a large month grid.
+/// The text before a journal note, in a day of a large month grid and in
+/// the week view.
 const NOTE_ITEM_MARK: &str = "# ";
 /// The number of days in a week.
 const DAYS_IN_WEEK: i64 = 7;
@@ -43,7 +44,8 @@ const MONTHS_IN_YEAR: i64 = 12;
 const DETAIL_INDENT: &str = "  ";
 /// The title above the journal note in the day view.
 const JOURNAL_TITLE: &str = "Journal";
-/// The text before a row that is below a title in the review.
+/// The text before a row that is below a title, in a list and in the
+/// details pane. The review and the day view have such rows.
 const REVIEW_INDENT: &str = "  ";
 /// The message when no other pane can take the focus.
 const NOTHING_TO_SELECT: &str = "the details have nothing to select";
@@ -282,9 +284,10 @@ pub struct App {
     view: AgendaView,
     /// The selected day of the views of the Agenda tab.
     day: Date,
-    /// The pomodoro log, for the days of the month grid.
+    /// The pomodoro log, for the day view, the week view, and the grids of
+    /// days.
     sessions: Vec<Session>,
-    /// The colours and the styles.
+    /// The colors and the styles.
     theme: Theme,
     /// The pane that the keys work on.
     focus: Focus,
@@ -352,12 +355,17 @@ impl App {
         Ok(app)
     }
 
-    /// Reads the vault again, for changes that another program made.
+    /// Reads the vault again, for changes that another program made. If a
+    /// file cannot be read, the interface keeps everything that it shows.
     pub fn reload<S: Storage + ?Sized>(&mut self, storage: &S) -> CliResult<()> {
-        let rules = self.vault.rules().clone();
-        self.vault = Vault::load(storage)?.with_rules(rules);
-        self.notes = NoteIndex::load(storage)?;
-        self.sessions = read_log(storage)?;
+        // Read every part before the first assignment. The rows hold the
+        // positions of tasks, so they must not stay beside new lists.
+        let vault = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+        let notes = NoteIndex::load(storage)?;
+        let sessions = read_log(storage)?;
+        self.vault = vault;
+        self.notes = notes;
+        self.sessions = sessions;
         self.refresh();
         self.message = "reloaded".to_string();
         Ok(())
@@ -365,28 +373,40 @@ impl App {
 
     /// Reads the parts of the vault that another program changed, after a
     /// report from the file watcher. `lists` is true for a change of a todo
-    /// file, and `notes` is true for a change of a note. Says nothing if the
-    /// lists on disk are the lists in memory, which is the case after a
-    /// write of the interface itself.
+    /// file, and `notes` is true for a change of a note. After a write of
+    /// the interface itself, the lists on disk are the lists in memory.
+    /// This function then keeps the rows and says nothing. If a file cannot
+    /// be read, the interface keeps everything that it shows.
     pub fn reload_changed<S: Storage + ?Sized>(
         &mut self,
         storage: &S,
         lists: bool,
         notes: bool,
     ) -> CliResult<()> {
+        // Read every part before the first assignment, as `reload` does.
+        let read_lists = if lists {
+            let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+            Some((read_log(storage)?, on_disk))
+        } else {
+            None
+        };
+        let read_notes = if notes {
+            Some(NoteIndex::load(storage)?)
+        } else {
+            None
+        };
         let mut changed = false;
-        if lists {
+        if let Some((sessions, on_disk)) = read_lists {
             // The pomodoro log changes when the interface itself logs a
             // session, so a new log needs no message.
-            self.sessions = read_log(storage)?;
-            let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+            self.sessions = sessions;
             if on_disk != self.vault {
                 self.vault = on_disk;
                 changed = true;
             }
         }
-        if notes {
-            self.notes = NoteIndex::load(storage)?;
+        if let Some(index) = read_notes {
+            self.notes = index;
             changed = true;
         }
         if changed {
@@ -487,7 +507,7 @@ impl App {
         }
         let rows = self.detail_rows();
         let selectable = |index: &usize| rows.get(*index).is_some_and(|row| !row.kind.is_text());
-        let from = self.detail_selected.min(rows.len().saturating_sub(1));
+        let from = clamp_row(self.detail_selected, rows.len());
         let found = (0..=from)
             .rev()
             .find(selectable)
@@ -545,8 +565,7 @@ impl App {
     /// Returns the position of the selected row of the first column of the
     /// Notes tab.
     pub fn parent_cursor(&self) -> usize {
-        let last = self.parent_rows().len().saturating_sub(1);
-        self.parent_cursor.min(last)
+        clamp_row(self.parent_cursor, self.parent_rows().len())
     }
 
     /// Opens the selected row of the first column of the Notes tab: a
@@ -644,21 +663,26 @@ impl App {
 
     /// Returns the position of the selected row of the details pane.
     pub fn detail_selected(&self) -> usize {
-        let last = self.detail_rows().len().saturating_sub(1);
-        self.detail_selected.min(last)
+        clamp_row(self.detail_selected, self.detail_rows().len())
     }
 
-    /// Does the action of the Enter key. In the details pane, it goes to
-    /// the selected note, folder, or project. In a grid of days, it opens
-    /// the view with more detail. On a folder, it opens the folder. On
-    /// another row of the list, it gives the focus to the details pane.
+    /// Does the action of the Enter key:
+    ///
+    /// - In the details pane, it goes to the selected note, folder, or
+    ///   project.
+    /// - In the first column of the Notes tab, it opens the selected row.
+    /// - In a grid of days, it opens the view with more detail.
+    /// - On a folder of the list, it opens the folder.
+    /// - In the preview and on another row of the list, it gives the focus
+    ///   to the next pane.
     pub fn enter(&mut self) {
         if self.focus == Focus::Detail {
             self.go_to_selected();
         } else if self.focus == Focus::Parent {
             self.open_parent_row();
         } else if self.focus == Focus::Preview {
-            // From the preview, the next pane is the details.
+            // The next pane after the preview is the details, if they
+            // have a row to select.
             self.toggle_focus();
         } else if self.grid_day().is_some() {
             self.zoom_in();
@@ -668,7 +692,7 @@ impl App {
         ) {
             self.open_selected();
         } else {
-            // The next pane: the preview of a note, or the details.
+            // The next pane is the preview of a note, or the details.
             self.toggle_focus();
         }
     }
@@ -764,15 +788,11 @@ impl App {
     /// last row selects the last row.
     pub fn select(&mut self, index: usize) {
         match self.focus {
-            Focus::Parent => {
-                let last = self.parent_rows().len().saturating_sub(1);
-                self.parent_cursor = index.min(last);
-            }
+            Focus::Parent => self.parent_cursor = clamp_row(index, self.parent_rows().len()),
             Focus::List => self.select_list(index),
             Focus::Preview => self.scroll_preview_to(index),
             Focus::Detail => {
-                let last = self.detail_rows().len().saturating_sub(1);
-                self.detail_selected = index.min(last);
+                self.detail_selected = clamp_row(index, self.detail_rows().len());
                 self.settle_detail();
             }
         }
@@ -781,8 +801,7 @@ impl App {
     /// Selects a row of the list. The details pane then shows another
     /// thing, so its selection starts again at the top.
     fn select_list(&mut self, index: usize) {
-        let last = self.rows.len().saturating_sub(1);
-        self.selected[self.tab.index()] = index.min(last);
+        self.selected[self.tab.index()] = clamp_row(index, self.rows.len());
         self.detail_selected = 0;
         self.preview_scroll = 0;
         // The list follows the selection again.
@@ -905,8 +924,7 @@ impl App {
             Prompt::Add => {
                 let kind = ListKind::Inbox;
                 self.change(storage, |vault| {
-                    vault.add(&kind, &text, Some(today), Position::Bottom)?;
-                    let index = vault.list(&kind).file().len().saturating_sub(1);
+                    let index = vault.add(&kind, &text, Some(today), Position::Bottom)?;
                     Ok(format!("added {}", task_ref(&kind, index)))
                 })?;
             }
@@ -915,14 +933,7 @@ impl App {
                     return Ok(());
                 };
                 self.change(storage, |vault| {
-                    let replacement = Task::new(&text)?;
-                    if replacement.is_blank() {
-                        return Err(cairn_core::Error::Invalid("a task needs some text".into()));
-                    }
-                    vault.edit(&kind, index, |task| {
-                        *task = replacement;
-                        Ok(())
-                    })?;
+                    vault.replace(&kind, index, &text)?;
                     Ok(format!("edited {}", task_ref(&kind, index)))
                 })?;
             }
@@ -931,9 +942,9 @@ impl App {
                     return Ok(());
                 };
                 let word: fn(&mut Task, &str) -> cairn_core::Result<()> = if prompt == Prompt::Tag {
-                    add_word
+                    Task::apply_word
                 } else {
-                    remove_word
+                    Task::strip_word
                 };
                 self.change(storage, |vault| {
                     vault.edit(&kind, index, |task| {
@@ -979,18 +990,6 @@ impl App {
             self.message = NEEDS_TASK.to_string();
             return Ok(());
         };
-        // An open task has nothing to open again. Say so in plain words,
-        // before the files are read for a change.
-        let completed = self
-            .vault
-            .list(&kind)
-            .file()
-            .get(index)
-            .is_some_and(Task::is_completed);
-        if !completed {
-            self.message = "the task is not completed".to_string();
-            return Ok(());
-        }
         self.change(storage, |vault| {
             vault.uncomplete(&kind, index)?;
             Ok(format!("reopened {}", task_ref(&kind, index)))
@@ -998,7 +997,8 @@ impl App {
         Ok(())
     }
 
-    /// Asks for a yes or a no before the selected task is deleted.
+    /// Asks for a yes or a no before the interface deletes the selected
+    /// task.
     pub fn ask_delete(&mut self) {
         match self.current_task() {
             Some((kind, index)) => {
@@ -1044,16 +1044,17 @@ impl App {
             self.message = "this tab is not in the order of the file".to_string();
             return Ok(());
         }
-        let neighbour = self
+        let neighbor = self
             .selected()
             .checked_add_signed(delta)
             .and_then(|position| self.rows.get(position));
         let Some(Row {
             kind: RowKind::Task(other_kind, other),
             ..
-        }) = neighbour
+        }) = neighbor
         else {
-            // The task is at the end of the list.
+            // The task is at the end of the list, or the row next to it is
+            // not a task.
             return Ok(());
         };
         let (other_kind, other) = (*other_kind, *other);
@@ -1084,8 +1085,7 @@ impl App {
         }
         self.change(storage, |vault| {
             let to = ListKind::Todo;
-            vault.move_to(&kind, index, &to, Position::Bottom)?;
-            let placed = vault.list(&to).file().len().saturating_sub(1);
+            let placed = vault.move_to(&kind, index, &to, Position::Bottom)?;
             Ok(format!("moved to {}", task_ref(&to, placed)))
         })?;
         Ok(())
@@ -1096,30 +1096,32 @@ impl App {
     ///
     /// The interface holds the lists in memory, and another program can
     /// change a file in the meantime. A write of the lists in memory would
-    /// then remove the lines of the other program. So this function reads
-    /// the files first, and it does not write if they differ from the lists
-    /// in memory.
+    /// then remove the lines of the other program. [`Vault::save`] finds
+    /// such a change and writes nothing. This function then reads the lists
+    /// again.
     fn change<S, F>(&mut self, storage: &mut S, edit: F) -> CliResult<bool>
     where
         S: Storage + ?Sized,
         F: FnOnce(&mut Vault) -> cairn_core::Result<String>,
     {
-        let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
-        if on_disk != self.vault {
-            self.vault = on_disk;
-            self.refresh();
-            self.message = CHANGED_ON_DISK.to_string();
-            return Ok(false);
-        }
         // Keep the lists in memory as they are if the change fails.
         let mut changed = self.vault.clone();
-        match edit(&mut changed) {
+        let result = edit(&mut changed).and_then(|message| {
+            changed.save(storage)?;
+            Ok(message)
+        });
+        match result {
             Ok(message) => {
-                changed.save(storage)?;
                 self.vault = changed;
                 self.message = message;
                 self.refresh();
                 Ok(true)
+            }
+            Err(cairn_core::Error::Changed(_)) => {
+                self.vault = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+                self.refresh();
+                self.message = CHANGED_ON_DISK.to_string();
+                Ok(false)
             }
             Err(error) => {
                 self.message = error.to_string();
@@ -1247,9 +1249,7 @@ impl App {
         // Keep the selections in range. The selected row of the details
         // pane stays near its place, so that an action on it does not move
         // the selection to the top.
-        let last = self.rows.len().saturating_sub(1);
-        let selected = self.selected().min(last);
-        self.selected[self.tab.index()] = selected;
+        self.selected[self.tab.index()] = clamp_row(self.selected(), self.rows.len());
         self.settle_detail();
     }
 
@@ -1339,7 +1339,7 @@ impl App {
         }
     }
 
-    /// Returns the lines of the preview of a folder: its path and its
+    /// Returns the rows of the details of a folder: its path and its
     /// contents.
     fn folder_detail(&self, path: &str) -> Vec<Row> {
         let mut rows = vec![title(format!("{path}{SEPARATOR}")), heading(String::new())];
@@ -1347,12 +1347,12 @@ impl App {
         rows
     }
 
-    /// Returns the colours and the styles.
+    /// Returns the colors and the styles.
     pub fn theme(&self) -> Theme {
         self.theme
     }
 
-    /// Sets the colours and the styles, from the settings.
+    /// Sets the colors and the styles, from the settings.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
     }
@@ -1633,8 +1633,8 @@ impl App {
 
     /// Returns the rows of the day view: the title of the day, the tasks
     /// that are due, the tasks that were completed on the day, the journal
-    /// note, and the pomodoro sessions. The keys
-    /// for a task work on the task rows.
+    /// note, and the pomodoro sessions. The keys for a task work on the
+    /// task rows.
     fn day_rows(&self, day: Date) -> Vec<Row> {
         let due = self.due_on(day);
         let mut rows = vec![
@@ -1661,8 +1661,9 @@ impl App {
     }
 
     /// Returns the rows of the week view: for each day from Monday to
-    /// Sunday, the title of the day, the tasks that are due, the journal
-    /// note, and the count of the pomodoro sessions.
+    /// Sunday, the title of the day, the tasks that are due, the tasks that
+    /// were completed on the day, the journal note, and the count of the
+    /// pomodoro sessions.
     fn week_rows(&self, day: Date) -> Vec<Row> {
         let Some(monday) = week_start(day) else {
             return Vec::new();
@@ -1706,9 +1707,9 @@ impl App {
         let in_range = |date: Date| date >= first && date <= last;
         let mut days: BTreeMap<Date, Vec<String>> = BTreeMap::new();
         // A day shows how many tasks are due, and not their texts. The day
-        // view has the tasks.
-        // For each day: the number of tasks that are due, the number of
-        // tasks that were completed, and the projects of both.
+        // view has the tasks. The map has three values for each day: the
+        // number of tasks that are due, the number of tasks that were
+        // completed, and the projects of both.
         let mut tasks: BTreeMap<Date, (usize, usize, BTreeSet<&str>)> = BTreeMap::new();
         for (date, entry) in self.vault.agenda(self.today, last) {
             if in_range(date) {
@@ -1810,30 +1811,13 @@ impl App {
     }
 
     fn project_rows(&self) -> Vec<Row> {
-        let next = self.vault.next_actions(self.today);
         self.vault
-            .projects()
+            .project_summaries(self.today)
             .into_iter()
-            .map(|name| {
-                let open = self.project_tasks(name).len();
-                let ready = next
-                    .iter()
-                    .filter(|entry| entry.task.has_project(name))
-                    .count();
-                Row {
-                    text: format!("{PROJECT_PREFIX}{name}  {open} open, {ready} next"),
-                    kind: RowKind::Project(name.to_string()),
-                }
+            .map(|summary| Row {
+                text: format!("{PROJECT_PREFIX}{summary}"),
+                kind: RowKind::Project(summary.name.to_string()),
             })
-            .collect()
-    }
-
-    /// Returns the open tasks in the todo list that have the word `+name`.
-    fn project_tasks(&self, name: &str) -> Vec<Entry<'_>> {
-        self.vault
-            .entries_in(&ListKind::Todo)
-            .into_iter()
-            .filter(|entry| !entry.task.is_completed() && entry.task.has_project(name))
             .collect()
     }
 
@@ -1893,7 +1877,7 @@ impl App {
             title(format!("{PROJECT_PREFIX}{name}")),
             heading(String::new()),
         ];
-        for entry in self.project_tasks(name) {
+        for entry in self.vault.open_in_project(name) {
             rows.push(Row {
                 text: format!(
                     "{}  {}",
@@ -1923,7 +1907,8 @@ impl App {
     fn project_notes(&self, name: &str) -> Vec<&Note> {
         let keys = &self.vault.rules().tags;
         let referred: Vec<&Note> = self
-            .project_tasks(name)
+            .vault
+            .open_in_project(name)
             .iter()
             .filter_map(|entry| entry.task.note_id(keys))
             .filter_map(|id| self.notes.resolve(id))
@@ -2081,6 +2066,13 @@ impl App {
         }
         rows
     }
+}
+
+/// Returns a position that is in a pane with `count` rows. A position after
+/// the last row becomes the last row. Every pane keeps its selection in
+/// range with this function.
+fn clamp_row(index: usize, count: usize) -> usize {
+    index.min(count.saturating_sub(1))
 }
 
 /// Returns true if a note is in the journal folder or below it.
@@ -2503,6 +2495,51 @@ mod tests {
         assert!(!app.clear_filter());
     }
 
+    /// A storage where no note can be read.
+    struct NoNotes(MemoryStorage);
+
+    impl Storage for NoNotes {
+        fn list(&self, dir: &str) -> cairn_core::Result<Vec<cairn_core::storage::DirEntry>> {
+            self.0.list(dir)
+        }
+
+        fn read(&self, path: &str) -> cairn_core::Result<Option<String>> {
+            if path.ends_with(".md") {
+                return Err(cairn_core::Error::Storage(format!("cannot read {path}")));
+            }
+            self.0.read(path)
+        }
+
+        fn write(&mut self, path: &str, contents: &str) -> cairn_core::Result<()> {
+            self.0.write(path, contents)
+        }
+
+        fn remove(&mut self, path: &str) -> cairn_core::Result<()> {
+            self.0.remove(path)
+        }
+    }
+
+    #[test]
+    fn a_reload_that_fails_keeps_the_lists_and_the_rows() {
+        let mut app = app();
+        let before = texts(&app).join("\n");
+        let mut changed = storage();
+        changed.write("todo.txt", "Task from a phone\n").unwrap();
+        let broken = NoNotes(changed);
+
+        assert!(app.reload(&broken).is_err());
+        assert_eq!(texts(&app).join("\n"), before);
+        assert!(app.reload_changed(&broken, true, true).is_err());
+        assert_eq!(texts(&app).join("\n"), before);
+
+        // The rows still belong to the lists in memory. The write check
+        // then stops an action on them.
+        let mut storage = broken.0;
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, CHANGED_ON_DISK);
+        assert_eq!(todo(&storage), "Task from a phone\n");
+    }
+
     #[test]
     fn a_change_from_another_program_stops_the_write() {
         let mut storage = storage();
@@ -2615,7 +2652,7 @@ mod tests {
         app.go_up();
         assert_eq!(app.folder, "");
 
-        // The preview of a folder shows its contents.
+        // The details of a folder show its contents.
         app.move_by(1);
         assert_eq!(
             app.detail(),
@@ -2761,9 +2798,9 @@ mod tests {
         let first = Date::new(2026, 11, 1).unwrap();
         let last = Date::new(2026, 11, 30).unwrap();
         let items = app.month_items(first, last);
-        // A project shows once, and the line has the projects of the tasks
-        // that are due and of the tasks that were completed. A break is not
-        // a pomodoro.
+        // A project shows once, on its own line. The day has the projects
+        // of the tasks that are due and of the tasks that were completed. A
+        // break is not a pomodoro.
         assert_eq!(
             items[&today()],
             vec![
@@ -2813,7 +2850,7 @@ mod tests {
             app.rows()[3].text,
             "  todo:1  x 2026-11-27 Call Bob due:2026-11-27"
         );
-        // The journal note is a row, and the details pane shows the note.
+        // The journal note is a row, and the preview shows the note.
         app.select(5);
         let preview = app.preview().unwrap_or_default();
         assert_eq!(preview.first().map(String::as_str), Some("Friday"));
@@ -3064,8 +3101,7 @@ mod tests {
         assert_eq!(app.focus(), Focus::Parent);
         app.cycle_focus(2);
         assert_eq!(app.focus(), Focus::Preview);
-        // Another note starts at the top of its preview, with the focus
-        // still on the preview.
+        // Another note starts at the top of its preview.
         app.move_by(3);
         assert_eq!(app.preview_scroll(), 3);
         app.set_focus(Focus::List);

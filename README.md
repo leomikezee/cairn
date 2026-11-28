@@ -12,10 +12,10 @@ the vault.
 - Every front end uses the same core library, so the rules are the same
   everywhere.
 
-## Cairn is at the start of development
+## What exists now
 
-The core library and the `cairn` command exist. The full-screen interface,
-sync, and the graphical apps do not exist yet. The
+The core library, the `cairn` command, and the full-screen interface exist.
+Sync and the graphical apps do not exist yet. The
 [roadmap](designs/roadmap.md) lists the phases.
 
 ## Try the command
@@ -32,30 +32,21 @@ The [command reference](docs/command-reference.md) lists every command.
 
 ## What a vault contains
 
-```
-vault/
-  inbox.txt     captures that you have not processed
-  todo.txt      every task that you have processed
-  done.txt      completed tasks
-  pomodoro.txt  the log of your pomodoro work sessions and breaks
-  notes/        notes in Markdown, linked with [[wikilinks]]
-  journal/      one note for each day
-```
-
-Words in a task say what the task belongs to:
+A vault has three todo.txt files, the log of the pomodoro timer, and two
+folders of Markdown notes. A task is one line, and words in the line say
+what the task belongs to:
 
 ```
 Order the tiles +kitchen @computer due:2026-12-05
-Quote for the tiles from Ann +kitchen @waiting
-Learn to sail @someday
 ```
 
-`+kitchen` is a project, and `@computer`, `@waiting`, and `@someday` are
-contexts. You choose the contexts and the tags. Settings list the contexts
-and the tags that hide a task from each view. By default, your next actions
-leave out a task with `@waiting`, `@someday`, or a `t:` date in the future.
+These documents have the details:
 
-Cairn never re-sorts a todo list. The order of the lines is yours.
+- The [vault format](specs/vault-format.md) lists the files and the rules
+  for the todo lists.
+- The [todo file format](specs/todo-format.md) specifies a task line and
+  its words.
+- The [note format](specs/note-format.md) specifies a note.
 
 ## Where things are in this repository
 
@@ -67,6 +58,7 @@ Cairn never re-sorts a todo list. The order of the lines is yours.
 | `designs/` | The architecture, the sync design, and the roadmap |
 | `docs/` | Guides and reference for people who work on Cairn |
 | `skills/cairn/` | A skill that teaches an LLM the vault format and the commands |
+| `scripts/` | The smoke test and the benchmark of the `cairn` command |
 | `AGENTS.md` | Rules for coding agents that work in this repository |
 
 ## Build and test

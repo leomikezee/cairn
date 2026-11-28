@@ -1,12 +1,8 @@
 //! The `cairn task` commands.
 
-use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX, TAG_SEPARATOR};
-use cairn_core::{Entry, Filter, ListKind, Position, Show, Task, TodoFile, Vault};
+use cairn_core::{Entry, Filter, ListKind, Position, Show, TaskRef, TodoFile, Vault, Word};
 
-use crate::app::{
-    fail, join_words, list_name, parse_list, parse_task_ref, print_entries, read_answer, task_ref,
-    CliResult, Ctx,
-};
+use crate::app::{fail, join_words, print_entries, read_answer, task_ref, CliResult, Ctx};
 use crate::cli::TaskCommand;
 
 /// The label for an overdue task in the agenda.
@@ -14,12 +10,13 @@ const OVERDUE_LABEL: &str = "overdue";
 
 pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
+    // The lines about a change. The command prints them after the save, so
+    // that it reports only what is in the files.
+    let mut report: Vec<String> = Vec::new();
     match command {
         TaskCommand::Add { list, top, text } => {
-            let kind = parse_list(&list)?;
-            let position = position(top);
-            vault.add(&kind, &join_words(&text), Some(ctx.today), position)?;
-            print_line(ctx, &vault, &kind, placed_index(&vault, &kind, position))?;
+            let index = vault.add(&list, &join_words(&text), Some(ctx.today), position(top))?;
+            report.extend(task_line(&vault, &list, index));
         }
         TaskCommand::List {
             lists,
@@ -28,9 +25,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             query,
         } => {
             let mut filter = Filter::from_query(&join_words(&query));
-            for name in &lists {
-                filter.lists.push(parse_list(name)?);
-            }
+            filter.lists = lists;
             filter.show = if all {
                 Show::All
             } else if done {
@@ -50,76 +45,55 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             print_entries(ctx.out, &entries)?;
         }
         TaskCommand::Inbox => return process_inbox(vault, ctx),
-        TaskCommand::Done { tasks } => {
-            let mut refs = parse_refs(&tasks)?;
+        TaskCommand::Done { mut tasks } => {
             // Complete the later lines first. A repeating task adds a line
             // after itself, and that new line would shift the lines below.
-            refs.sort_by_key(|(_, index)| std::cmp::Reverse(*index));
-            for (kind, index) in &refs {
-                let before = line_count(&vault, kind);
-                vault.complete(kind, *index, ctx.today)?;
-                write!(ctx.out, "done  ")?;
-                print_line(ctx, &vault, kind, *index)?;
-                if line_count(&vault, kind) > before {
-                    write!(ctx.out, "next  ")?;
-                    print_line(ctx, &vault, kind, *index + 1)?;
-                }
+            tasks.sort_by_key(|task| std::cmp::Reverse(task.index));
+            for TaskRef { list, index } in tasks {
+                let next = vault.complete(&list, index, ctx.today)?;
+                let done = task_line(&vault, &list, index);
+                report.extend(done.map(|line| format!("done  {line}")));
+                let next = next.and_then(|next| task_line(&vault, &list, next));
+                report.extend(next.map(|line| format!("next  {line}")));
             }
         }
         TaskCommand::Reopen { task } => {
-            let (kind, index) = parse_task_ref(&task)?;
-            vault.uncomplete(&kind, index)?;
-            print_line(ctx, &vault, &kind, index)?;
+            vault.uncomplete(&task.list, task.index)?;
+            report.extend(task_line(&vault, &task.list, task.index));
         }
         TaskCommand::Move { task, list, top } => {
-            let (from, index) = parse_task_ref(&task)?;
-            let to = parse_list(&list)?;
-            let position = position(top);
-            vault.move_to(&from, index, &to, position)?;
-            print_line(ctx, &vault, &to, placed_index(&vault, &to, position))?;
+            let placed = vault.move_to(&task.list, task.index, &list, position(top))?;
+            report.extend(task_line(&vault, &list, placed));
         }
         TaskCommand::Tag { task, words } => {
-            let (kind, index) = parse_task_ref(&task)?;
-            vault.edit(&kind, index, |task| {
-                words.iter().try_for_each(|word| add_word(task, word))
+            vault.edit(&task.list, task.index, |task| {
+                words.iter().try_for_each(|word| task.apply_word(word))
             })?;
-            print_line(ctx, &vault, &kind, index)?;
+            report.extend(task_line(&vault, &task.list, task.index));
         }
         TaskCommand::Untag { task, words } => {
-            let (kind, index) = parse_task_ref(&task)?;
-            vault.edit(&kind, index, |task| {
-                words.iter().try_for_each(|word| remove_word(task, word))
+            vault.edit(&task.list, task.index, |task| {
+                words.iter().try_for_each(|word| task.strip_word(word))
             })?;
-            print_line(ctx, &vault, &kind, index)?;
+            report.extend(task_line(&vault, &task.list, task.index));
         }
         TaskCommand::Reorder { task, line } => {
-            let (kind, index) = parse_task_ref(&task)?;
-            if line == 0 {
-                return fail("line numbers start at 1");
-            }
-            vault.reorder(&kind, index, line - 1)?;
-            print_line(ctx, &vault, &kind, line - 1)?;
+            // The grammar refuses the line 0, so the subtraction is safe.
+            let to = line.get() - 1;
+            vault.reorder(&task.list, task.index, to)?;
+            report.extend(task_line(&vault, &task.list, to));
         }
         TaskCommand::Edit { task, text } => {
-            let (kind, index) = parse_task_ref(&task)?;
-            let replacement = Task::new(&join_words(&text))?;
-            if replacement.is_blank() {
-                return fail("a task needs some text");
-            }
-            vault.edit(&kind, index, |task| {
-                *task = replacement;
-                Ok(())
-            })?;
-            print_line(ctx, &vault, &kind, index)?;
+            vault.replace(&task.list, task.index, &join_words(&text))?;
+            report.extend(task_line(&vault, &task.list, task.index));
         }
         TaskCommand::Rm { task } => {
-            let (kind, index) = parse_task_ref(&task)?;
-            let removed = vault.remove(&kind, index)?;
-            writeln!(ctx.out, "removed  {removed}")?;
+            let removed = vault.remove(&task.list, task.index)?;
+            report.push(format!("removed  {removed}"));
         }
         TaskCommand::Archive => {
             let count = vault.archive();
-            writeln!(ctx.out, "archived {count} completed tasks")?;
+            report.push(format!("archived {count} completed tasks"));
         }
         TaskCommand::Agenda { days } => {
             let Some(until) = ctx.today.add_days(i64::from(days)) else {
@@ -137,30 +111,26 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         }
         TaskCommand::Review => review(&vault, ctx)?,
         TaskCommand::Import { file, list } => {
-            let kind = parse_list(&list)?;
             let text = std::fs::read_to_string(&file)?;
             let mut count = 0;
             for task in TodoFile::parse(&text).tasks() {
                 if !task.is_blank() {
-                    vault.add(&kind, &task.to_string(), None, Position::Bottom)?;
+                    vault.add(&list, &task.to_string(), None, Position::Bottom)?;
                     count += 1;
                 }
             }
-            writeln!(ctx.out, "imported {count} tasks into {}", list_name(&kind))?;
+            report.push(format!("imported {count} tasks into {list}"));
         }
         TaskCommand::Projects => {
-            let next = vault.next_actions(ctx.today);
-            for name in vault.projects() {
-                let open = open_in_project(&vault, name).len();
-                let ready = next
-                    .iter()
-                    .filter(|entry| entry.task.has_project(name))
-                    .count();
-                writeln!(ctx.out, "{name}  {open} open, {ready} next")?;
+            for summary in vault.project_summaries(ctx.today) {
+                writeln!(ctx.out, "{summary}")?;
             }
         }
     }
     vault.save(&mut ctx.storage)?;
+    for line in report {
+        writeln!(ctx.out, "{line}")?;
+    }
     Ok(())
 }
 
@@ -172,76 +142,11 @@ fn position(top: bool) -> Position {
     }
 }
 
-/// Returns the index of a task that was put at a position of a list.
-fn placed_index(vault: &Vault, kind: &ListKind, position: Position) -> usize {
-    match position {
-        Position::Top => 0,
-        Position::Bottom => line_count(vault, kind).saturating_sub(1),
-    }
-}
-
-fn parse_refs(tasks: &[String]) -> CliResult<Vec<(ListKind, usize)>> {
-    tasks.iter().map(|task| parse_task_ref(task)).collect()
-}
-
-fn line_count(vault: &Vault, kind: &ListKind) -> usize {
-    vault.list(kind).file().len()
-}
-
-/// Returns the open tasks of a list.
-fn open_tasks<'a>(vault: &'a Vault, kind: &ListKind) -> Vec<Entry<'a>> {
-    vault
-        .entries_in(kind)
-        .into_iter()
-        .filter(|entry| !entry.task.is_completed())
-        .collect()
-}
-
-/// Returns the open tasks in the todo list that have the word `+name`.
-fn open_in_project<'a>(vault: &'a Vault, name: &str) -> Vec<Entry<'a>> {
-    open_tasks(vault, &ListKind::Todo)
-        .into_iter()
-        .filter(|entry| entry.task.has_project(name))
-        .collect()
-}
-
-/// Returns true if a word is a `+project` or an `@context`.
-fn is_project_or_context(word: &str) -> bool {
-    word.starts_with([PROJECT_PREFIX, CONTEXT_PREFIX])
-}
-
-/// Adds a word to a task. A `+project` or an `@context` goes at the end of
-/// the task. A `key:value` word sets the tag `key`, and replaces its value
-/// if the task already has the tag.
-pub fn add_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
-    if is_project_or_context(word) {
-        return task.add_word(word);
-    }
-    match word.split_once(TAG_SEPARATOR) {
-        Some((key, value)) => task.set_tag(key, Some(value)),
-        None => Err(cairn_core::Error::Invalid(format!(
-            "{word:?} is not a +project, an @context, or a key:value tag"
-        ))),
-    }
-}
-
-/// Removes a word from a task. For a tag, `word` is the key, with or
-/// without a value.
-pub fn remove_word(task: &mut Task, word: &str) -> cairn_core::Result<()> {
-    if is_project_or_context(word) {
-        task.remove_word(word);
-        return Ok(());
-    }
-    let key = word.split_once(TAG_SEPARATOR).map_or(word, |(key, _)| key);
-    task.set_tag(key, None)
-}
-
-/// Prints the reference and the text of one line.
-fn print_line(ctx: &mut Ctx<'_>, vault: &Vault, kind: &ListKind, index: usize) -> CliResult<()> {
-    if let Some(task) = vault.list(kind).file().get(index) {
-        writeln!(ctx.out, "{}  {task}", task_ref(kind, index))?;
-    }
-    Ok(())
+/// Returns the reference and the text of one line. Returns `None` if the
+/// list has no such line.
+fn task_line(vault: &Vault, kind: &ListKind, index: usize) -> Option<String> {
+    let task = vault.list(kind).file().get(index)?;
+    Some(format!("{}  {task}", task_ref(kind, index)))
 }
 
 /// The answers that `cairn task inbox` accepts for a capture.
@@ -273,6 +178,12 @@ impl InboxAnswer {
             _ => None,
         }
     }
+}
+
+/// Returns true if a word is a `+project` or an `@context`. A `+` or an `@`
+/// alone is neither.
+fn is_project_or_context(word: &str) -> bool {
+    Word::parse(word).is_project_or_context()
 }
 
 /// Shows each capture in the inbox and asks where it goes. The answer `t`
@@ -311,7 +222,7 @@ fn process_inbox(mut vault: Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
             InboxAnswer::Todo => to_todo(&mut vault, index)?,
             InboxAnswer::Words(words) => {
                 vault.edit(&inbox, index, |task| {
-                    words.iter().try_for_each(|word| add_word(task, word))
+                    words.iter().try_for_each(|word| task.apply_word(word))
                 })?;
                 to_todo(&mut vault, index)?;
             }
@@ -324,7 +235,7 @@ fn process_inbox(mut vault: Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
         vault.save(&mut ctx.storage)?;
     }
     vault.save(&mut ctx.storage)?;
-    let left = open_tasks(&vault, &inbox).len();
+    let left = vault.open_in(&inbox).len();
     writeln!(ctx.out, "{left} left in the inbox")?;
     Ok(())
 }
@@ -673,5 +584,33 @@ mod tests {
             file(dir, "inbox.txt"),
             "(A) 2025-01-01 Old task\nx 2025-02-02 Old done\n"
         );
+    }
+
+    #[test]
+    fn a_new_task_does_not_go_to_the_archive() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        let source = tempfile::tempdir().unwrap();
+        let path = source.path().join("old.txt");
+        std::fs::write(&path, "Old task\n").unwrap();
+        let path = path.to_str().unwrap();
+
+        // The grammar refuses the list, so its error has the reason after
+        // the name of the option.
+        let error = cairn(dir, &["task", "add", "-l", "done", "Buy milk"], "").unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains(
+                "a new task goes to inbox or todo, not to done. \
+                 `cairn task archive` moves the completed tasks to done."
+            ),
+            "{message}"
+        );
+        assert!(cairn(dir, &["task", "import", path, "-l", "done"], "").is_err());
+        assert!(!dir.join("done.txt").exists());
+        // The todo list still takes both.
+        cairn(dir, &["task", "add", "-l", "todo", "Buy milk"], "").unwrap();
+        cairn(dir, &["task", "import", path, "-l", "todo"], "").unwrap();
+        assert_eq!(file(dir, "todo.txt"), "2026-11-27 Buy milk\nOld task\n");
     }
 }

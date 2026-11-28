@@ -1,8 +1,9 @@
 # Note format
 
 A note is a Markdown file in `notes/` or `journal/`. Cairn writes a note
-file only when you create or edit that note. You can use the same files in
-any Markdown editor, including Obsidian.
+file only when you create or import that note. Your editor writes every
+later change. You can use the same files in any Markdown editor, including
+Obsidian.
 
 ## File names
 
@@ -90,6 +91,11 @@ order:
 
 The first match is the target. A wikilink with no match is a broken link. A
 broken link is valid.
+
+A title can contain a `#`, as in "Part #1". Cairn therefore compares the
+whole text first. If the whole text matches no note, Cairn takes the
+longest text before a `#` that matches a note, and ignores the rest as a
+heading.
 
 A wikilink in a code span or in a code block is not a link.
 

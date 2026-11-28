@@ -46,7 +46,8 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// Returns the name of the phase in a stored timer and in messages.
+    /// Returns the name of the phase in a stored timer, in the log, and in
+    /// messages.
     pub fn name(&self) -> &'static str {
         match self {
             Phase::Work => "work",
@@ -102,7 +103,8 @@ impl Lengths {
     }
 
     /// Returns the kind of break that follows the work sessions of today.
-    /// `completed_today` is the number of sessions in the log for today.
+    /// `completed_today` is the number of work sessions in the log for
+    /// today.
     pub fn next_break(&self, completed_today: usize) -> Phase {
         let every = self.long_break_every as usize;
         if every > 0 && completed_today > 0 && completed_today.is_multiple_of(every) {
@@ -222,8 +224,8 @@ impl Timer {
         }
     }
 
-    /// Returns the text that a front end stores for the timer: one
-    /// `key=value` line for each field.
+    /// Returns the text that a front end stores for the timer. The text has
+    /// one `key=value` line for each field.
     pub fn to_text(&self) -> String {
         let mut text = String::new();
         let mut line = |key: &str, value: &str| {
@@ -281,8 +283,9 @@ fn stored_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .map(|(_, value)| value)
 }
 
-/// One finished phase: a line of the log. A work session has the text of
-/// its task. A break has the tag `phase:` with the name of the break.
+/// One finished phase. A session is one line of the log. A work session has
+/// the text of its task. A break has the tag `phase:` with the name of the
+/// break.
 ///
 /// ```text
 /// 2026-11-27 10:30 25m Order the tiles +kitchen
@@ -290,14 +293,13 @@ fn stored_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
-    /// Work, a short break, or a long break.
     pub phase: Phase,
     /// The start of the session in the time zone of the user.
     pub start: LocalTime,
     /// The length of the session in minutes.
     pub minutes: u32,
-    /// The text of the task of a work session. Empty for a break, and for a
-    /// work session that had no task.
+    /// The text of the task of a work session. The text is empty for a
+    /// break and for a work session that had no task.
     pub task: String,
 }
 
@@ -350,7 +352,7 @@ pub fn read_log<S: Storage + ?Sized>(storage: &S) -> Result<Vec<Session>> {
 }
 
 /// Adds a session at the end of the log. Keeps every line that the log
-/// already has, also a line in another form.
+/// already has, including a line in another form.
 pub fn append_session<S: Storage + ?Sized>(storage: &mut S, session: &Session) -> Result<()> {
     let mut text = storage.read(LOG_FILE)?.unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {

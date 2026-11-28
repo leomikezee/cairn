@@ -1,8 +1,7 @@
 //! The task filter. Every front end shows the same lists, so the rules that
 //! decide which tasks match `@home +kitchen` are in this module.
 
-use crate::date::Date;
-use crate::task::{TagKeys, CONTEXT_PREFIX, PROJECT_PREFIX};
+use crate::task::{TagKeys, Word};
 use crate::vault::{Entry, ListKind};
 
 /// Selects open tasks, completed tasks, or both.
@@ -29,10 +28,6 @@ pub struct Filter {
     pub words: Vec<String>,
     pub priority: Option<char>,
     pub show: Show,
-    /// The task has none of these contexts.
-    pub without_contexts: Vec<String>,
-    /// The task has a due date on or before this date.
-    pub due_by: Option<Date>,
 }
 
 impl Filter {
@@ -42,21 +37,17 @@ impl Filter {
     pub fn from_query(query: &str) -> Filter {
         let mut filter = Filter::default();
         for word in query.split_whitespace() {
-            let context = word.strip_prefix(CONTEXT_PREFIX);
-            let project = word.strip_prefix(PROJECT_PREFIX);
-            if let Some(context) = context.filter(|name| !name.is_empty()) {
-                filter.contexts.push(context.to_string());
-            } else if let Some(project) = project.filter(|name| !name.is_empty()) {
-                filter.projects.push(project.to_string());
-            } else {
-                filter.words.push(word.to_string());
+            match Word::parse(word) {
+                Word::Context(name) => filter.contexts.push(name.to_string()),
+                Word::Project(name) => filter.projects.push(name.to_string()),
+                Word::Tag(..) | Word::Plain(_) => filter.words.push(word.to_string()),
             }
         }
         filter
     }
 
     /// Returns true if the task meets every condition. `keys` holds the keys
-    /// of the due tag and the priority tag.
+    /// of the priority tag.
     pub fn matches(&self, entry: &Entry<'_>, keys: &TagKeys) -> bool {
         let task = entry.task;
         if !self.lists.is_empty() && !self.lists.contains(entry.list) {
@@ -89,18 +80,6 @@ impl Filter {
                 return false;
             }
         }
-        if self
-            .without_contexts
-            .iter()
-            .any(|context| task.has_context(context))
-        {
-            return false;
-        }
-        if let Some(day) = self.due_by {
-            if !task.due(keys).is_some_and(|date| date <= day) {
-                return false;
-            }
-        }
         true
     }
 }
@@ -110,10 +89,6 @@ mod tests {
     use super::*;
     use crate::storage::MemoryStorage;
     use crate::vault::Vault;
-
-    fn d(text: &str) -> Date {
-        Date::parse(text).unwrap()
-    }
 
     fn vault() -> Vault {
         Vault::load(&MemoryStorage::with_files(&[
@@ -205,30 +180,5 @@ mod tests {
             ..Filter::default()
         };
         assert_eq!(found(&all).len(), 8);
-    }
-
-    #[test]
-    fn filters_out_tasks_with_a_context() {
-        let not_waiting = Filter {
-            without_contexts: vec!["waiting".to_string()],
-            ..Filter::from_query("+kitchen")
-        };
-        assert_eq!(
-            found(&not_waiting),
-            vec![
-                "Buy grout +kitchen @errands",
-                "Measure the wall +kitchen @home",
-                "Order TILES +kitchen @computer @home due:2026-12-05",
-            ]
-        );
-    }
-
-    #[test]
-    fn filters_by_due_date() {
-        let due = Filter {
-            due_by: Some(d("2026-11-30")),
-            ..Filter::default()
-        };
-        assert_eq!(found(&due), vec!["(A) Call Bob @phone due:2026-11-28"]);
     }
 }

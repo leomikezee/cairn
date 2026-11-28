@@ -1,9 +1,10 @@
 //! The layout and the drawing of the full-screen interface.
 //!
-//! The layout is a function of the size of the terminal. The drawing and the
-//! mouse use the same function, so a click always lands on the thing that
-//! the screen shows at that place.
+//! The layout is a function of the size of the terminal and of the state.
+//! The drawing and the mouse use the same function, so a click always lands
+//! on the thing that the screen shows at that place.
 
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
@@ -17,14 +18,15 @@ use ratatui::Frame;
 use std::collections::BTreeMap;
 
 use cairn_core::storage::SEPARATOR;
-use cairn_core::{Date, ListKind};
+use cairn_core::Date;
 
 use crate::app::task_ref;
 
 use super::calendar::{
     Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER, WEEKDAY_LABELS,
 };
-use super::state::{AgendaView, App, Divider, Focus, Mode, RowKind, Splits, Tab};
+use super::keys::{hints, Hint};
+use super::state::{AgendaView, App, Divider, Focus, Mode, Splits, Tab};
 use super::theme::Theme;
 
 /// The details pane appears from this width of the terminal.
@@ -38,21 +40,13 @@ const CELL_GAP: &str = " ";
 /// names start below the numbers of the days, which are 2 columns inside
 /// the border of a day.
 const WEEKDAY_INDENT: &str = "  ";
-/// The character after a day of the month grid that has a due task, a
-/// note, or a pomodoro session.
+/// The character after a day of the month grid that has a task that is
+/// due, a completed task, a journal note, or a pomodoro work session.
 const DAY_MARK: &str = "•";
 /// The character after a day of the month grid that has nothing.
 const NO_MARK: &str = " ";
 /// The text before the selected row of the list.
 const SELECTED_MARK: &str = "> ";
-/// The character between the two keys of one entry of the bottom rows, as
-/// in `t/T`.
-const KEY_SEPARATOR: char = '/';
-/// The names of the keys in the bottom rows that are not one character.
-pub const KEY_ENTER: &str = "Enter";
-pub const KEY_TAB: &str = "Tab";
-pub const KEY_ESC: &str = "Esc";
-pub const KEY_BACKSPACE: &str = "Bksp";
 /// The text between two keys in the bottom rows.
 const KEY_GAP: &str = "  ";
 /// The text before the first key of a bottom row.
@@ -134,7 +128,7 @@ impl Areas {
     }
 
     fn build(screen: Rect, app: Option<&App>) -> Areas {
-        let key_rows = app.map_or(0, |app| key_lines(app, screen.width).len());
+        let key_rows = app.map_or(0, |app| key_rows(app, screen.width).len());
         let status_rows = u16::try_from(key_rows)
             .unwrap_or(u16::MAX)
             .saturating_add(1);
@@ -328,34 +322,41 @@ impl Areas {
     /// column.
     pub fn parent_row_at(&self, column: u16, row: u16, app: &App, count: usize) -> Option<usize> {
         let area = self.parent?;
-        if !contains(area, column, row) {
-            return None;
-        }
-        let index = parent_offset(app, area.height) + usize::from(row - area.y);
-        (index < count).then_some(index)
+        row_in(area, column, row, parent_offset(app, area.height), count)
     }
 
     /// Returns the position of the row of the details pane at a place of the
     /// screen. `count` is the number of rows of the details.
     pub fn detail_row_at(&self, column: u16, row: u16, app: &App, count: usize) -> Option<usize> {
         let area = self.detail?;
-        if !contains(area, column, row) {
-            return None;
-        }
-        let index = detail_offset(app, area.height) + usize::from(row - area.y);
-        (index < count).then_some(index)
+        row_in(area, column, row, detail_offset(app, area.height), count)
     }
 
     /// Returns the position of the row of the list at a place of the screen.
     /// `offset` is the position of the first row that the list shows, and
     /// `count` is the number of rows of the list.
     pub fn row_at(&self, column: u16, row: u16, offset: usize, count: usize) -> Option<usize> {
-        if !contains(self.list, column, row) {
-            return None;
-        }
-        let index = offset + usize::from(row - self.list.y);
-        (index < count).then_some(index)
+        row_in(self.list, column, row, offset, count)
     }
+}
+
+/// Returns the position of the row of a pane at a place of the screen.
+/// `offset` is the position of the first row that the pane shows, and
+/// `count` is the number of rows of the pane. Returns `None` for a place
+/// outside the pane and for a place below the last row.
+fn row_in(area: Rect, column: u16, row: u16, offset: usize, count: usize) -> Option<usize> {
+    if !contains(area, column, row) {
+        return None;
+    }
+    let index = offset + usize::from(row - area.y);
+    (index < count).then_some(index)
+}
+
+/// Returns the position of the first row that a pane with `height` rows
+/// shows, so that the row at `selected` is in view. The pane scrolls only
+/// as far as it must.
+fn offset_for(selected: usize, height: u16) -> usize {
+    (selected + 1).saturating_sub(usize::from(height))
 }
 
 /// Returns the part of a frame inside its border.
@@ -397,8 +398,9 @@ pub fn view_label(view: AgendaView) -> String {
     format!(" {} ", view.title())
 }
 
-/// Returns the number of columns of a text. The labels of the tabs have
-/// only ASCII characters, so each character takes one column.
+/// Returns the number of columns of a text. The labels of the tabs, of the
+/// views, and of the input line have only ASCII characters, so each
+/// character takes one column.
 fn width(text: &str) -> u16 {
     u16::try_from(text.chars().count()).unwrap_or(u16::MAX)
 }
@@ -423,10 +425,9 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
         .collect();
     frame.render_widget(Paragraph::new(Line::from(labels)), areas.tabs);
 
-    // Each pane has a border with a title, so that the panes are easy to
-    // tell apart.
-    // The frame of the pane that has the focus stands out, and the other
-    // frames are dim.
+    // Each pane has a border with a title, so that a person can tell the
+    // panes apart. The frame of the pane that has the focus stands out, and
+    // the other frames are dim.
     let frame_style = |focus: Focus| theme.border(app.focus() == focus);
     let list_frame = Block::bordered()
         .title(list_title(app))
@@ -586,7 +587,7 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
 /// list shows no note.
 ///
 /// - If the config file names a program for the preview, the lines are
-///   what the program printed, with its colours.
+///   what the program printed, with its colors.
 /// - Without a program, the lines are the built-in preview: the title, the
 ///   type, and the tags of the note, and then its text as it is in the
 ///   file.
@@ -619,7 +620,7 @@ fn preview_lines(app: &App) -> Option<Vec<Line<'static>>> {
 }
 
 /// Returns the number of rows that some lines take in a pane of a width,
-/// when a long line goes on in the next row. The number is an estimate: a
+/// when a long line goes on in the next row. The number is an estimate. A
 /// line that breaks between two words can take one row more.
 fn wrapped_rows(lines: &[Line], width: u16) -> usize {
     let width = usize::from(width.max(1));
@@ -673,7 +674,7 @@ pub fn parent_offset(app: &App, height: u16) -> usize {
     } else {
         app.parent_selected().unwrap_or(0)
     };
-    (marked + 1).saturating_sub(usize::from(height))
+    offset_for(marked, height)
 }
 
 /// Draws the month grid in a part of the screen. A part that is large
@@ -881,7 +882,7 @@ pub fn detail_offset(app: &App, height: u16) -> usize {
     if app.focus() != Focus::Detail {
         return 0;
     }
-    (app.detail_selected() + 1).saturating_sub(usize::from(height))
+    offset_for(app.detail_selected(), height)
 }
 
 /// Returns the title of the frame of the list: the name of the tab and the
@@ -916,153 +917,39 @@ fn detail_title(app: &App) -> &'static str {
     }
 }
 
-/// Returns each key that can do something now, with a word for its action.
-/// The keys depend on the tab, on the view, on the pane that has the focus,
-/// on the selected row, and on the open question. A key that would do
-/// nothing is not in the list.
-///
-/// One function builds the list for every pane, so a key has the same
-/// words and the same place in the list in every pane where it does the
-/// same thing.
-fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
-    match app.mode() {
-        Mode::Input { .. } => return vec![("Enter", "accept"), ("Esc", "cancel")],
-        Mode::ConfirmDelete(..) => return vec![("y", "delete"), ("another key", "cancel")],
-        Mode::Normal => {}
-    }
-    let tab = app.tab();
-    let focus = app.focus();
-    let in_list = focus == Focus::List;
-    // A grid of days is the list pane of the month view and the year view.
-    let grid = app.grid_day().is_some() && in_list;
-    let selected = app.current().map(|row| row.kind);
-    let folder = matches!(selected, Some(RowKind::Folder(_)));
-    let task = match selected {
-        Some(RowKind::Task(kind, _)) => Some(kind),
-        _ => None,
-    };
-    let more_panes = app.panes().len() > 1;
-    let mut keys = vec![("Tab/1-6", "tab")];
-
-    // The keys that move the selection, or scroll a pane without rows.
-    if focus == Focus::Preview {
-        keys.push(("j/k", "scroll"));
-    } else if grid {
-        keys.extend([("h/l", "day"), ("j/k", "week")]);
-    } else if !in_list || app.rows().len() > 1 {
-        keys.push(("j/k", "move"));
-    }
-
-    // Enter, which goes into the thing under the selection.
-    match focus {
-        Focus::List if grid && app.agenda_view() == Some(AgendaView::Year) => {
-            keys.push(("Enter", "month"));
-        }
-        Focus::List if grid => keys.push(("Enter", "day")),
-        Focus::List if folder && app.browser() => keys.push(("l/Enter", "open folder")),
-        Focus::List | Focus::Preview if more_panes => keys.push(("Enter", "next pane")),
-        Focus::Parent => keys.push(("l/Enter", "open")),
-        Focus::Detail
-            if matches!(
-                selected,
-                Some(RowKind::Note(_) | RowKind::Folder(_) | RowKind::Project(_))
-            ) =>
-        {
-            keys.push(("Enter", "go to"));
-        }
-        _ => {}
-    }
-    if in_list && app.browser() && !app.folder().is_empty() {
-        keys.push(("h/Bksp", "folder above"));
-    }
-
-    // The keys that go round the panes.
-    if more_panes {
-        keys.push(("o/O", "pane"));
-    }
-
-    // The keys of the views of the Agenda tab.
-    if let Some(view) = app.agenda_view() {
-        keys.push(("v/V", "view"));
-        // The two keys go one step earlier and later. The word is the
-        // size of the step, which is the unit of the view.
-        let step = match view {
-            AgendaView::Schedule => None,
-            AgendaView::Day => Some("day"),
-            AgendaView::Week => Some("week"),
-            AgendaView::Month => Some("month"),
-            AgendaView::Year => Some("year"),
-        };
-        if let Some(step) = step {
-            keys.extend([("[/]", step), (".", "today")]);
-        }
-    }
-
-    // The keys for the selected task.
-    keys.push(("a", "add"));
-    if let Some(list) = task {
-        keys.extend([
-            ("e", "edit"),
-            // The capital letter undoes the small letter: T removes words,
-            // and X opens a completed task again.
-            ("t/T", "tag"),
-            ("x/X", "done"),
-            ("d", "delete"),
-        ]);
-        if in_list && matches!(tab, Tab::Inbox | Tab::Next) && app.rows().len() > 1 {
-            keys.push(("J/K", "move task"));
-        }
-        if list == ListKind::Inbox {
-            keys.push(("m", "to todo"));
-        }
-    }
-
-    keys.extend([
-        // p starts the timer and P stops it.
-        ("p/P", "timer"),
-        ("b", "break"),
-        ("/", "filter"),
-        ("r", "reload"),
-    ]);
-    if !app.filter().is_empty() {
-        keys.push(("Esc", "clear filter"));
-    }
-    keys.push(("q", "quit"));
-    keys
-}
-
 /// Returns the lines of keys for the bottom rows, for a screen of a width.
 /// A key and its action stay on one line. The lines stop at a largest
-/// number, so that the keys cannot take the whole screen.
+/// number, so that the keys cannot take the whole screen. The tests read
+/// the bottom rows as text with this function.
+#[cfg(test)]
 pub fn key_lines(app: &App, width: u16) -> Vec<String> {
     key_rows(app, width)
         .iter()
         .map(|row| {
             let items: Vec<String> = row
                 .iter()
-                .map(|(key, action)| format!("{key} {action}"))
+                .map(|hint| format!("{} {}", hint.keys_text(), hint.action))
                 .collect();
             format!("{KEY_INDENT}{}", items.join(KEY_GAP))
         })
         .collect()
 }
 
-/// Returns the keys of each bottom row, for a screen of a width.
-fn key_rows(app: &App, width: u16) -> Vec<Vec<(&'static str, &'static str)>> {
+/// Returns the entries of each bottom row, for a screen of a width.
+fn key_rows(app: &App, width: u16) -> Vec<Vec<Hint>> {
     let width = usize::from(width);
-    let mut rows: Vec<Vec<(&'static str, &'static str)>> = Vec::new();
+    let mut rows: Vec<Vec<Hint>> = Vec::new();
     // The number of columns that the last row has in use.
     let mut used = 0;
-    for (key, action) in keys(app) {
-        // A key, a space, and its action.
-        let item = key.chars().count() + 1 + action.chars().count();
+    for hint in hints(app) {
+        let item = hint.width();
         match rows.last_mut() {
             Some(row) if used + KEY_GAP.len() + item <= width => {
-                row.push((key, action));
+                row.push(hint);
                 used += KEY_GAP.len() + item;
             }
             _ => {
-                rows.push(vec![(key, action)]);
+                rows.push(vec![hint]);
                 used = KEY_INDENT.len() + item;
             }
         }
@@ -1071,13 +958,14 @@ fn key_rows(app: &App, width: u16) -> Vec<Vec<(&'static str, &'static str)>> {
     rows
 }
 
-/// Returns the key of the bottom rows at a place of the screen, such as
-/// `x` or `Enter`. A click on a key does what the key does.
+/// Returns the key of the bottom rows at a place of the screen. A click on
+/// a key does what the key does.
 ///
 /// An entry of the bottom rows can have two keys, as in `t/T tag`. A place
 /// on one of the two keys gives that key. A place on the word for the
-/// action gives the first key.
-pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<&'static str> {
+/// action gives the first key. A place on a text that is not one key, such
+/// as `1-6`, gives no key.
+pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyCode> {
     let status = areas.status;
     if !contains(status, column, row) {
         return None;
@@ -1087,42 +975,20 @@ pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<&'stati
     let rows = key_rows(app, status.width);
     let column = usize::from(column);
     let mut start = usize::from(status.x) + KEY_INDENT.len();
-    for (key, action) in rows.get(line)? {
-        // A key, a space, and its action.
-        let end = start + key.chars().count() + 1 + action.chars().count();
+    for hint in rows.get(line)? {
+        let end = start + hint.width();
         if (start..end).contains(&column) {
-            return Some(key_part(key, column - start));
+            return hint.code_at(column - start);
         }
         start = end + KEY_GAP.len();
     }
     None
 }
 
-/// Returns the key at a column of the keys of one entry, such as `T` for
-/// column 2 of `t/T`. Returns the first key for a column on the separator
-/// or after the keys.
-fn key_part(keys: &'static str, column: usize) -> &'static str {
-    // One character is one key, also when it is the separator itself: the
-    // key for the filter is `/`.
-    if keys.chars().count() == 1 {
-        return keys;
-    }
-    let mut start = 0;
-    for part in keys.split(KEY_SEPARATOR) {
-        let end = start + part.chars().count();
-        if (start..end).contains(&column) {
-            return part;
-        }
-        // The separator takes one column.
-        start = end + 1;
-    }
-    keys.split(KEY_SEPARATOR).next().unwrap_or(keys)
-}
-
 /// Draws the bottom rows. The first row has the timer, the filter, and the
 /// message about the last action, or the input line, or the question
-/// before a task is deleted. The rows below it have every key that works
-/// now.
+/// before the interface deletes a task. The rows below it have every key
+/// that works now.
 fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
     let theme = app.theme();
     let dim = Theme::dim();
@@ -1132,12 +998,12 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
         .into_iter()
         .map(|row| {
             let mut spans = vec![Span::raw(KEY_INDENT)];
-            for (position, (key, action)) in row.into_iter().enumerate() {
+            for (position, hint) in row.into_iter().enumerate() {
                 if position > 0 {
                     spans.push(Span::raw(KEY_GAP));
                 }
-                spans.push(Span::styled(key, theme.key()));
-                spans.push(Span::styled(format!(" {action}"), dim));
+                spans.push(Span::styled(hint.keys_text(), theme.key()));
+                spans.push(Span::styled(format!(" {}", hint.action), dim));
             }
             Line::from(spans)
         })
@@ -1168,14 +1034,14 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
             frame.render_widget(Paragraph::new(question), first);
         }
         Mode::Normal => {
-            // The timer has the colour of its phase.
+            // The timer has the color of its phase.
             let mut spans = vec![Span::raw(KEY_INDENT)];
             spans.push(match timer {
                 Some(text) => Span::styled(text.to_string(), theme.timer(text)),
                 None => Span::styled(NO_TIMER, dim),
             });
             if !app.filter().is_empty() {
-                // The filter has no colour of its own, so it is bold.
+                // The filter has no color of its own, so it is bold.
                 spans.push(Span::styled(
                     format!("   filter: {}", app.filter()),
                     Theme::bold(),
@@ -1335,28 +1201,50 @@ mod tests {
         };
         // A place on a key, on the space after it, and on the word for its
         // action gives the key.
-        assert_eq!(at("a add", 0), Some("a"));
-        assert_eq!(at("a add", 1), Some("a"));
-        assert_eq!(at("a add", 4), Some("a"));
-        assert_eq!(at("Enter next pane", 2), Some(KEY_ENTER));
+        let key = |character| Some(KeyCode::Char(character));
+        assert_eq!(at("a add", 0), key('a'));
+        assert_eq!(at("a add", 1), key('a'));
+        assert_eq!(at("a add", 4), key('a'));
+        assert_eq!(at("Enter next pane", 2), Some(KeyCode::Enter));
         // An entry with two keys gives the key under the mouse. The
         // separator and the word give the first key.
-        assert_eq!(at("t/T tag", 0), Some("t"));
-        assert_eq!(at("t/T tag", 2), Some("T"));
-        assert_eq!(at("t/T tag", 1), Some("t"));
-        assert_eq!(at("t/T tag", 5), Some("t"));
-        assert_eq!(at("x/X done", 2), Some("X"));
-        assert_eq!(at("Tab/1-6 tab", 1), Some(KEY_TAB));
-        assert_eq!(at("Tab/1-6 tab", 5), Some("1-6"));
+        assert_eq!(at("t/T tag", 0), key('t'));
+        assert_eq!(at("t/T tag", 2), key('T'));
+        assert_eq!(at("t/T tag", 1), key('t'));
+        assert_eq!(at("t/T tag", 5), key('t'));
+        assert_eq!(at("x/X done", 2), key('X'));
+        assert_eq!(at("Tab/1-6 tab", 1), Some(KeyCode::Tab));
+        // A range of numbers is not one key.
+        assert_eq!(at("Tab/1-6 tab", 5), None);
         // The key for the filter is the character that separates two keys.
-        assert_eq!(at("/ filter", 0), Some("/"));
-        assert_eq!(at("/ filter", 3), Some("/"));
+        assert_eq!(at("/ filter", 0), key('/'));
+        assert_eq!(at("/ filter", 3), key('/'));
         // The gap between two entries, the row with the timer, and a place
         // above the bottom rows give no key.
         let gap = line.find("a add").unwrap() - 1;
         assert_eq!(key_at(&app, &areas, u16::try_from(gap).unwrap(), row), None);
         assert_eq!(key_at(&app, &areas, 3, areas.status.y), None);
         assert_eq!(key_at(&app, &areas, 3, 5), None);
+    }
+
+    #[test]
+    fn a_click_answers_the_question_before_a_delete() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.ask_delete();
+        assert!(matches!(app.mode(), Mode::ConfirmDelete(..)));
+        let areas = Areas::for_app(screen(100, 30), &app);
+        let line = key_lines(&app, 100).join("\n");
+        let row = areas.status.y + 1;
+        let at = |text: &str| {
+            let column = line.find(text).expect(text);
+            key_at(&app, &areas, u16::try_from(column).unwrap(), row)
+        };
+        assert_eq!(at("y delete"), Some(KeyCode::Char('y')));
+        // Every key except `y` cancels, so the entry presses one of them.
+        assert_eq!(at("another key"), Some(KeyCode::Esc));
+        assert_eq!(at("cancel"), Some(KeyCode::Esc));
     }
 
     #[test]
@@ -1723,7 +1611,7 @@ mod tests {
             Date::new(2026, 11, 20)
         );
         assert_eq!(areas.day_at(1 + 7 * 14, top + 1, month, today), None);
-        // The boxes of the days share their borders: the corner between
+        // The boxes of the days share their borders, so the corner between
         // four days is one character.
         assert!(text.contains("┼"), "{text}");
     }
@@ -1771,7 +1659,7 @@ mod tests {
 
     /// Asserts that a task on the screen has the styles of an open task:
     /// its text is not dim, and its project and its context have their
-    /// colours. `from` is the first column of the pane to look in.
+    /// colors. `from` is the first column of the pane to look in.
     fn assert_open_task_styles(app: &App, from: u16, place: &str) {
         let buffer = cells(app);
         let text = place_of(&buffer, "Pay rent", from)
@@ -1790,7 +1678,7 @@ mod tests {
             let found = place_of(&buffer, word, from)
                 .unwrap_or_else(|| panic!("{place}: {word} is not on the screen"));
             let cell = &buffer[found];
-            assert_eq!(cell.fg, style.fg.unwrap(), "{place}: the colour of {word}");
+            assert_eq!(cell.fg, style.fg.unwrap(), "{place}: the color of {word}");
             assert!(
                 !cell.modifier.contains(Modifier::DIM),
                 "{place}: {word} is dim"

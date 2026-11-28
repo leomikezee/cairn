@@ -31,6 +31,7 @@ pub const DEFAULT_DUE_KEY: &str = "due";
 pub const DEFAULT_RECURRENCE_KEY: &str = "rec";
 pub const DEFAULT_PRIORITY_KEY: &str = "pri";
 pub const DEFAULT_NOTE_KEY: &str = "note";
+pub const DEFAULT_DEFER_KEY: &str = "t";
 
 /// The keys of the tags that Cairn gives a meaning to. No key is fixed in
 /// the code. A front end reads the keys from the user's settings, so a user
@@ -40,6 +41,9 @@ pub const DEFAULT_NOTE_KEY: &str = "note";
 /// that a task has. When Cairn writes a tag, it changes the key that the
 /// task already has. If the task has none, Cairn writes the first key of
 /// the list. An empty list turns the meaning off.
+///
+/// The defer tags are different. A task can have a defer date under each
+/// key of that list, and Cairn reads all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagKeys {
     /// The tags that hold the due date of a task.
@@ -50,6 +54,11 @@ pub struct TagKeys {
     pub priority: Vec<String>,
     /// The tags that hold the id of the note that a task refers to.
     pub note: Vec<String>,
+    /// The tags that hold a defer date. When a repeating task gets its next
+    /// task, these dates move with the due date. The keys do not hide a
+    /// task. The rules of a view name the tags that hide a task from that
+    /// view, so that a view setting never changes what Cairn writes.
+    pub defer: Vec<String>,
 }
 
 impl Default for TagKeys {
@@ -59,6 +68,7 @@ impl Default for TagKeys {
             recurrence: vec![DEFAULT_RECURRENCE_KEY.to_string()],
             priority: vec![DEFAULT_PRIORITY_KEY.to_string()],
             note: vec![DEFAULT_NOTE_KEY.to_string()],
+            defer: vec![DEFAULT_DEFER_KEY.to_string()],
         }
     }
 }
@@ -113,7 +123,7 @@ impl Task {
     /// contains a line break, because a task is exactly one line.
     pub fn new(text: &str) -> Result<Task> {
         if text.contains('\n') || text.contains('\r') {
-            return Err(Error::Invalid("a task must be a single line".into()));
+            return Err(Error::NotOneLine);
         }
         Ok(Task::parse(text))
     }
@@ -131,8 +141,8 @@ impl Task {
     }
 
     /// Returns the body. The body is the text after the completion marker,
-    /// the priority, and the dates. The body includes the projects, the contexts, and the
-    /// tags.
+    /// the priority, and the dates. The body includes the projects, the
+    /// contexts, and the tags.
     pub fn body(&self) -> &str {
         &self.body
     }
@@ -193,10 +203,10 @@ impl Task {
         Ok(())
     }
 
-    /// Replaces the body.
+    /// Replaces the body. Returns an error if `body` contains a line break.
     pub fn set_body(&mut self, body: &str) -> Result<()> {
         if body.contains('\n') || body.contains('\r') {
-            return Err(Error::Invalid("a task must be a single line".into()));
+            return Err(Error::NotOneLine);
         }
         self.body.clear();
         self.body.push_str(body);
@@ -234,25 +244,39 @@ impl Task {
     /// Returns the project names from the `+name` words, in order and
     /// without the plus sign.
     pub fn projects(&self) -> Vec<&str> {
-        self.words_with_prefix(PROJECT_PREFIX)
+        self.words()
+            .filter_map(|word| match word {
+                Word::Project(name) => Some(name),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns the context names from the `@name` words, in order and
     /// without the at sign.
     pub fn contexts(&self) -> Vec<&str> {
-        self.words_with_prefix(CONTEXT_PREFIX)
+        self.words()
+            .filter_map(|word| match word {
+                Word::Context(name) => Some(name),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns all `key:value` tags, in order.
     pub fn tags(&self) -> Vec<(&str, &str)> {
-        self.body.split_whitespace().filter_map(split_tag).collect()
+        self.words()
+            .filter_map(|word| match word {
+                Word::Tag(key, value) => Some((key, value)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns the value of the first tag that has this key.
     pub fn tag(&self, key: &str) -> Option<&str> {
-        self.body
-            .split_whitespace()
-            .filter_map(split_tag)
+        self.tags()
+            .into_iter()
             .find(|(k, _)| *k == key)
             .map(|(_, value)| value)
     }
@@ -261,16 +285,14 @@ impl Task {
     /// tag. Does not change the rest of the body.
     pub fn set_tag(&mut self, key: &str, value: Option<&str>) -> Result<()> {
         if !is_tag_key(key) {
-            return Err(Error::Invalid(format!("{key:?} is not a valid tag key")));
+            return Err(Error::BadTagKey(key.to_string()));
         }
         if let Some(value) = value {
             if value.is_empty()
                 || value.starts_with(URL_VALUE_PREFIX)
                 || value.contains(char::is_whitespace)
             {
-                return Err(Error::Invalid(format!(
-                    "{value:?} is not a valid tag value"
-                )));
+                return Err(Error::BadTagValue(value.to_string()));
             }
         }
         self.write_tag(key, value);
@@ -312,8 +334,8 @@ impl Task {
         }
     }
 
-    /// Returns the due date from the due tag. Returns `None` if the tag is
-    /// missing or its value is not a valid date.
+    /// Returns the due date. The date comes from the first due key whose tag
+    /// has a valid date. Returns `None` if the task has no such tag.
     pub fn due(&self, keys: &TagKeys) -> Option<Date> {
         keys.due.iter().find_map(|key| self.date_tag(key))
     }
@@ -343,7 +365,7 @@ impl Task {
     }
 
     /// Returns true if the tag `key` hides the task on the date `today`. The
-    /// caller chooses the key; no tag hides a task on its own.
+    /// caller chooses the key. No tag hides a task on its own.
     ///
     /// - A tag with a date as its value hides the task until that date. On
     ///   the date and after it, the tag hides nothing.
@@ -353,14 +375,6 @@ impl Task {
         match self.tag(key) {
             Some(value) => Date::parse(value).is_none_or(|date| date > today),
             None => false,
-        }
-    }
-
-    /// Adds the word `+name` at the end. Does nothing if the task already
-    /// has that word.
-    pub fn add_project(&mut self, name: &str) {
-        if !self.projects().contains(&name) {
-            self.append_word(&format!("{PROJECT_PREFIX}{name}"));
         }
     }
 
@@ -416,12 +430,36 @@ impl Task {
         self.body.to_lowercase().contains(&needle.to_lowercase())
     }
 
-    fn words_with_prefix(&self, prefix: char) -> Vec<&str> {
-        self.body
-            .split_whitespace()
-            .filter_map(|word| word.strip_prefix(prefix))
-            .filter(|name| !name.is_empty())
-            .collect()
+    /// Adds a word that a person typed for the task. A `+project` or an
+    /// `@context` goes at the end of the task. A `key:value` word sets the
+    /// tag `key`, and replaces its value if the task already has the tag.
+    /// Returns an error for any other word.
+    pub fn apply_word(&mut self, word: &str) -> Result<()> {
+        if Word::parse(word).is_project_or_context() {
+            return self.add_word(word);
+        }
+        // `set_tag` checks the key and the value, and its error says which
+        // of them is not valid.
+        match word.split_once(TAG_SEPARATOR) {
+            Some((key, value)) => self.set_tag(key, Some(value)),
+            None => Err(Error::BadWord(word.to_string())),
+        }
+    }
+
+    /// Removes a word that a person typed for the task. For a tag, `word`
+    /// is the key, with or without a value.
+    pub fn strip_word(&mut self, word: &str) -> Result<()> {
+        if Word::parse(word).is_project_or_context() {
+            self.remove_word(word);
+            return Ok(());
+        }
+        let key = word.split_once(TAG_SEPARATOR).map_or(word, |(key, _)| key);
+        self.set_tag(key, None)
+    }
+
+    /// Returns the words of the body with their meanings.
+    fn words(&self) -> impl Iterator<Item = Word<'_>> {
+        self.body.split_whitespace().map(Word::parse)
     }
 
     fn write_tag(&mut self, key: &str, value: Option<&str>) {
@@ -517,11 +555,49 @@ fn is_tag_key(key: &str) -> bool {
     chars.all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
+/// One word of the body of a task, with its meaning in the format. Every
+/// part of Cairn that needs the meaning of a word calls [`Word::parse`], so
+/// that all parts read the same words as projects, contexts, and tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word<'a> {
+    /// `+name`. The value is the name without the `+`.
+    Project(&'a str),
+    /// `@name`. The value is the name without the `@`.
+    Context(&'a str),
+    /// `key:value`. The values are the key and the value.
+    Tag(&'a str, &'a str),
+    /// Any other word. A `+` or an `@` alone is a plain word, and so is a
+    /// word that [`split_tag`] does not accept, such as `10:30`.
+    Plain(&'a str),
+}
+
+impl<'a> Word<'a> {
+    /// Returns the meaning of one word. `word` has no whitespace.
+    pub fn parse(word: &'a str) -> Word<'a> {
+        let name = |prefix: char| word.strip_prefix(prefix).filter(|name| !name.is_empty());
+        if let Some(name) = name(PROJECT_PREFIX) {
+            Word::Project(name)
+        } else if let Some(name) = name(CONTEXT_PREFIX) {
+            Word::Context(name)
+        } else if let Some((key, value)) = split_tag(word) {
+            Word::Tag(key, value)
+        } else {
+            Word::Plain(word)
+        }
+    }
+
+    /// Returns true if the word is a `+project` or an `@context`.
+    pub fn is_project_or_context(&self) -> bool {
+        matches!(self, Word::Project(_) | Word::Context(_))
+    }
+}
+
 /// Splits a `key:value` word into the key and the value. Returns `None` for
 /// a word that is not a tag, such as `10:30` or `https://example.org`.
 ///
-/// A front end uses this function to show a tag, so that it marks the same
-/// words as tags that the task operations read as tags.
+/// [`Word::parse`] uses this function. A front end calls [`Word::parse`] to
+/// show a tag, so it marks the same words as tags that the task operations
+/// read as tags.
 pub fn split_tag(word: &str) -> Option<(&str, &str)> {
     let (key, value) = word.split_once(TAG_SEPARATOR)?;
     if !is_tag_key(key) || value.is_empty() || value.starts_with(URL_VALUE_PREFIX) {
@@ -801,6 +877,52 @@ mod tests {
     }
 
     #[test]
+    fn a_word_has_one_meaning() {
+        assert_eq!(Word::parse("+kitchen"), Word::Project("kitchen"));
+        assert_eq!(Word::parse("@phone"), Word::Context("phone"));
+        assert_eq!(
+            Word::parse("due:2026-12-05"),
+            Word::Tag("due", "2026-12-05")
+        );
+        // A prefix alone names nothing, and a time or a link is not a tag.
+        for plain in ["+", "@", "tiles", "10:30", "https://example.org", "due:"] {
+            assert_eq!(Word::parse(plain), Word::Plain(plain));
+        }
+        // The prefix decides first, so a colon in a name does not make a
+        // tag.
+        assert_eq!(Word::parse("+a:b"), Word::Project("a:b"));
+    }
+
+    #[test]
+    fn applying_and_stripping_a_typed_word() {
+        let mut task = Task::parse("Order tiles");
+        task.apply_word("+kitchen").unwrap();
+        task.apply_word("@waiting").unwrap();
+        task.apply_word("due:2026-12-05").unwrap();
+        task.apply_word("due:2026-12-06").unwrap();
+        assert_eq!(
+            task.to_string(),
+            "Order tiles +kitchen @waiting due:2026-12-06"
+        );
+        // A word that is not a project, a context, or a tag changes nothing.
+        for word in ["+", "@", "tiles", "due:"] {
+            assert!(task.apply_word(word).is_err(), "{word}");
+        }
+        assert_eq!(
+            task.to_string(),
+            "Order tiles +kitchen @waiting due:2026-12-06"
+        );
+
+        task.strip_word("@waiting").unwrap();
+        task.strip_word("due").unwrap();
+        assert_eq!(task.to_string(), "Order tiles +kitchen");
+        task.apply_word("t:2026-12-01").unwrap();
+        task.strip_word("t:2026-12-01").unwrap();
+        task.strip_word("+kitchen").unwrap();
+        assert_eq!(task.to_string(), "Order tiles");
+    }
+
+    #[test]
     fn adding_and_removing_a_word_changes_only_that_word() {
         let mut task = Task::parse("(A) Quote  from Ann +kitchen @phone due:2026-12-05");
         task.add_word("@waiting").unwrap();
@@ -821,14 +943,6 @@ mod tests {
         let mut repeated = Task::parse("@waiting Ask @waiting Ann @waiting");
         assert!(repeated.remove_word("@waiting"));
         assert_eq!(repeated.to_string(), "Ask Ann");
-    }
-
-    #[test]
-    fn adds_a_project_once() {
-        let mut task = Task::parse("Buy tiles");
-        task.add_project("kitchen");
-        task.add_project("kitchen");
-        assert_eq!(task.to_string(), "Buy tiles +kitchen");
     }
 
     #[test]

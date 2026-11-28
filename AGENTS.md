@@ -21,8 +21,8 @@ direnv loads the tools from `flake.nix`. Outside a direnv shell, put
 | Measure the commands on a large random vault | `scripts/bench-index.sh` |
 | Format the Nix files | `nix fmt` |
 
-Nix reads only the files that git tracks. Run `git add` on a new file before
-you run a `nix` command that needs the file.
+[Set up the development environment](docs/development-setup.md) explains
+the output of each command, and what to do if Nix cannot find a new file.
 
 ## Commit messages
 
@@ -92,21 +92,16 @@ Keep the message short.
 - **Keep the smoke test current.** When you add or change a command in
   `crates/cairn-cli`, add or change its checks in `scripts/smoke-test.sh`.
 - **Keep the skill current.** `skills/cairn/SKILL.md` teaches an LLM the
-  vault format and the commands, and `cairn skill` prints that file. When you change the format in `specs/` or
-  a command in `crates/cairn-cli`, change the skill and
-  `docs/command-reference.md` in the same commit.
+  vault format and the commands, and `cairn skill` prints that file. When
+  you change the format in `specs/` or a command in `crates/cairn-cli`,
+  change the skill and `docs/command-reference.md` in the same commit.
 
 ## Front ends
 
 Each front end contains little logic.
-
-| Platform | UI | Access to `cairn-core` |
-|---|---|---|
-| Terminal | Rust | Direct |
-| Desktop GUI | The UI of the web app in a Tauri window | Tauri commands |
-| Web | TypeScript | `cairn-core` compiled to WASM |
-| iOS | SwiftUI | UniFFI bindings |
-| Android | Kotlin with Jetpack Compose | UniFFI bindings |
+[Architecture](designs/architecture.md#one-core-library-and-five-front-ends)
+has the table of the front ends, with the UI of each one and its access to
+`cairn-core`.
 
 - Build the iOS app and the Android app with the UI framework of their own
   platform. Do not use Tauri or another cross-platform UI framework on

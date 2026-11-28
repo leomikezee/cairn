@@ -3,87 +3,41 @@
 //! The config file is `cairn/config.toml` in the config directory of the
 //! platform. On Linux, that directory is `~/.config`.
 //!
-//! ```toml
-//! vault = "/home/you/vault"
-//!
-//! [tags]
-//! due = ["due"]
-//! rec = ["rec"]
-//! pri = ["pri"]
-//! note = ["note"]
-//!
-//! [tui]
-//! mouse = true
-//! color = true
-//! preview_command = ""
-//!
-//! [tui.theme]
-//! project = "cyan"
-//! context = "magenta"
-//! note = "blue"
-//! priority_a = "red"
-//! priority_b = "yellow"
-//! priority_c = "green"
-//! overdue = "lightred"
-//! due_today = "lightyellow"
-//! border = "lightblue"
-//! key = "lightcyan"
-//! timer_work = "lightmagenta"
-//! timer_break = "lightgreen"
-//! weekday = "208"
-//!
-//! [pomo]
-//! work = 25
-//! short_break = 5
-//! long_break = 15
-//! long_break_every = 4
-//! on_finish = ""
-//!
-//! [next]
-//! hide_contexts = ["waiting", "someday"]
-//! hide_tags = ["t"]
-//!
-//! [list]
-//! hide_contexts = []
-//! hide_tags = []
-//!
-//! [agenda]
-//! hide_contexts = ["someday"]
-//! hide_tags = []
-//! ```
+//! `docs/command-reference.md` shows the file with every setting and its
+//! default.
 //!
 //! `[tags]` names the keys of the tags that have a meaning. Each setting is
 //! a list, so a person can add keys in another language.
 //!
 //! Each view of the tasks has the same two settings. No context and no tag
-//! hides a task on its own. These settings are the only place that makes
-//! one do so.
+//! hides a task on its own. A context or a tag hides a task only when one
+//! of these settings names it.
 
 use std::fs;
 use std::io::Write;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
 use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item, Table};
 
 use cairn_core::note::NOTE_DIRS;
 use cairn_core::pomodoro::Lengths;
 use cairn_core::task::{
-    CONTEXT_PREFIX, DEFAULT_DUE_KEY, DEFAULT_NOTE_KEY, DEFAULT_PRIORITY_KEY,
+    CONTEXT_PREFIX, DEFAULT_DEFER_KEY, DEFAULT_DUE_KEY, DEFAULT_NOTE_KEY, DEFAULT_PRIORITY_KEY,
     DEFAULT_RECURRENCE_KEY, TAG_SEPARATOR,
 };
 use cairn_core::{Hide, ListKind, Rules, TagKeys};
 
 use crate::app::{fail, CliError, CliResult};
-use crate::tui::theme::{color_name, parse_color, Palette, Theme};
+use crate::tui::theme::{Palette, Theme};
 
 /// The folder of Cairn in the config directory of the platform.
 const CONFIG_DIR: &str = "cairn";
 /// The name of the config file.
 const CONFIG_FILE: &str = "config.toml";
-/// The name of the table of the config file for the full-screen interface.
-const TUI_TABLE: &str = "tui";
-/// The name of the table of the colours, in the table of the interface.
-const THEME_TABLE: &str = "theme";
+/// The name of the setting of the config file for the vault folder.
+const VAULT_SETTING: &str = "vault";
 /// The environment variable that names the vault folder.
 pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
 
@@ -104,9 +58,9 @@ struct Defaults {
     tags: &'static [&'static str],
 }
 
-/// `cairn task next` shows what you can do now. A task that waits for
-/// another person, a task with no commitment, and a task with a defer date
-/// in the future are not that.
+/// `cairn task next` shows what you can do now. The view therefore hides a
+/// task that waits for another person, a task with no commitment, and a
+/// task with a defer date in the future.
 const NEXT_DEFAULTS: Defaults = Defaults {
     contexts: &["waiting", "someday"],
     tags: &["t"],
@@ -127,6 +81,7 @@ const AGENDA_DEFAULTS: Defaults = Defaults {
 /// The two settings of one view. A field that the config file does not set
 /// is `None` and takes the default of the view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct View {
     /// The contexts that hide a task from the view, with or without the
     /// `@`.
@@ -172,246 +127,158 @@ fn names(field: &Option<Vec<String>>, defaults: &[&str]) -> Vec<String> {
     }
 }
 
+/// Returns a text without the spaces around it. Returns `None` if nothing
+/// is left, because an empty setting means that the setting is off.
+fn non_empty(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// The keys of the tags that Cairn gives a meaning to. Each setting is a
 /// list, so a person can add keys in another language, such as `截止` for
-/// the due date. A field that the config file does not set is `None` and
-/// takes the usual key of todo.txt tools.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// the due date. A setting that the config file leaves out takes the usual
+/// key of todo.txt tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Tags {
     /// The tags that hold the due date. The default is `due`.
-    pub due: Option<Vec<String>>,
+    pub due: Vec<String>,
     /// The tags that hold the interval of a repeating task. The default is
     /// `rec`.
-    pub rec: Option<Vec<String>>,
+    pub rec: Vec<String>,
     /// The tags that hold the priority of a completed task. The default is
     /// `pri`.
-    pub pri: Option<Vec<String>>,
+    pub pri: Vec<String>,
     /// The tags that hold the id of the note of a task. The default is
     /// `note`.
-    pub note: Option<Vec<String>>,
+    pub note: Vec<String>,
+    /// The tags that hold a defer date. A repeating task moves these dates
+    /// with its due date. The default is `t`. To hide a deferred task from
+    /// a view, name the tag in `hide_tags` of that view too.
+    pub defer: Vec<String>,
+}
+
+impl Default for Tags {
+    fn default() -> Tags {
+        let key = |default: &str| vec![default.to_string()];
+        Tags {
+            due: key(DEFAULT_DUE_KEY),
+            rec: key(DEFAULT_RECURRENCE_KEY),
+            pri: key(DEFAULT_PRIORITY_KEY),
+            note: key(DEFAULT_NOTE_KEY),
+            defer: key(DEFAULT_DEFER_KEY),
+        }
+    }
 }
 
 impl Tags {
     /// Returns the keys for `cairn-core`, without the `:`.
     fn keys(&self) -> TagKeys {
-        let keys = |field: &Option<Vec<String>>, default: &str| -> Vec<String> {
-            names(field, &[default])
+        let keys = |setting: &[String]| -> Vec<String> {
+            setting
                 .iter()
-                .map(|key| key.trim_end_matches(TAG_SEPARATOR).to_string())
+                .map(|key| key.trim().trim_end_matches(TAG_SEPARATOR).to_string())
                 .filter(|key| !key.is_empty())
                 .collect()
         };
         TagKeys {
-            due: keys(&self.due, DEFAULT_DUE_KEY),
-            recurrence: keys(&self.rec, DEFAULT_RECURRENCE_KEY),
-            priority: keys(&self.pri, DEFAULT_PRIORITY_KEY),
-            note: keys(&self.note, DEFAULT_NOTE_KEY),
-        }
-    }
-
-    /// Returns the tags with the default in every field that is not set.
-    fn with_defaults(&self) -> Tags {
-        Tags {
-            due: Some(names(&self.due, &[DEFAULT_DUE_KEY])),
-            rec: Some(names(&self.rec, &[DEFAULT_RECURRENCE_KEY])),
-            pri: Some(names(&self.pri, &[DEFAULT_PRIORITY_KEY])),
-            note: Some(names(&self.note, &[DEFAULT_NOTE_KEY])),
+            due: keys(&self.due),
+            recurrence: keys(&self.rec),
+            priority: keys(&self.pri),
+            note: keys(&self.note),
+            defer: keys(&self.defer),
         }
     }
 }
 
-/// The settings of the pomodoro timer. A field that the config file does
-/// not set is `None` and takes the value of the pomodoro technique.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The settings of the pomodoro timer. A setting that the config file
+/// leaves out takes the value of the pomodoro technique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Pomo {
-    /// The length of a work session in minutes. The default is 25.
-    pub work: Option<u32>,
+    /// The length of a work session in minutes. The default is 25. A
+    /// length of 0 is not valid, so the type of each length refuses it when
+    /// Cairn reads the file.
+    pub work: NonZeroU32,
     /// The length of a short break in minutes. The default is 5.
-    pub short_break: Option<u32>,
+    pub short_break: NonZeroU32,
     /// The length of a long break in minutes. The default is 15.
-    pub long_break: Option<u32>,
+    pub long_break: NonZeroU32,
     /// A long break follows this number of work sessions. The default is 4.
     /// With 0, every break is short.
-    pub long_break_every: Option<u32>,
+    pub long_break_every: u32,
     /// The command that `cairn pomo wait` runs at the end of a timer, for
     /// example `notify-send Cairn`. The message is its last argument. The
     /// default is an empty text, which runs no command.
-    pub on_finish: Option<String>,
+    pub on_finish: String,
+}
+
+impl Default for Pomo {
+    fn default() -> Pomo {
+        let lengths = Lengths::default();
+        // No default length is 0, so the other value is never used.
+        let minutes = |length| NonZeroU32::new(length).unwrap_or(NonZeroU32::MIN);
+        Pomo {
+            work: minutes(lengths.work),
+            short_break: minutes(lengths.short_break),
+            long_break: minutes(lengths.long_break),
+            long_break_every: lengths.long_break_every,
+            on_finish: String::new(),
+        }
+    }
 }
 
 impl Pomo {
     /// Returns the length of each phase for `cairn-core`.
     fn lengths(&self) -> Lengths {
-        let default = Lengths::default();
         Lengths {
-            work: self.work.unwrap_or(default.work),
-            short_break: self.short_break.unwrap_or(default.short_break),
-            long_break: self.long_break.unwrap_or(default.long_break),
-            long_break_every: self.long_break_every.unwrap_or(default.long_break_every),
-        }
-    }
-
-    /// Returns the command to run at the end of a timer. Returns `None` if
-    /// the setting is empty.
-    fn finish_command(&self) -> Option<String> {
-        self.on_finish
-            .as_deref()
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(str::to_string)
-    }
-
-    /// Returns the settings with the default in every field that is not
-    /// set.
-    fn with_defaults(&self) -> Pomo {
-        let lengths = self.lengths();
-        Pomo {
-            work: Some(lengths.work),
-            short_break: Some(lengths.short_break),
-            long_break: Some(lengths.long_break),
-            long_break_every: Some(lengths.long_break_every),
-            on_finish: Some(self.on_finish.clone().unwrap_or_default()),
+            work: self.work.get(),
+            short_break: self.short_break.get(),
+            long_break: self.long_break.get(),
+            long_break_every: self.long_break_every,
         }
     }
 }
 
-/// The settings of the full-screen interface. A field that the config file
-/// does not set is `None` and takes its default.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The settings of the full-screen interface. A setting that the config
+/// file leaves out takes its default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Tui {
     /// True if the interface reads the mouse. The default is true. While
     /// the interface reads the mouse, the terminal selects text only with
     /// the Shift key held down.
-    pub mouse: Option<bool>,
-    /// True if the interface uses colours. The default is true. The
-    /// `NO_COLOR` environment variable also turns the colours off.
-    pub color: Option<bool>,
+    pub mouse: bool,
+    /// True if the interface uses colors. The default is true. The
+    /// `NO_COLOR` environment variable also turns the colors off.
+    pub color: bool,
     /// The command that prints the preview of a note, such as
     /// `bat --color=always --style=plain --paging=never`. The interface
     /// runs it on the file of the selected note and shows what it prints.
     /// An empty value is the built-in preview, which shows the text of the
     /// note as it is in the file.
-    pub preview_command: Option<String>,
-    /// The colours of the interface.
-    #[serde(default)]
-    pub theme: Colors,
+    pub preview_command: String,
+    /// The colors of the interface. [`Palette`] names each setting and
+    /// reads its value. A value is the name of one of the 16 colors of the
+    /// terminal, a number from 0 to 255, or a color as `#rrggbb`.
+    pub theme: Palette,
 }
 
-/// The colours of the full-screen interface. Each colour has one purpose.
-/// A value is the name of one of the 16 colours of the terminal, a number
-/// from 0 to 255, or a colour as `#rrggbb`. A field that the config file
-/// does not set is `None` and takes its default.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Colors {
-    /// A `+project` word.
-    pub project: Option<String>,
-    /// An `@context` word.
-    pub context: Option<String>,
-    /// A note and a folder.
-    pub note: Option<String>,
-    /// The priority `A`.
-    pub priority_a: Option<String>,
-    /// The priority `B`.
-    pub priority_b: Option<String>,
-    /// The priority `C`.
-    pub priority_c: Option<String>,
-    /// A due date before today.
-    pub overdue: Option<String>,
-    /// A due date of today.
-    pub due_today: Option<String>,
-    /// The border of the pane that has the focus.
-    pub border: Option<String>,
-    /// A key in the bottom rows.
-    pub key: Option<String>,
-    /// The timer in a work session.
-    pub timer_work: Option<String>,
-    /// The timer in a break.
-    pub timer_break: Option<String>,
-    /// The name of a weekday in a grid of days.
-    pub weekday: Option<String>,
-}
-
-impl Colors {
-    /// Returns the colours with the default in every field that is not
-    /// set.
-    fn with_defaults(&self) -> Colors {
-        let default = Palette::default();
-        let or = |value: &Option<String>, color| {
-            Some(value.clone().unwrap_or_else(|| color_name(color)))
-        };
-        Colors {
-            project: or(&self.project, default.project),
-            context: or(&self.context, default.context),
-            note: or(&self.note, default.note),
-            priority_a: or(&self.priority_a, default.priority_a),
-            priority_b: or(&self.priority_b, default.priority_b),
-            priority_c: or(&self.priority_c, default.priority_c),
-            overdue: or(&self.overdue, default.overdue),
-            due_today: or(&self.due_today, default.due_today),
-            border: or(&self.border, default.border),
-            key: or(&self.key, default.key),
-            timer_work: or(&self.timer_work, default.timer_work),
-            timer_break: or(&self.timer_break, default.timer_break),
-            weekday: or(&self.weekday, default.weekday),
-        }
-    }
-
-    /// Returns the palette of these settings. A value that is not a colour
-    /// is an error that names the setting.
-    ///
-    /// The default colours are all different, so that a colour on the
-    /// screen means one thing. A person can give two settings one colour,
-    /// and that is not an error.
-    fn palette(&self) -> CliResult<Palette> {
-        let default = Palette::default();
-        let read = |name: &str, value: &Option<String>, color| {
-            match value {
-            None => Ok(color),
-            Some(text) => parse_color(text).ok_or_else(|| {
-                CliError::Message(format!(
-                    "the config file has no colour in [{TUI_TABLE}.{THEME_TABLE}] {name}: {text:?}. \
-                     Use a name such as red or lightblue, a number from 0 to 255, or #rrggbb."
-                ))
-            }),
-        }
-        };
-        Ok(Palette {
-            project: read("project", &self.project, default.project)?,
-            context: read("context", &self.context, default.context)?,
-            note: read("note", &self.note, default.note)?,
-            priority_a: read("priority_a", &self.priority_a, default.priority_a)?,
-            priority_b: read("priority_b", &self.priority_b, default.priority_b)?,
-            priority_c: read("priority_c", &self.priority_c, default.priority_c)?,
-            overdue: read("overdue", &self.overdue, default.overdue)?,
-            due_today: read("due_today", &self.due_today, default.due_today)?,
-            border: read("border", &self.border, default.border)?,
-            key: read("key", &self.key, default.key)?,
-            timer_work: read("timer_work", &self.timer_work, default.timer_work)?,
-            timer_break: read("timer_break", &self.timer_break, default.timer_break)?,
-            weekday: read("weekday", &self.weekday, default.weekday)?,
-        })
-    }
-}
-
-impl Tui {
-    /// The value of `mouse` when the config file does not set it.
-    const DEFAULT_MOUSE: bool = true;
-    /// The value of `color` when the config file does not set it.
-    const DEFAULT_COLOR: bool = true;
-
-    /// Returns the settings with the default in every field that is not
-    /// set.
-    fn with_defaults(&self) -> Tui {
+impl Default for Tui {
+    fn default() -> Tui {
         Tui {
-            mouse: Some(self.mouse.unwrap_or(Tui::DEFAULT_MOUSE)),
-            color: Some(self.color.unwrap_or(Tui::DEFAULT_COLOR)),
-            preview_command: Some(self.preview_command.clone().unwrap_or_default()),
-            theme: self.theme.with_defaults(),
+            mouse: true,
+            color: true,
+            preview_command: String::new(),
+            theme: Palette::default(),
         }
     }
 }
 
+/// The config file. A setting that Cairn does not know is an error in
+/// every table, so that a misspelled name does not go unnoticed.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     /// The default vault folder.
     pub vault: Option<PathBuf>,
@@ -448,26 +315,19 @@ impl Config {
 
     /// Returns true if the full-screen interface reads the mouse.
     pub fn mouse(&self) -> bool {
-        self.tui.mouse.unwrap_or(Tui::DEFAULT_MOUSE)
+        self.tui.mouse
     }
 
     /// Returns the command that prints the preview of a note in the
     /// full-screen interface. Returns `None` for the built-in preview.
     pub fn preview_command(&self) -> Option<String> {
-        self.tui
-            .preview_command
-            .as_deref()
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(str::to_string)
+        non_empty(&self.tui.preview_command)
     }
 
-    /// Returns the colours and the styles of the full-screen interface.
-    /// `no_color` is true if the environment asks for no colours. A value
-    /// of the `[tui.theme]` table that is not a colour is an error.
-    pub fn theme(&self, no_color: bool) -> CliResult<Theme> {
-        let color = self.tui.color.unwrap_or(Tui::DEFAULT_COLOR) && !no_color;
-        Ok(Theme::new(color, self.tui.theme.palette()?))
+    /// Returns the colors and the styles of the full-screen interface.
+    /// `no_color` is true if the environment asks for no colors.
+    pub fn theme(&self, no_color: bool) -> Theme {
+        Theme::new(self.tui.color && !no_color, self.tui.theme)
     }
 
     /// Returns the length of each pomodoro phase.
@@ -478,21 +338,19 @@ impl Config {
     /// Returns the command that `cairn pomo wait` runs at the end of a
     /// timer.
     pub fn on_finish(&self) -> Option<String> {
-        self.pomo.finish_command()
+        non_empty(&self.pomo.on_finish)
     }
 
     /// Returns the config with the default in every setting that is not
     /// set. `cairn init` writes this config, so the file shows every setting
-    /// that a person can change.
+    /// that a person can change. Only the views can have a setting that is
+    /// not set, because each view has its own defaults.
     pub fn with_defaults(self) -> Config {
         Config {
-            pomo: self.pomo.with_defaults(),
-            tui: self.tui.with_defaults(),
             next: self.next.with_defaults(&NEXT_DEFAULTS),
             list: self.list.with_defaults(&LIST_DEFAULTS),
             agenda: self.agenda.with_defaults(&AGENDA_DEFAULTS),
-            tags: self.tags.with_defaults(),
-            vault: self.vault,
+            ..self
         }
     }
 
@@ -572,9 +430,47 @@ pub fn create_vault(folder: &Path) -> CliResult<Vec<String>> {
     Ok(created)
 }
 
+/// Copies into `target` each setting of `defaults` that `target` does not
+/// have. A setting that `target` has keeps its value, its comments, and its
+/// place.
+fn add_missing(target: &mut Table, defaults: &Table) {
+    for (key, item) in defaults.iter() {
+        if !target.contains_key(key) {
+            target.insert(key, item.clone());
+            continue;
+        }
+        let existing = target.get_mut(key).and_then(Item::as_table_mut);
+        if let (Some(existing), Some(table)) = (existing, item.as_table()) {
+            add_missing(existing, table);
+        }
+    }
+}
+
+/// Returns the text of the config file for the vault in `folder`. `text` is
+/// the config file as it is now, or an empty text if there is none.
+///
+/// The result has the path of the folder and every setting with its value.
+/// The function edits `text` and does not write a new file from the parsed
+/// settings, so the comments, the order, and the values in `text` stay.
+fn config_text(text: &str, folder: &Path) -> CliResult<String> {
+    let Some(folder_text) = folder.to_str() else {
+        return fail(format!(
+            "the path {} is not valid UTF-8, so the config file cannot hold it",
+            folder.display()
+        ));
+    };
+    let complete = Config::parse(text)?.with_defaults().to_text()?;
+    let invalid = |error| CliError::Message(format!("the config file is not valid: {error}"));
+    let complete: DocumentMut = complete.parse().map_err(invalid)?;
+    let mut document: DocumentMut = text.parse().map_err(invalid)?;
+    add_missing(document.as_table_mut(), complete.as_table());
+    document[VAULT_SETTING] = toml_edit::value(folder_text);
+    Ok(document.to_string())
+}
+
 /// Creates the vault in a folder and writes the config file. The config
 /// file gets the path of the folder and every setting with its value. A
-/// setting that the file already has keeps its value.
+/// setting that the file already has keeps its value and its comments.
 pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
     let folder = match path {
         Some(path) => path,
@@ -588,12 +484,16 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
             "this platform has no config directory. Set {VAULT_VARIABLE}."
         ));
     };
-    let mut config = load(&config_file)?.with_defaults();
-    config.vault = Some(folder.clone());
+    let text = match fs::read_to_string(&config_file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let text = config_text(&text, &folder)?;
     if let Some(parent) = config_file.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&config_file, config.to_text()?)?;
+    fs::write(&config_file, text)?;
 
     writeln!(out, "vault: {}", folder.display())?;
     for name in &created {
@@ -627,6 +527,7 @@ mod tests {
             "rec = [\"rec\"]",
             "pri = [\"pri\"]",
             "note = [\"note\"]",
+            "defer = [\"t\"]",
             "[tui]",
             "mouse = true",
             "color = true",
@@ -688,20 +589,19 @@ mod tests {
         let default = Theme::default();
         let plain = Theme::new(false, Palette::default());
         let theme = |text: &str, no_color: bool| Config::parse(text).unwrap().theme(no_color);
-        assert_eq!(theme("", false).unwrap(), default);
-        assert_eq!(theme("[tui]\nmouse = false\n", false).unwrap(), default);
-        // The setting and the environment each turn the colours off.
-        assert_eq!(theme("[tui]\ncolor = false\n", false).unwrap(), plain);
-        assert_eq!(theme("", true).unwrap(), plain);
+        assert_eq!(theme("", false), default);
+        assert_eq!(theme("[tui]\nmouse = false\n", false), default);
+        // The setting and the environment each turn the colors off.
+        assert_eq!(theme("[tui]\ncolor = false\n", false), plain);
+        assert_eq!(theme("", true), plain);
 
-        // Each colour can change alone. A person can also give a setting
-        // the colour of another one: light green is the default colour of
+        // Each color can change alone. A person can also give a setting
+        // the color of another one. Light green is the default color of
         // the timer in a break.
         let custom = theme(
             "[tui.theme]\nproject = \"lightgreen\"\npriority_a = \"#ff0080\"\n",
             false,
-        )
-        .unwrap();
+        );
         let palette = Palette {
             project: ratatui::style::Color::LightGreen,
             priority_a: ratatui::style::Color::Rgb(255, 0, 128),
@@ -709,11 +609,26 @@ mod tests {
         };
         assert_eq!(custom, Theme::new(true, palette));
 
-        // A value that is not a colour is an error that names the setting.
-        let error = theme("[tui.theme]\nnote = \"bluish\"\n", false).unwrap_err();
+        // A value that is not a color is an error of the config file. The
+        // error has the value and says what a color is.
+        let error = Config::parse("[tui.theme]\nnote = \"bluish\"\n").unwrap_err();
         let message = error.to_string();
-        assert!(message.contains("[tui.theme] note"), "{message}");
-        assert!(message.contains("bluish"), "{message}");
+        assert!(message.contains("\"bluish\" is not a color"), "{message}");
+        // A setting that is not a color of the theme is an error too.
+        assert!(Config::parse("[tui.theme]\nnotes = \"blue\"\n").is_err());
+
+        // The written file has each color as the text that a person types.
+        let text = Config::parse("[tui.theme]\nproject = \"LightGreen\"\n")
+            .unwrap()
+            .to_text()
+            .unwrap();
+        for part in [
+            "project = \"lightgreen\"",
+            "weekday = \"208\"",
+            "note = \"blue\"",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in:\n{text}");
+        }
     }
 
     #[test]
@@ -745,6 +660,73 @@ mod tests {
     }
 
     #[test]
+    fn a_length_of_zero_minutes_is_not_valid() {
+        for setting in ["work", "short_break", "long_break"] {
+            let text = format!("[pomo]\n{setting} = 0\n");
+            let error = Config::parse(&text).unwrap_err().to_string();
+            assert!(error.starts_with("the config file is not valid"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_setting_that_cairn_does_not_know_is_not_valid() {
+        for text in [
+            "[pomodoro]\nwork = 50\n",
+            "[pomo]\nlength = 50\n",
+            "valt = \"/x\"\n",
+        ] {
+            let error = Config::parse(text).unwrap_err().to_string();
+            assert!(error.starts_with("the config file is not valid"), "{error}");
+        }
+    }
+
+    #[test]
+    fn init_keeps_the_comments_and_the_values_of_the_config_file() {
+        let before = "# My settings.\n\
+                      vault = \"/old/vault\"\n\
+                      \n\
+                      [pomo]\n\
+                      # Long sessions.\n\
+                      work = 50\n\
+                      \n\
+                      [next]\n\
+                      hide_contexts = [\"waiting\"] # No someday list.\n";
+        let after = config_text(before, Path::new("/new/vault")).unwrap();
+        for part in [
+            "# My settings.\nvault = \"/new/vault\"\n",
+            "[pomo]\n# Long sessions.\nwork = 50\n",
+            "hide_contexts = [\"waiting\"] # No someday list.\n",
+            // The settings that the file did not have get their defaults.
+            "short_break = 5\n",
+            "hide_tags = [\"t\"]\n",
+            "[tui.theme]\n",
+            "[agenda]\n",
+        ] {
+            assert!(after.contains(part), "{part:?} is not in:\n{after}");
+        }
+        assert!(!after.contains("/old/vault"), "{after}");
+        // The new text is a valid config file with the same values.
+        let config = Config::parse(&after).unwrap();
+        assert_eq!(config.vault, Some(PathBuf::from("/new/vault")));
+        assert_eq!(config.lengths().work, 50);
+        assert_eq!(config.rules().next.contexts, strings(&["waiting"]));
+        // A second run changes nothing.
+        assert_eq!(config_text(&after, Path::new("/new/vault")).unwrap(), after);
+    }
+
+    #[test]
+    fn init_writes_every_setting_when_no_config_file_exists() {
+        let text = config_text("", Path::new("/home/you/vault")).unwrap();
+        let expected = Config {
+            vault: Some(PathBuf::from("/home/you/vault")),
+            ..Config::default()
+        }
+        .with_defaults();
+        assert_eq!(Config::parse(&text).unwrap(), expected);
+        assert!(text.starts_with("vault = \"/home/you/vault\"\n"), "{text}");
+    }
+
+    #[test]
     fn tag_keys_come_from_the_config() {
         let default = Config::parse("").unwrap().rules().tags;
         assert_eq!(default, TagKeys::default());
@@ -760,6 +742,17 @@ mod tests {
         assert!(keys.priority.is_empty());
         // The setting that the file leaves out keeps its default.
         assert_eq!(keys.note, strings(&["note"]));
+        assert_eq!(keys.defer, strings(&["t"]));
+
+        // The defer tags come from `[tags]`, and not from the tags that a
+        // view hides.
+        let text = "[tags]\n\
+                    defer = [\"start:\", \"t\"]\n\
+                    [next]\n\
+                    hide_tags = []\n";
+        let rules = Config::parse(text).unwrap().rules();
+        assert_eq!(rules.tags.defer, strings(&["start", "t"]));
+        assert!(rules.next.tags.is_empty());
     }
 
     #[test]

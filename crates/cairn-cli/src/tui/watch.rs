@@ -21,7 +21,8 @@ pub enum Change {
     Notes,
 }
 
-/// The changes that the watcher reported since the last question.
+/// The changes that the watcher reported since the last call of
+/// [`Watch::take`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pending {
     pub lists: bool,

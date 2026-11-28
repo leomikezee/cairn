@@ -158,17 +158,17 @@ The time of a note command grows in proportion to the number of notes. At
 100 ms. A vault with a few hundred notes takes a few milliseconds. Cairn
 therefore has no index cache yet.
 
-If a vault grows well past 5000 notes, the fix is
-an index cache file outside the vault. The cache stores the parsed data of
-each note with the path, the size, and the modification time of the note. A
-command then parses only the notes that changed. The operating system keeps
-a file that programs read often in memory, so the cache is as fast as
-shared memory and needs no owner process. If you delete the cache, Cairn
-builds it again.
+If a vault grows well past 5000 notes, the fix is an index cache file
+outside the vault. The cache stores the parsed data of each note with the
+path, the size, and the modification time of the note. A command then
+parses only the notes that changed. The operating system keeps a file that
+programs read often in memory, so the cache is as fast as shared memory and
+needs no owner process. If you delete the cache, Cairn builds it again.
 
 Two parts of Cairn do run for a long time. The full-screen terminal
 interface keeps its index in memory and watches the vault for changes.
-`cairn serve` does the same. The other commands do not need either of them.
+`cairn serve` will do the same when phase 4 of the [roadmap](roadmap.md)
+adds it. The other commands do not need either of them.
 
 ## State that belongs to one device
 
@@ -190,11 +190,10 @@ compares it with the clock, so you can show the timer in a shell prompt or
 a status bar without a daemon.
 
 Cairn appends each work session and each break that ran to its end to
-`pomodoro.txt` in the vault. Breaks are in the log because they count as
-working time: a break is part of the pomodoro cycle. The log syncs with the
-vault, and the timer that runs does not.
-`cairn-core` contains the timer logic, and the caller passes the current
-time.
+`pomodoro.txt` in the vault. Breaks are in the log because a break is part
+of the pomodoro cycle, so breaks count as working time. The log syncs with
+the vault, and the timer that runs does not. `cairn-core` contains the
+timer logic, and the caller passes the current time.
 
 Without a daemon, nothing runs at the moment that a timer ends. A
 notification therefore needs a process that waits. In the terminal, that

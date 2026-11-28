@@ -40,8 +40,9 @@ ls crates/cairn-core/src
 | `tui/state.rs` | The tab, the rows, the selection, the input line, and the task actions of the interface |
 | `tui/browse.rs` | The folders of the notes, for the Notes tab |
 | `tui/calendar.rs` | The month grid of the calendar |
+| `tui/keys.rs` | The table of the keys: what each key does and when the bottom rows show it |
 | `tui/preview.rs` | The program that previews a note, from the config file |
-| `tui/theme.rs` | The colours and the styles of the interface |
+| `tui/theme.rs` | The colors and the styles of the interface |
 | `tui/view.rs` | The layout and the drawing of the interface |
 | `tui/watch.rs` | The file watcher of the interface |
 | `config.rs` | The config file and the choice of the vault folder |
@@ -49,13 +50,10 @@ ls crates/cairn-core/src
 To list the files, run this command from the repository root:
 
 ```sh
-ls crates/cairn-cli/src
+ls crates/cairn-cli/src crates/cairn-cli/src/tui
 ```
 
 ## Other directories
 
-| Path | Contents |
-|---|---|
-| `specs/` | The vault format |
-| `designs/` | The architecture, the sync design, and the roadmap |
-| `docs/` | This document and the setup guide |
+The [README](../README.md#where-things-are-in-this-repository) lists the
+other directories of the repository.

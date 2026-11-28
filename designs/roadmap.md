@@ -38,20 +38,12 @@ Phase 2 is complete. The
 The `cairn` command is the crate `cairn-cli`, and it uses the `clap` crate.
 The commands are in three groups:
 
-- `cairn task` has every task command: `add`, `list`, `next`, `inbox`,
-  `done`, `reopen`, `move`, `tag`, `untag`, `reorder`, `edit`, `rm`,
-  `archive`, `agenda`, `review`, `import`, and `projects`.
-  `cairn task inbox` shows the captures one at a time so that you can
-  process each one.
-- `cairn note` has every note command: `new`, `list`, `find`, `show`,
-  `open`, `backlinks`, `check`, and `import`. A note opens in `$EDITOR`.
+- `cairn task` has every task command.
+- `cairn note` has every note command.
 - `cairn pomo` has every pomodoro command. Phase 3 added it.
 
-`cairn init` creates a vault and writes its path to the config file.
-
-`scripts/bench-index.sh` measured the commands on a vault with 5000 notes.
-A note command took about 105 ms, so Cairn does not need the index cache
-yet.
+`scripts/bench-index.sh` measured the commands on a large vault. Cairn does
+not need the index cache yet.
 [Architecture](architecture.md#why-cairn-has-no-daemon-and-no-shared-memory)
 has the numbers and the decision.
 
@@ -62,15 +54,15 @@ Phase 3 is complete. The
 full-screen interface. The pomodoro timer and these parts of the interface
 exist:
 
-- The tabs, the list, the details pane, and the status line with the
+- The tabs, the list, the details pane, and the bottom rows with the
   timer.
 - The keys to move the selection and to add, complete, edit, tag, delete,
   and move a task.
 - The input line and the filter.
 - The keys to start and stop the timer.
 - The mouse for tabs, rows, days, and the wheel.
-- The review tab. The review is in `cairn-core`, and `cairn task review`
-  and the review tab both use it.
+- The Review tab. The review is in `cairn-core`, and `cairn task review`
+  and the Review tab both use it.
 - The watcher that reloads the vault when another program changes a file.
 - The folders of the Notes tab in three columns.
 - The five views of the Agenda tab.
@@ -81,58 +73,11 @@ exist:
 - A preview of a note above the things that belong to the note.
 - Every pane of a tab can have the focus, also the first column of the
   Notes tab. `o` and `O` go round the panes.
-- The look of the interface: the colours, the `[tui.theme]` table, the
+- The look of the interface: the colors, the `[tui.theme]` table, the
   scrollbars, and the borders in the grids of days.
 - A program from the config file for the preview of a note.
 - A click on a key in the bottom rows, and the drag that moves a task to
   another row.
-
-The list below is the plan that phase 3 followed.
-
-- The pomodoro timer. The timer logic is in `cairn-core`, and the session
-  log is `pomodoro.txt` in the vault. The commands are `cairn pomo start`,
-  `break`, `status`, `stop`, `wait`, and `log`. `cairn pomo wait` runs a
-  command from the config file when a session ends, for a notification.
-- A full-screen interface that uses the `ratatui` crate, with these parts:
-  - Tabs for the inbox, the next actions, the agenda, the projects, the
-    notes, and the review. The interface opens on the next actions. Only
-    Tab, Shift+Tab, and the numbers change the tab.
-  - A list on the left and the details of the selected item on the right.
-    A narrow terminal shows only the list.
-  - Three columns in the notes tab: the folder above, the shown folder,
-    and the preview. Cairn does not prescribe how a person files notes, so
-    the tab shows the folders as they are.
-  - Five views in the agenda tab: a schedule, a day, a week, a month,
-    and a year. The schedule is a list and is the default. The day and
-    the week show the due tasks, the journal note, and the pomodoro
-    sessions, and the keys for a task work there. The month and the year
-    are grids of days, and the month grid grows with the terminal.
-  - Bottom rows that show the pomodoro timer and every key that works
-    in the tab.
-  - A border with a title around each pane.
-  - Keys in the style of vim, `j` and `k`, and the arrow keys. You can add,
-    complete, edit, tag, move, and delete a task, and start a timer on it.
-  - The mouse: a click selects a tab, a task, a note, or a key in the
-    status line, and the wheel scrolls. A `[tui]` setting turns the mouse
-    off. A drag that moves a task comes last.
-- A watcher that reloads the vault when another program changes a file.
-- The look of the interface, with these parts:
-  - Colours for the parts of a task line: the priority, each `+project`,
-    each `@context`, the `key:value` tags, and a due date that is overdue.
-  - The task reference, such as `todo:12`, in a column of one width, so
-    that the task texts line up.
-  - A border and a title for each pane, with the number of rows in the
-    title, and a scrollbar for a long list.
-  - A tab bar that marks the open tab, a timer in a colour for its phase,
-    and the keys in the status line as pairs of a key and a label.
-  - A details pane with a bold title.
-  - A preview of a note that shows the text of the file, or what a
-    program from the config file prints for the note, such as `bat`.
-  - The 16 colours of the terminal by default, so that the interface
-    follows the theme of the terminal. Each colour has one purpose, and
-    the default colours are all different. A `[tui.theme]` table sets the
-    colour of each purpose. A `[tui]` setting and the `NO_COLOR` environment
-    variable turn the colours off.
 
 ## Phase 4: sync engine
 

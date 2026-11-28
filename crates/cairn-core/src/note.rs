@@ -35,7 +35,8 @@ const SLUG_SEPARATOR: char = '-';
 
 /// The largest number of characters in a slug.
 const MAX_SLUG_LENGTH: usize = 60;
-/// The digits at the start of a file name are an id if there are this many.
+/// The digits at the start of a file name are an id if there are this many
+/// or more.
 const MIN_ID_DIGITS: usize = 8;
 
 /// The names of the front matter fields.
@@ -122,7 +123,10 @@ impl Note {
                     dest_url,
                     ..
                 }) => {
-                    let target = dest_url.split(HEADING_MARK).next().unwrap_or("").trim();
+                    // Keep the whole target. A `#` can be part of a title,
+                    // so only `NoteIndex::resolve` can tell a heading from
+                    // a name.
+                    let target = dest_url.trim();
                     if !target.is_empty() && !links.iter().any(|link| link == target) {
                         links.push(target.to_string());
                     }
@@ -302,62 +306,74 @@ fn is_note_id(id: &str) -> bool {
 }
 
 /// Tables that find a note by a wikilink target without a scan of every
-/// note. A command that resolves every wikilink of a vault builds the tables
-/// one time. With a scan for each wikilink, the time of `backlinks` and
-/// `broken_links` grew with the square of the number of notes.
+/// note. [`NoteIndex`] builds the tables one time, when it gets its notes.
+/// With a scan for each wikilink, the time of `backlinks` and
+/// `broken_links` would grow with the square of the number of notes.
 ///
-/// When two notes have the same name, the table keeps the first one in
-/// index order.
-struct Lookup<'a> {
-    notes: &'a [Note],
-    ids: HashMap<&'a str, usize>,
-    stems: HashMap<&'a str, usize>,
+/// Each value is the position of a note in the index. When two notes have
+/// the same name, the table keeps the first one in index order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Lookup {
+    ids: HashMap<String, usize>,
+    /// File names without the directories and without `.md`.
+    stems: HashMap<String, usize>,
     /// Titles in lowercase.
     titles: HashMap<String, usize>,
     /// Aliases in lowercase.
     aliases: HashMap<String, usize>,
 }
 
-impl<'a> Lookup<'a> {
-    fn new(notes: &'a [Note]) -> Lookup<'a> {
-        let mut lookup = Lookup {
-            notes,
-            ids: HashMap::new(),
-            stems: HashMap::new(),
-            titles: HashMap::new(),
-            aliases: HashMap::new(),
-        };
+impl Lookup {
+    fn new(notes: &[Note]) -> Lookup {
+        let mut lookup = Lookup::default();
         for (index, note) in notes.iter().enumerate() {
-            lookup.ids.entry(note.id.as_str()).or_insert(index);
-            lookup.stems.entry(note.stem()).or_insert(index);
-            lookup
-                .titles
-                .entry(note.title.to_lowercase())
-                .or_insert(index);
-            for alias in &note.aliases {
-                lookup.aliases.entry(alias.to_lowercase()).or_insert(index);
-            }
+            lookup.add(index, note);
         }
         lookup
     }
 
-    /// Returns the note for a wikilink target. Compares the target with the
-    /// ids, then the file names without `.md`, then the titles, and then
-    /// the aliases.
-    fn resolve(&self, target: &str) -> Option<&'a Note> {
-        let target = target.split(HEADING_MARK).next().unwrap_or("").trim();
-        if target.is_empty() {
+    /// Adds the names of the note at the position `index`.
+    fn add(&mut self, index: usize, note: &Note) {
+        self.ids.entry(note.id.clone()).or_insert(index);
+        self.stems.entry(note.stem().to_string()).or_insert(index);
+        self.titles
+            .entry(note.title.to_lowercase())
+            .or_insert(index);
+        for alias in &note.aliases {
+            self.aliases.entry(alias.to_lowercase()).or_insert(index);
+        }
+    }
+
+    /// Returns the position of the note for a wikilink target.
+    ///
+    /// The whole target is a name first, because a title can contain a
+    /// `#`. If no note has that name, the name is the longest text before a
+    /// `#` that names a note. The rest is a heading that Cairn ignores.
+    fn resolve(&self, target: &str) -> Option<usize> {
+        let target = target.trim();
+        self.find(target).or_else(|| {
+            target
+                .rmatch_indices(HEADING_MARK)
+                .find_map(|(end, _)| self.find(target[..end].trim()))
+        })
+    }
+
+    /// Returns the position of the note with a name. Compares the name with
+    /// the ids, then the file names without `.md`, then the titles, and
+    /// then the aliases.
+    fn find(&self, name: &str) -> Option<usize> {
+        if name.is_empty() {
             return None;
         }
-        let exact = self.ids.get(target).or_else(|| self.stems.get(target));
+        let exact = self.ids.get(name).or_else(|| self.stems.get(name));
         let index = match exact {
             Some(index) => Some(index),
             None => {
-                let lower = target.to_lowercase();
+                let lower = name.to_lowercase();
                 self.titles.get(&lower).or_else(|| self.aliases.get(&lower))
             }
         };
-        index.map(|index| &self.notes[*index])
+        index.copied()
     }
 }
 
@@ -365,6 +381,9 @@ impl<'a> Lookup<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteIndex {
     notes: Vec<Note>,
+    /// The names of the notes. Every function that changes `notes` keeps
+    /// the tables current.
+    lookup: Lookup,
 }
 
 impl NoteIndex {
@@ -384,11 +403,12 @@ impl NoteIndex {
                 }
             }
         }
-        Ok(NoteIndex { notes })
+        Ok(NoteIndex::from_notes(notes))
     }
 
     pub fn from_notes(notes: Vec<Note>) -> NoteIndex {
-        NoteIndex { notes }
+        let lookup = Lookup::new(&notes);
+        NoteIndex { notes, lookup }
     }
 
     pub fn notes(&self) -> &[Note] {
@@ -433,13 +453,11 @@ impl NoteIndex {
             return Err(Error::Invalid(format!("{id:?} is not a valid note id")));
         }
         if self.notes.iter().any(|note| note.id == id) {
-            return Err(Error::Invalid(format!(
-                "a note with id {id} already exists"
-            )));
+            return Err(Error::NoteIdTaken(id.to_string()));
         }
         let path = join(NOTES_DIR, &file_name(id, title));
-        if storage.read(&path)?.is_some() {
-            return Err(Error::Invalid(format!("{path} already exists")));
+        if storage.exists(&path)? {
+            return Err(Error::FileExists(path));
         }
 
         // `serde_yaml_ng` quotes the values, so any title gives valid YAML.
@@ -465,44 +483,40 @@ impl NoteIndex {
 
         storage.write(&path, &text)?;
         let note = Note::parse(&path, &text);
+        self.lookup.add(self.notes.len(), &note);
         self.notes.push(note.clone());
         Ok(note)
     }
 
-    /// Returns the note that a wikilink or a `note:` tag refers to. Compares
+    /// Returns the note that a wikilink or a note tag refers to. Compares
     /// `target` with the ids, then with the file names without `.md`, then
     /// with the titles, and then with the aliases. Case does not matter for
     /// titles and aliases. Returns `None` if no note matches.
     pub fn resolve(&self, target: &str) -> Option<&Note> {
-        Lookup::new(&self.notes).resolve(target)
+        self.lookup.resolve(target).map(|index| &self.notes[index])
     }
 
     /// Returns the notes that link to `note`, in index order.
     pub fn backlinks(&self, note: &Note) -> Vec<&Note> {
-        let lookup = Lookup::new(&self.notes);
-        let linking: Vec<&Note> = self
-            .notes
+        self.notes
             .iter()
             .filter(|other| other.path != note.path)
             .filter(|other| {
                 other.links.iter().any(|link| {
-                    lookup
-                        .resolve(link)
+                    self.resolve(link)
                         .is_some_and(|target| target.path == note.path)
                 })
             })
-            .collect();
-        linking
+            .collect()
     }
 
     /// Returns each wikilink target that matches no note. Each item is the
     /// path of the note that contains the wikilink, and then the target.
     pub fn broken_links(&self) -> Vec<(&str, &str)> {
-        let lookup = Lookup::new(&self.notes);
         let mut broken = Vec::new();
         for note in &self.notes {
             for link in &note.links {
-                if lookup.resolve(link).is_none() {
+                if self.resolve(link).is_none() {
                     broken.push((note.path.as_str(), link.as_str()));
                 }
             }
@@ -614,7 +628,33 @@ mod tests {
     #[test]
     fn collects_wikilinks_once_and_ignores_code() {
         let note = Note::parse("notes/202611271030-sync-design.md", SYNC);
-        assert_eq!(note.links, vec!["202611271100", "Order matters"]);
+        // A link keeps its heading. `NoteIndex::resolve` decides what the
+        // `#` means.
+        assert_eq!(note.links, vec!["202611271100", "Order matters#why"]);
+    }
+
+    #[test]
+    fn a_title_with_a_number_sign_resolves_before_a_heading() {
+        let index = NoteIndex::from_notes(vec![
+            Note::parse("notes/a.md", "---\ntitle: \"Part #1\"\n---\n"),
+            Note::parse(
+                "notes/b.md",
+                "# Part\n\nSee [[Part #1]] and [[Part#intro]].\n",
+            ),
+        ]);
+        // The whole text is a title, so the `#` is not a heading here.
+        assert_eq!(index.resolve("Part #1").unwrap().path, "notes/a.md");
+        // The longest name wins, so the last `#` starts the heading.
+        assert_eq!(index.resolve("part #1#summary").unwrap().path, "notes/a.md");
+        // No note has the whole text as a name, so the text before the `#`
+        // is the name.
+        assert_eq!(index.resolve("Part#intro").unwrap().path, "notes/b.md");
+        assert_eq!(index.resolve(" Part # intro ").unwrap().path, "notes/b.md");
+        assert!(index.resolve("#intro").is_none());
+
+        let a = index.resolve("Part #1").unwrap();
+        assert_eq!(paths(&index.backlinks(a)), vec!["notes/b.md"]);
+        assert!(index.broken_links().is_empty());
     }
 
     #[test]
@@ -725,6 +765,13 @@ mod tests {
         assert!(text.ends_with("\n---\n\n"), "{text:?}");
         let reloaded = NoteIndex::load(&storage).unwrap();
         assert_eq!(reloaded.notes(), std::slice::from_ref(&created));
+        // The index that created the note finds it at once, by its id and
+        // by its file name. It is equal to an index that read the note from
+        // the storage.
+        for name in ["202611271030", "202611271030-sync-the-hard-part-1"] {
+            assert_eq!(index.resolve(name), Some(&created), "{name}");
+        }
+        assert_eq!(index, reloaded);
         assert_eq!(index.notes(), &[created]);
     }
 

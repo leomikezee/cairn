@@ -16,19 +16,31 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# `cairn init` writes the config file here, not in ~/.config.
-export XDG_CONFIG_HOME="$work/config"
-# `cairn pomo` keeps the timer that runs here, not in ~/.local/state.
-export XDG_STATE_HOME="$work/state"
-# The config file selects the vault, so these must not override it.
-unset CAIRN_VAULT VISUAL EDITOR
-
-vault="$work/vault"
-config="$XDG_CONFIG_HOME/cairn/config.toml"
-
 echo "Building cairn..."
 cargo build --quiet --manifest-path "$repo/Cargo.toml"
 cairn="$repo/target/debug/cairn"
+
+# Keep cairn away from your own config file and your own timer. Linux finds
+# both through the XDG variables, and macOS finds both through HOME. Set
+# HOME after the build, because cargo needs your own HOME.
+export HOME="$work/home"
+export XDG_CONFIG_HOME="$work/config"
+export XDG_STATE_HOME="$work/state"
+# The config file selects the vault, so CAIRN_VAULT must not override it.
+# With no editor variable, no command starts an editor.
+unset CAIRN_VAULT VISUAL EDITOR
+
+vault="$work/vault"
+# `cairn init` writes the config file in `config_dir`, and `cairn pomo`
+# keeps the timer that runs in `state_dir`.
+if [ "$(uname -s)" = Darwin ]; then
+    config_dir="$HOME/Library/Application Support/cairn"
+    state_dir="$config_dir"
+else
+    config_dir="$XDG_CONFIG_HOME/cairn"
+    state_dir="$XDG_STATE_HOME/cairn"
+fi
+config="$config_dir/config.toml"
 
 steps=0
 
@@ -95,13 +107,29 @@ for name in inbox.txt todo.txt done.txt notes journal; do
 done
 exists "$config"
 settings="$(cat "$config")"
-for part in "[tags]" 'due = ["due"]' "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[tui.theme]" 'project = "cyan"' "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[tags]" 'due = ["due"]' 'defer = ["t"]' "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[tui.theme]" 'project = "cyan"' "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
     has "the config file has $part" "$settings" "$part"
 done
 
 # A second init keeps the files and creates nothing.
 out="$("$cairn" init "$vault")"
 lacks "a second init creates nothing" "$out" "created:"
+
+# Init edits the config file and keeps what you wrote in it.
+echo "# my comment" >>"$config"
+"$cairn" init "$vault" >/dev/null
+has "init keeps a comment in the config file" "$(cat "$config")" "# my comment"
+
+# A setting that Cairn does not know is an error, so a misspelled name does
+# not go unnoticed.
+cp "$config" "$work/config.toml.saved"
+printf '\n[pomodoro]\nwork = 50\n' >>"$config"
+if "$cairn" task list >/dev/null 2>&1; then
+    fail "a config file with the unknown table [pomodoro] must fail" ""
+fi
+steps=$((steps + 1))
+echo "ok  an unknown setting is an error"
+cp "$work/config.toml.saved" "$config"
 
 echo
 echo "== add and list =="
@@ -125,6 +153,11 @@ if "$cairn" task add -l kitchen Buy grout >/dev/null 2>&1; then
 fi
 steps=$((steps + 1))
 echo "ok  a project name is not a list"
+if "$cairn" task add -l done Buy grout >/dev/null 2>&1; then
+    fail "add -l done must fail, because a new task does not go to the archive" ""
+fi
+steps=$((steps + 1))
+echo "ok  a new task does not go to the archive"
 
 echo
 echo "== tag, untag, and next =="
@@ -148,6 +181,11 @@ out="$("$cairn" task tag todo:2 due:2026-12-20)"
 has "tag sets a due date" "$out" "due:2026-12-20"
 out="$("$cairn" task untag todo:2 due)"
 lacks "untag removes a tag by its key" "$out" "due:"
+if "$cairn" task tag todo:2 + >/dev/null 2>&1; then
+    fail "tag with a + alone must fail, because the project has no name" ""
+fi
+steps=$((steps + 1))
+echo "ok  a prefix alone is not a project"
 
 echo
 echo "== settings change what next hides =="
@@ -173,7 +211,7 @@ has "the agenda still reads the default key" "$out" "Order the tiles"
 "$cairn" task rm todo:5 >/dev/null
 "$cairn" task move todo:4 inbox >/dev/null
 
-# Back to the default settings.
+# Go back to the default settings.
 cat >"$config" <<EOF
 vault = "$vault"
 EOF
@@ -234,7 +272,7 @@ has "status reports no timer" "$out" "no timer runs"
 out="$("$cairn" pomo start todo:1)"
 has "start shows the phase and the length" "$out" "work 25:00"
 has "start shows the task" "$out" "Quote from Ann"
-exists "$XDG_STATE_HOME/cairn/pomo.state"
+exists "$state_dir/pomo.state"
 out="$("$cairn" pomo status)"
 has "status shows the timer that runs" "$out" "work 2"
 out="$("$cairn" pomo status --short)"
@@ -244,6 +282,11 @@ if "$cairn" pomo start >/dev/null 2>&1; then
 fi
 steps=$((steps + 1))
 echo "ok  a second timer cannot start"
+if "$cairn" pomo break --minutes 0 >/dev/null 2>&1; then
+    fail "break --minutes 0 must fail, because a timer needs 1 minute or more" ""
+fi
+steps=$((steps + 1))
+echo "ok  a timer of 0 minutes cannot start"
 out="$("$cairn" pomo stop)"
 has "stop reports a session that stopped early" "$out" "The log does not get a session"
 out="$("$cairn" pomo break --long)"

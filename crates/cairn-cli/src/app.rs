@@ -1,4 +1,4 @@
-//! The parts that the task commands and the note commands share: the
+//! The parts that the commands and the full-screen interface share: the
 //! context of one run, the error type, and the names of lists and tasks.
 
 use std::io::{BufRead, Write};
@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cairn_core::pomodoro::Lengths;
-use cairn_core::{Date, DirStorage, Entry, ListKind, Rules};
+use cairn_core::vault::{DONE_NAME, INBOX_NAME, TODO_NAME};
+use cairn_core::{Date, DirStorage, Entry, ListKind, Rules, TaskRef};
 
 use crate::cli::Command;
 use crate::tui::theme::Theme;
@@ -39,7 +40,7 @@ pub struct Ctx<'a> {
     /// True if the full-screen interface reads the mouse, from the `[tui]`
     /// table of the config file.
     pub mouse: bool,
-    /// The colours and the styles of the full-screen interface, from the
+    /// The colors and the styles of the full-screen interface, from the
     /// `[tui]` table of the config file and the environment.
     pub theme: Theme,
     /// The command that prints the preview of a note in the full-screen
@@ -107,12 +108,6 @@ pub enum CliError {
 
 pub type CliResult<T> = Result<T, CliError>;
 
-/// The names that a person types for the three todo lists.
-pub const LIST_INBOX: &str = "inbox";
-pub const LIST_TODO: &str = "todo";
-pub const LIST_DONE: &str = "done";
-/// The character between the list and the line in a task reference.
-const REF_SEPARATOR: char = ':';
 /// The text between the words of a task, a title, or a query.
 const WORD_SEPARATOR: &str = " ";
 
@@ -123,6 +118,26 @@ pub fn join_words(words: &[String]) -> String {
 
 pub fn fail<T>(message: impl Into<String>) -> CliResult<T> {
     Err(CliError::Message(message.into()))
+}
+
+/// Splits a command from a setting or from an environment variable into
+/// the program and its arguments. `name` is the name of the setting, for
+/// the error message.
+///
+/// The words follow the quoting rules of a shell, so a quoted argument can
+/// contain spaces, as in `notify-send "Cairn timer"`. Cairn runs the
+/// program directly and not in a shell, so a pipe or a variable has no
+/// meaning. Returns an error for a command without a word, and for a quote
+/// that does not end.
+pub fn command_line(name: &str, command: &str) -> CliResult<(String, Vec<String>)> {
+    let mut words = shlex::split(command).unwrap_or_default().into_iter();
+    match words.next() {
+        Some(program) => Ok((program, words.collect())),
+        None => fail(format!(
+            "{name} is not a command: {command:?}. A command is a program and its arguments, \
+             and each quote needs its end."
+        )),
+    }
 }
 
 /// The text of the skill, from `skills/cairn/SKILL.md`. The build copies the
@@ -147,52 +162,25 @@ pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
     }
 }
 
-/// Returns the list for a name that a person typed: `inbox`, `todo`, or
-/// `done`.
-pub fn parse_list(name: &str) -> CliResult<ListKind> {
-    match name {
-        LIST_INBOX => Ok(ListKind::Inbox),
-        LIST_TODO => Ok(ListKind::Todo),
-        LIST_DONE => Ok(ListKind::Done),
-        other => fail(format!(
-            "{other:?} is not a list. The lists are {LIST_INBOX}, {LIST_TODO}, and {LIST_DONE}. \
-             For a project, add the word +{other} to the task."
+/// Returns the list for a new task: `inbox` or `todo`. The archive takes
+/// only completed tasks, and `cairn task archive` moves them there. The
+/// command-line grammar calls this function for the `--list` option of the
+/// commands that add tasks.
+pub fn parse_open_list(name: &str) -> CliResult<ListKind> {
+    match name.parse::<ListKind>()? {
+        ListKind::Done => fail(format!(
+            "a new task goes to {INBOX_NAME} or {TODO_NAME}, not to {DONE_NAME}. \
+             `cairn task archive` moves the completed tasks to {DONE_NAME}."
         )),
+        kind => Ok(kind),
     }
 }
 
-/// Returns the name that [`parse_list`] accepts for a list.
-pub fn list_name(kind: &ListKind) -> &'static str {
-    match kind {
-        ListKind::Inbox => LIST_INBOX,
-        ListKind::Todo => LIST_TODO,
-        ListKind::Done => LIST_DONE,
-    }
-}
-
-/// Parses a task reference in the form `LIST:LINE`, such as `todo:3`. The
-/// line number starts at 1 and counts blank lines. Returns the list and the
-/// index of the line.
-pub fn parse_task_ref(text: &str) -> CliResult<(ListKind, usize)> {
-    let Some((list, line)) = text.rsplit_once(REF_SEPARATOR) else {
-        return fail(format!(
-            "{text:?} is not a task. Write LIST:LINE, such as todo:3."
-        ));
-    };
-    let line: usize = match line.parse() {
-        Ok(line) if line >= 1 => line,
-        _ => {
-            return fail(format!(
-                "{text:?} is not a task. The part after the colon must be a line number."
-            ))
-        }
-    };
-    Ok((parse_list(list)?, line - 1))
-}
-
-/// Returns the reference that [`parse_task_ref`] accepts for a task.
+/// Returns the reference of a task in the form `LIST:LINE`, such as
+/// `todo:3`. [`TaskRef`] has the form.
 pub fn task_ref(kind: &ListKind, index: usize) -> String {
-    format!("{}{REF_SEPARATOR}{}", list_name(kind), index + 1)
+    let list = *kind;
+    TaskRef { list, index }.to_string()
 }
 
 /// Prints one task on each line, with its reference in an aligned column.
@@ -282,13 +270,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_names_round_trip() {
-        for name in ["inbox", "todo", "done"] {
-            assert_eq!(list_name(&parse_list(name).unwrap()), name);
-        }
+    fn the_archive_takes_no_new_task() {
+        assert_eq!(parse_open_list("inbox").unwrap(), ListKind::Inbox);
+        assert_eq!(parse_open_list("todo").unwrap(), ListKind::Todo);
+        assert!(parse_open_list("done").is_err());
         // A project is a word in a task, not a list.
-        let error = parse_list("kitchen").unwrap_err();
+        let error = parse_open_list("kitchen").unwrap_err();
         assert!(error.to_string().contains("+kitchen"), "{error}");
+    }
+
+    #[test]
+    fn the_grammar_refuses_a_bad_list_a_bad_task_and_line_zero() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::write(dir.join("todo.txt"), "one\ntwo\n").unwrap();
+        for arguments in [
+            vec!["task", "list", "-l", "kitchen"],
+            vec!["task", "move", "todo:1", "kitchen"],
+            vec!["task", "done", "todo"],
+            vec!["task", "done", "todo:0"],
+            vec!["task", "rm", "kitchen:1"],
+            vec!["task", "reorder", "todo:1", "0"],
+            vec!["pomo", "start", "todo:x"],
+        ] {
+            assert!(
+                testing::cairn(dir, &arguments, "").is_err(),
+                "{arguments:?}"
+            );
+        }
+        assert_eq!(testing::file(dir, "todo.txt"), "one\ntwo\n");
+        // The same commands work with a list and a task that exist.
+        assert_eq!(
+            testing::cairn(dir, &["task", "reorder", "todo:1", "2"], "").unwrap(),
+            "todo:2  one\n"
+        );
+    }
+
+    #[test]
+    fn a_command_splits_into_a_program_and_arguments() {
+        let words = |command| command_line("on_finish", command).unwrap();
+        assert_eq!(words("bat"), ("bat".to_string(), Vec::new()));
+        assert_eq!(
+            words("code --wait"),
+            ("code".to_string(), vec!["--wait".to_string()])
+        );
+        // A quoted argument keeps its spaces, and so does a quoted program.
+        assert_eq!(
+            words("notify-send 'Cairn timer' \"is over\""),
+            (
+                "notify-send".to_string(),
+                vec!["Cairn timer".to_string(), "is over".to_string()]
+            )
+        );
+        assert_eq!(
+            words("'/opt/my editor/bin/edit' -w"),
+            (
+                "/opt/my editor/bin/edit".to_string(),
+                vec!["-w".to_string()]
+            )
+        );
+        // No word and a quote without its end are errors that name the
+        // setting.
+        for command in ["", "   ", "notify-send 'Cairn"] {
+            let error = command_line("on_finish", command).unwrap_err();
+            assert!(error.to_string().starts_with("on_finish is not"), "{error}");
+        }
     }
 
     #[test]
@@ -298,16 +344,5 @@ mod tests {
         assert!(output.starts_with("---\nname: cairn\n"), "{output}");
         assert!(output.contains("cairn task add"), "{output}");
         assert!(output.contains("cairn note new"), "{output}");
-    }
-
-    #[test]
-    fn task_refs_round_trip() {
-        assert_eq!(parse_task_ref("todo:3").unwrap(), (ListKind::Todo, 2));
-        assert_eq!(parse_task_ref("inbox:1").unwrap(), (ListKind::Inbox, 0));
-        assert_eq!(task_ref(&ListKind::Todo, 2), "todo:3");
-        assert!(parse_task_ref("kitchen:1").is_err());
-        for bad in ["todo", "todo:", "todo:0", "todo:x", ":3", "todo:-1"] {
-            assert!(parse_task_ref(bad).is_err(), "{bad:?}");
-        }
     }
 }

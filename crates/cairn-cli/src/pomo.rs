@@ -1,13 +1,12 @@
 //! The `cairn pomo` commands.
 //!
-//! No process runs while a timer runs. `start` writes the timer to a state
-//! file outside the vault, and every other command reads that file and
-//! compares it with the current time. A work session or a break that ran to
-//! its end goes to `pomodoro.txt` in the vault.
+//! No process runs while a timer runs. `start` and `break` write the timer
+//! to a state file outside the vault. `status`, `stop`, and `wait` read that
+//! file and compare it with the current time. A work session or a break
+//! that ran to its end goes to `pomodoro.txt` in the vault. `log` reads
+//! `pomodoro.txt`.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
@@ -15,9 +14,9 @@ use std::time::Duration;
 use cairn_core::pomodoro::{
     append_session, format_clock, read_log, sessions_on, LocalTime, Phase, Session, Timer,
 };
-use cairn_core::Vault;
+use cairn_core::{DirStorage, Storage, TaskRef, Vault};
 
-use crate::app::{fail, parse_task_ref, CliResult, Ctx};
+use crate::app::{command_line, fail, CliResult, Ctx};
 use crate::cli::PomoCommand;
 
 /// The name of the state file in the state directory of Cairn.
@@ -31,7 +30,7 @@ pub fn run(command: PomoCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let lines = match command {
         PomoCommand::Start { task, minutes } => {
             let task = match task {
-                Some(reference) => Some(task_text(ctx, &reference)?),
+                Some(reference) => Some(task_text(ctx, reference)?),
                 None => None,
             };
             start_work(ctx, task.as_deref(), minutes)?
@@ -80,46 +79,47 @@ pub fn start_break(ctx: &mut Ctx<'_>, long: bool, minutes: Option<u32>) -> CliRe
     Ok(lines)
 }
 
-fn state_file(ctx: &Ctx<'_>) -> PathBuf {
-    ctx.state_dir.join(STATE_FILE)
+/// Returns the storage for the state folder of Cairn. The state file goes
+/// through the same storage as the vault files. A write is then complete or
+/// absent, so a prompt that reads the timer never sees half a file.
+fn state(state_dir: &Path) -> DirStorage {
+    DirStorage::new(state_dir)
 }
 
 /// Returns one line about the timer for the status line of the full-screen
 /// interface: the phase, the time that remains, and the task. Returns `None`
 /// if no timer runs or the stored timer cannot be read.
 pub fn summary(state_dir: &Path, now: i64) -> Option<String> {
-    let text = fs::read_to_string(state_dir.join(STATE_FILE)).ok()?;
-    let timer = Timer::parse(&text).ok()?;
+    let timer = read_timer(state_dir).ok()??;
     Some(describe(&timer, now))
 }
 
 /// Reads the stored timer. Returns `None` if no timer is stored.
-fn load(ctx: &Ctx<'_>) -> CliResult<Option<Timer>> {
-    match fs::read_to_string(state_file(ctx)) {
-        Ok(text) => Ok(Some(Timer::parse(&text)?)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+fn read_timer(state_dir: &Path) -> CliResult<Option<Timer>> {
+    match state(state_dir).read(STATE_FILE)? {
+        Some(text) => Ok(Some(Timer::parse(&text)?)),
+        None => Ok(None),
     }
 }
 
+fn load(ctx: &Ctx<'_>) -> CliResult<Option<Timer>> {
+    read_timer(&ctx.state_dir)
+}
+
 fn save(ctx: &Ctx<'_>, timer: &Timer) -> CliResult<()> {
-    fs::create_dir_all(&ctx.state_dir)?;
-    fs::write(state_file(ctx), timer.to_text())?;
+    state(&ctx.state_dir).write(STATE_FILE, &timer.to_text())?;
     Ok(())
 }
 
 fn clear(ctx: &Ctx<'_>) -> CliResult<()> {
-    match fs::remove_file(state_file(ctx)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-    }
+    state(&ctx.state_dir).remove(STATE_FILE)?;
+    Ok(())
 }
 
-/// Makes room for a new timer. A timer that still runs is an error. A phase
-/// that is over goes to the log, so a person who starts the next phase
-/// without `stop` does not lose the session. Returns the line about the
-/// logged session, if there is one.
+/// Removes the stored timer before a new timer starts. A timer that still
+/// runs is an error. A phase that is over goes to the log, so a person who
+/// starts the next phase without `stop` does not lose the session. Returns
+/// the line about the logged session, if there is one.
 fn settle(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
     let Some(timer) = load(ctx)? else {
         return Ok(Vec::new());
@@ -147,12 +147,11 @@ fn record(ctx: &mut Ctx<'_>, timer: &Timer) -> CliResult<String> {
 
 /// Returns the text of a task for the timer: the body, without the
 /// priority and the dates at the start of the line.
-fn task_text(ctx: &Ctx<'_>, reference: &str) -> CliResult<String> {
-    let (kind, index) = parse_task_ref(reference)?;
+fn task_text(ctx: &Ctx<'_>, reference: TaskRef) -> CliResult<String> {
     let vault = Vault::load(&ctx.storage)?;
-    match vault.list(&kind).file().get(index) {
+    match vault.list(&reference.list).file().get(reference.index) {
         Some(task) if !task.is_blank() => Ok(task.body().trim().to_string()),
-        _ => fail(format!("no task at {reference}")),
+        _ => Err(cairn_core::Error::NoTask(reference).into()),
     }
 }
 
@@ -243,10 +242,11 @@ fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
     if let Some(command) = &ctx.on_finish {
         // The setting can contain arguments, as in `notify-send Cairn`. The
         // message is the last argument.
-        let mut words = command.split_whitespace();
-        if let Some(program) = words.next() {
-            Command::new(program).args(words).arg(&message).status()?;
-        }
+        let (program, arguments) = command_line("on_finish", command)?;
+        Command::new(program)
+            .args(arguments)
+            .arg(&message)
+            .status()?;
     }
     Ok(())
 }
@@ -362,6 +362,23 @@ mod tests {
         assert_eq!(
             cairn(dir, &["pomo", "status"], "").unwrap(),
             "no timer runs\n"
+        );
+    }
+
+    #[test]
+    fn a_length_of_zero_minutes_changes_nothing() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        cairn(dir, &["pomo", "start"], "").unwrap();
+        // The work session is over. The command fails before it logs the
+        // session, so the next command still logs it.
+        let later = NOW + minutes(25);
+        assert!(cairn_at(dir, &["pomo", "break", "--minutes", "0"], "", later).is_err());
+        assert!(cairn_at(dir, &["pomo", "start", "--minutes", "0"], "", later).is_err());
+        assert!(!dir.join("pomodoro.txt").exists());
+        assert_eq!(
+            cairn_at(dir, &["pomo", "stop"], "", later).unwrap(),
+            "logged  2026-11-27 10:30 25m\n"
         );
     }
 

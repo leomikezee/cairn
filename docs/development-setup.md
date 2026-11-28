@@ -8,7 +8,7 @@ the tests. You need Nix with flakes enabled. direnv is optional.
 `flake.nix` pins the tools: `cargo`, `rustc`, `clippy`, `rustfmt`, and
 `rust-analyzer`.
 
-If you use direnv:
+If you use direnv, do these steps:
 
 1. Go to the repository.
 
@@ -41,15 +41,8 @@ Each group of tests in the output ends with a line that starts with
 
 ## Check your change before you commit
 
-Run each of these commands.
-
-```sh
-cargo fmt
-cargo test
-cargo clippy --all-targets -- -D warnings
-scripts/smoke-test.sh
-nix fmt
-```
+Run each command in the
+[table of commands](../AGENTS.md#commands), except the benchmark.
 
 `cargo clippy` prints nothing after `Finished` when the code has no lint
 warnings.

@@ -3,10 +3,12 @@
 //! - [`state`] holds the tab, the rows, and the selection. It does not know
 //!   about the terminal.
 //! - [`browse`] builds the folders of the notes, and [`calendar`] builds
-//!   the month grid.
+//!   the grids of days.
+//! - [`keys`] has the table of the keys: what each key does, and when the
+//!   bottom rows show it.
 //! - [`preview`] runs the program that previews a note, if the config
 //!   file names one.
-//! - [`theme`] has the colours and the styles.
+//! - [`theme`] has the colors and the styles.
 //! - [`view`] computes the layout and draws the screen.
 //! - [`watch`] reports the files that another program changed.
 //! - This module owns the terminal. It reads the keys and the mouse and
@@ -14,6 +16,7 @@
 
 mod browse;
 mod calendar;
+mod keys;
 mod preview;
 mod state;
 pub mod theme;
@@ -24,8 +27,8 @@ use std::io;
 use std::time::Duration;
 
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEvent, KeyEventKind, KeyModifiers,
+    MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
@@ -36,9 +39,10 @@ use tui_input::backend::crossterm::EventHandler;
 use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
 
+use self::keys::Action;
 use self::preview::Previewer;
-use self::state::{AgendaView, App, Focus, Mode, Prompt, Tab};
-use self::view::{Areas, KEY_BACKSPACE, KEY_ENTER, KEY_ESC, KEY_TAB};
+use self::state::{App, Focus, Mode};
+use self::view::Areas;
 use self::watch::Watch;
 
 /// The longest time without a new drawing of the screen. The pomodoro timer
@@ -46,9 +50,6 @@ use self::watch::Watch;
 const TICK: Duration = Duration::from_millis(500);
 /// The number of rows that one step of the mouse wheel moves the selection.
 const WHEEL_ROWS: isize = 3;
-/// The number of days that the selected day moves for one line of the
-/// month grid.
-const DAYS_IN_WEEK: i64 = 7;
 /// The text between two lines of a timer command in the status line.
 const LINE_SEPARATOR: &str = "  ";
 
@@ -60,7 +61,12 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     if ctx.mouse {
         // Without this call the terminal keeps the mouse for its own text
         // selection, and the interface gets no mouse events.
-        execute!(io::stdout(), EnableMouseCapture)?;
+        if let Err(error) = execute!(io::stdout(), EnableMouseCapture) {
+            // The terminal is already in the mode of the interface. Give it
+            // back before the error goes to the person.
+            ratatui::restore();
+            return Err(error.into());
+        }
     }
     let result = event_loop(&mut terminal, &mut app, ctx);
     // Give the terminal back in every case, also after an error.
@@ -82,7 +88,8 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         if let Some(watch) = &mut watch {
             if matches!(app.mode(), Mode::Normal) && watch.poll() {
                 let pending = watch.take();
-                app.reload_changed(&ctx.storage, pending.lists, pending.notes)?;
+                let result = app.reload_changed(&ctx.storage, pending.lists, pending.notes);
+                report(app, result);
             }
         }
         // The interface stays open, so it reads the clock for each drawing.
@@ -116,20 +123,23 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         match event::read()? {
             // A terminal can report the release of a key too. Act only on
             // the press.
-            Event::Key(key) if key.kind == KeyEventKind::Press => on_key(key, app, ctx)?,
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                let result = on_key(key, app, ctx);
+                report(app, result);
+            }
             Event::Mouse(mouse) => {
                 let size = terminal.size()?;
                 let screen = Rect::new(0, 0, size.width, size.height);
                 let areas = Areas::for_app(screen, app);
                 // A click on a key of the bottom rows does what the key
-                // does. This works while the input line or a question is
-                // open too, for the keys that accept and cancel.
+                // does. The click works while the input line or a question
+                // is open too.
                 let key = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
                     .then(|| view::key_at(app, &areas, mouse.column, mouse.row))
-                    .flatten()
-                    .and_then(key_code);
+                    .flatten();
                 if let Some(code) = key {
-                    on_key(KeyEvent::new(code, KeyModifiers::NONE), app, ctx)?;
+                    let result = on_key(KeyEvent::new(code, KeyModifiers::NONE), app, ctx);
+                    report(app, result);
                 } else if matches!(app.mode(), Mode::Normal) {
                     // The other uses of the mouse do nothing while the
                     // input line or a question is open. When the button
@@ -137,7 +147,8 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
                     // row under the mouse.
                     if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
                         if let Some((from, to)) = app.end_row_drag() {
-                            app.move_row(&mut ctx.storage, from, to)?;
+                            let result = app.move_row(&mut ctx.storage, from, to);
+                            report(app, result);
                         }
                     }
                     on_mouse(mouse, &areas, list_state.offset(), app);
@@ -149,158 +160,92 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
     Ok(())
 }
 
+/// Does what a key does now. The table of the keys says what that is.
+///
+/// A key that the table does not have in this state has the default of the
+/// mode. The input line takes the key as text, the question before a delete
+/// takes it as a no, and the tab ignores it.
 fn on_key(key: KeyEvent, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    if matches!(app.mode(), Mode::Input { .. }) {
-        match key.code {
-            KeyCode::Enter => app.submit(&mut ctx.storage)?,
-            KeyCode::Esc => app.cancel(),
-            // The input line handles the characters, the arrow keys,
-            // Backspace, Delete, Home, End, and the Ctrl keys of a shell.
-            _ => {
-                if let Some(input) = app.input_mut() {
-                    input.handle_event(&Event::Key(key));
-                }
-            }
-        }
-        return Ok(());
+    if let Some(action) = keys::action_for(app, key.code) {
+        return apply(action, app, ctx);
     }
     if matches!(app.mode(), Mode::ConfirmDelete(..)) {
-        match key.code {
-            KeyCode::Char('y') => app.confirm_delete(&mut ctx.storage)?,
-            _ => app.cancel(),
-        }
-        return Ok(());
-    }
-    // A grid of days is the month view or the year view of the Agenda
-    // tab. A dated view is every view of that tab except the schedule.
-    // While the details pane has the focus, the keys that move the
-    // selection work in that pane, and not on the grid or on the folders.
-    // The same holds for the preview of a note.
-    let detail = app.focus() != Focus::List;
-    let grid = app.grid_day().is_some() && !detail;
-    let dated = matches!(app.agenda_view(), Some(view) if view != AgendaView::Schedule);
-    let browser = app.browser() && !detail;
-    match key.code {
-        KeyCode::Char('q') => app.quit = true,
-        // Esc removes the filter first, and quits when no filter is set.
-        // It does the same in every pane.
-        KeyCode::Esc => {
-            if !app.clear_filter() {
-                app.quit = true;
-            }
-        }
-        // Enter goes into the thing under the selection: the details pane
-        // from the list, a folder, a day of a grid, or the note of a row of
-        // the details pane.
-        KeyCode::Enter => app.enter(),
-        // o goes to the next pane of the tab, and O to the pane before.
-        KeyCode::Char('o') => app.cycle_focus(1),
-        KeyCode::Char('O') => app.cycle_focus(-1),
-        // The keys that go to the left do nothing in a pane that is not
-        // the list. The keys that go round the panes give the focus back
-        // to the list.
-        KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if detail => {}
-        // In the first column of the Notes tab, these keys open the
-        // selected row, as they open a folder in the list. The other panes
-        // have no place at their right.
-        KeyCode::Char('l') | KeyCode::Right if app.focus() == Focus::Parent => app.enter(),
-        KeyCode::Char('l') | KeyCode::Right if detail => {}
-        KeyCode::Char('v') => app.cycle_view(1),
-        KeyCode::Char('V') => app.cycle_view(-1),
-        // In a grid of days, the keys that move the selection move the
-        // selected day.
-        KeyCode::Char('h') | KeyCode::Left if grid => app.move_day(-1),
-        KeyCode::Char('l') | KeyCode::Right if grid => app.move_day(1),
-        KeyCode::Char('j') | KeyCode::Down if grid => app.move_day(DAYS_IN_WEEK),
-        KeyCode::Char('k') | KeyCode::Up if grid => app.move_day(-DAYS_IN_WEEK),
-        // In a dated view, a step is the unit of the view: a day, a week,
-        // a month, or a year.
-        KeyCode::Char('[') if dated => app.move_period(-1),
-        KeyCode::Char(']') if dated => app.move_period(1),
-        KeyCode::Char('h') | KeyCode::Left if dated => app.move_period(-1),
-        KeyCode::Char('l') | KeyCode::Right if dated => app.move_period(1),
-        KeyCode::Char('.') if dated => app.go_today(),
-        // In the folders of the Notes tab, these keys go into a folder and
-        // out of a folder.
-        KeyCode::Char('l') | KeyCode::Right if browser => app.open_selected(),
-        KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if browser => app.go_up(),
-        KeyCode::Char('j') | KeyCode::Down => app.move_by(1),
-        KeyCode::Char('k') | KeyCode::Up => app.move_by(-1),
-        // Only Tab, Shift+Tab, and the numbers change the tab. The arrow
-        // keys and h and l do other things in some tabs, so they change the
-        // tab in none.
-        KeyCode::Tab => app.next_tab(),
-        KeyCode::BackTab => app.previous_tab(),
-        KeyCode::Char('a') => app.ask(Prompt::Add),
-        KeyCode::Char('e') => app.ask(Prompt::Edit),
-        KeyCode::Char('t') => app.ask(Prompt::Tag),
-        KeyCode::Char('T') => app.ask(Prompt::Untag),
-        KeyCode::Char('/') => app.ask(Prompt::Filter),
-        KeyCode::Char('x') => app.complete(&mut ctx.storage)?,
-        // The capital letter undoes the small letter.
-        KeyCode::Char('X') => app.reopen(&mut ctx.storage)?,
-        KeyCode::Char('d') => app.ask_delete(),
-        KeyCode::Char('J') => app.move_task(&mut ctx.storage, 1)?,
-        KeyCode::Char('K') => app.move_task(&mut ctx.storage, -1)?,
-        KeyCode::Char('m') => app.move_to_todo(&mut ctx.storage)?,
-        KeyCode::Char('p') => {
-            let task = app.current_task_text();
-            let result = pomo::start_work(ctx, task.as_deref(), None);
-            show_timer_result(app, result);
-        }
-        KeyCode::Char('b') => {
-            let result = pomo::start_break(ctx, false, None);
-            show_timer_result(app, result);
-        }
-        KeyCode::Char('P') => {
-            let result = pomo::stop(ctx);
-            show_timer_result(app, result);
-        }
-        KeyCode::Char('r') => app.reload(&ctx.storage)?,
-        KeyCode::Char(digit) => {
-            if let Some(tab) = tab_for_digit(digit) {
-                app.set_tab(tab);
-            }
-        }
-        _ => {}
+        app.cancel();
+    } else if let Some(input) = app.input_mut() {
+        // The input line handles the characters, the arrow keys,
+        // Backspace, Delete, Home, End, and the Ctrl keys of a shell.
+        input.handle_event(&Event::Key(key));
     }
     Ok(())
 }
 
-/// Shows the lines of a timer command in the status line. An error, for
-/// example a timer that still runs, is a message and does not close the
-/// interface.
-fn show_timer_result(app: &mut App, result: CliResult<Vec<String>>) {
-    app.message = match result {
-        Ok(lines) => lines.join(LINE_SEPARATOR),
-        Err(error) => error.to_string(),
-    };
+/// Applies an action of a key to the state.
+fn apply(action: Action, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
+    match action {
+        Action::Quit => app.quit = true,
+        Action::Escape => {
+            if !app.clear_filter() {
+                app.quit = true;
+            }
+        }
+        Action::Enter => app.enter(),
+        Action::CycleFocus(step) => app.cycle_focus(step),
+        Action::CycleView(step) => app.cycle_view(step),
+        Action::MoveDay(days) => app.move_day(days),
+        Action::MovePeriod(steps) => app.move_period(steps),
+        Action::Today => app.go_today(),
+        Action::OpenSelected => app.open_selected(),
+        Action::GoUp => app.go_up(),
+        Action::MoveBy(delta) => app.move_by(delta),
+        // Only Tab, Shift+Tab, and the numbers change the tab. The arrow
+        // keys and h and l do other things in some tabs, so they change the
+        // tab in none.
+        Action::NextTab => app.next_tab(),
+        Action::PreviousTab => app.previous_tab(),
+        Action::SetTab(tab) => app.set_tab(tab),
+        Action::Ask(prompt) => app.ask(prompt),
+        Action::Complete => app.complete(&mut ctx.storage)?,
+        Action::Reopen => app.reopen(&mut ctx.storage)?,
+        Action::AskDelete => app.ask_delete(),
+        Action::MoveTask(delta) => app.move_task(&mut ctx.storage, delta)?,
+        Action::ToTodo => app.move_to_todo(&mut ctx.storage)?,
+        Action::StartWork => {
+            let task = app.current_task_text();
+            let result = pomo::start_work(ctx, task.as_deref(), None);
+            show_timer_result(app, result);
+        }
+        Action::StartBreak => {
+            let result = pomo::start_break(ctx, false, None);
+            show_timer_result(app, result);
+        }
+        Action::StopTimer => {
+            let result = pomo::stop(ctx);
+            show_timer_result(app, result);
+        }
+        Action::Reload => app.reload(&ctx.storage)?,
+        Action::Submit => app.submit(&mut ctx.storage)?,
+        Action::Cancel => app.cancel(),
+        Action::ConfirmDelete => app.confirm_delete(&mut ctx.storage)?,
+    }
+    Ok(())
 }
 
-/// Returns the key for the text of a key in the bottom rows, such as `x`,
-/// `Enter`, or `Tab`. Returns `None` for a text that is not one key, such
-/// as `1-6`.
-fn key_code(text: &str) -> Option<KeyCode> {
-    match text {
-        KEY_ENTER => Some(KeyCode::Enter),
-        KEY_TAB => Some(KeyCode::Tab),
-        KEY_ESC => Some(KeyCode::Esc),
-        KEY_BACKSPACE => Some(KeyCode::Backspace),
-        _ => {
-            let mut characters = text.chars();
-            let character = characters.next()?;
-            characters
-                .next()
-                .is_none()
-                .then_some(KeyCode::Char(character))
-        }
+/// Shows the error of an action in the status line. A file that the
+/// interface cannot read or write is a message and does not close the
+/// interface. Only an error of the terminal itself closes it.
+fn report(app: &mut App, result: CliResult<()>) {
+    if let Err(error) = result {
+        app.message = error.to_string();
     }
 }
 
-/// Returns the tab for a number key. The key `1` is the first tab.
-fn tab_for_digit(digit: char) -> Option<Tab> {
-    let number = digit.to_digit(10)? as usize;
-    Tab::ALL.get(number.checked_sub(1)?).copied()
+/// Shows the lines of a timer command in the status line. An error, for
+/// example a timer that still runs, is a message too.
+fn show_timer_result(app: &mut App, result: CliResult<Vec<String>>) {
+    match result {
+        Ok(lines) => app.message = lines.join(LINE_SEPARATOR),
+        Err(error) => report(app, Err(error)),
+    }
 }
 
 fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
@@ -410,8 +355,8 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
 fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
     let (column, row) = (mouse.column, mouse.row);
     if areas.in_preview(column, row) {
-        // The preview scrolls only if it has more rows than its pane, which
-        // is when it has a scrollbar.
+        // The preview scrolls only if it has more rows than its pane. It
+        // has a scrollbar in that case.
         if view::preview_overflow(app, areas) > 0 {
             app.scroll_preview(step * WHEEL_ROWS);
         }
@@ -427,9 +372,11 @@ fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &
 
 #[cfg(test)]
 mod tests {
+    use super::state::{AgendaView, Tab};
     use super::*;
     use crate::config::Config;
     use cairn_core::{Date, MemoryStorage};
+    use ratatui::crossterm::event::KeyCode;
 
     fn app() -> App {
         let storage = MemoryStorage::with_files(&[
@@ -450,29 +397,15 @@ mod tests {
     }
 
     #[test]
-    fn the_text_of_a_key_in_the_bottom_rows_gives_the_key() {
-        assert_eq!(key_code("x"), Some(KeyCode::Char('x')));
-        assert_eq!(key_code("X"), Some(KeyCode::Char('X')));
-        assert_eq!(key_code("["), Some(KeyCode::Char('[')));
-        assert_eq!(key_code("/"), Some(KeyCode::Char('/')));
-        assert_eq!(key_code(KEY_ENTER), Some(KeyCode::Enter));
-        assert_eq!(key_code(KEY_TAB), Some(KeyCode::Tab));
-        assert_eq!(key_code(KEY_ESC), Some(KeyCode::Esc));
-        assert_eq!(key_code(KEY_BACKSPACE), Some(KeyCode::Backspace));
-        // A range of keys and a word are not one key.
-        assert_eq!(key_code("1-6"), None);
-        assert_eq!(key_code("another key"), None);
-        assert_eq!(key_code(""), None);
-    }
-
-    #[test]
     fn a_number_key_selects_a_tab() {
-        assert_eq!(tab_for_digit('1'), Some(Tab::Inbox));
-        assert_eq!(tab_for_digit('2'), Some(Tab::Next));
-        assert_eq!(tab_for_digit('5'), Some(Tab::Notes));
-        assert_eq!(tab_for_digit('6'), Some(Tab::Review));
-        for other in ['0', '7', '9', 'a'] {
-            assert_eq!(tab_for_digit(other), None, "{other}");
+        let app = app();
+        let tab = |digit| keys::action_for(&app, KeyCode::Char(digit));
+        assert_eq!(tab('1'), Some(Action::SetTab(Tab::Inbox)));
+        assert_eq!(tab('2'), Some(Action::SetTab(Tab::Next)));
+        assert_eq!(tab('5'), Some(Action::SetTab(Tab::Notes)));
+        assert_eq!(tab('6'), Some(Action::SetTab(Tab::Review)));
+        for other in ['0', '7', '9'] {
+            assert_eq!(tab(other), None, "{other}");
         }
     }
 
@@ -608,7 +541,7 @@ mod tests {
         let down = MouseEventKind::ScrollDown;
         let up = MouseEventKind::ScrollUp;
 
-        // The second argument of the wheel is the first row in view.
+        // The third argument of `on_mouse` is the first row in view.
         on_mouse(mouse(down, 5, 5), &areas, 0, &mut app);
         assert_eq!(app.list_scroll(), Some(3));
         assert_eq!(app.selected(), 0);
@@ -672,8 +605,8 @@ mod tests {
         assert_eq!(app.preview_scroll(), 2);
         app.select_last();
         assert_eq!(app.preview_scroll(), 82);
-        // The screen sets how far the preview scrolls: as far as the rows
-        // that do not fit in the pane.
+        // The screen sets how far the preview scrolls. The limit is the
+        // number of rows that do not fit in the pane.
         let limit = view::preview_overflow(&app, &areas);
         app.set_preview_limit(limit);
         assert_eq!(app.preview_scroll(), limit);

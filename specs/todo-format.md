@@ -72,7 +72,7 @@ a front end can hide the tasks with some contexts.
 
 ## Tags that have a meaning in Cairn
 
-Four tags have a meaning. The format does not fix their keys. A front end
+Five tags have a meaning. The format does not fix their keys. A front end
 has a setting with a list of keys for each one, so you can use keys in your
 own language. The table shows the default key of the `cairn` command.
 
@@ -82,21 +82,25 @@ own language. The table shows the default key of the `cairn` command.
 | The task repeats. See [Repeating tasks](#repeating-tasks). | `rec:<interval>` | An interval |
 | The priority that a completed task had. | `pri:A` | A letter from `A` to `Z` |
 | The task refers to a note. | `note:<id>` | The id of the note |
+| A defer date. It moves when the task repeats. See [Repeating tasks](#repeating-tasks). | `t:YYYY-MM-DD` | A date |
 
 - Cairn reads the first key of the list that a task has.
 - When Cairn writes one of these tags, it changes the key that the task
   already has. If the task has none of the keys, Cairn writes the first
   key of the list.
+- The defer tag is different. A task can have a defer date under each key
+  of the list, and Cairn reads all of them.
 - If the list of a tag is empty, that meaning is off.
 - If Cairn cannot read the value of one of these tags, the tag has no
   effect, and Cairn keeps the tag as written. An example is `due:soon`.
 
-The rest of this document writes the default keys, `due:`, `rec:`, and
-`pri:`. The [command reference](../docs/command-reference.md#tag-keys)
+The rest of this document writes the default keys, `due:`, `rec:`, `pri:`,
+and `t:`. The [command reference](../docs/command-reference.md#tag-keys)
 lists the settings of the `cairn` command.
 
-No other tag has a meaning in the format. A front end can let you name tags
-that hide a task, for example `t:2026-12-15` for a defer date.
+No other tag has a meaning in the format. A defer tag does not hide a task.
+A front end lets you name the tags that hide a task from each view, and
+those tags can be the defer tags.
 [Hidden tasks](vault-format.md#hidden-tasks) has the rules.
 
 ### Completed tasks
@@ -130,9 +134,9 @@ When you complete a repeating task, Cairn adds the next task on the line
 after the completed task. The next task is open and has the same text and
 the same priority.
 
-A defer date is a date in a tag that your settings name to hide a task from
-the next actions. A task can have more than one. Only those tags move. A
-date in any other tag stays as it is.
+A defer date is a date in a defer tag. A task can have more than one. Only
+the defer tags move. A date in any other tag stays as it is, and that
+includes a tag that only hides the task from a view.
 
 The dates of the next task follow these rules:
 

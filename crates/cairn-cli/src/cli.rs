@@ -1,11 +1,15 @@
-//! The command-line grammar. Every task command is under `cairn task`, and
-//! every note command is under `cairn note`.
+//! The command-line grammar. Every task command is under `cairn task`,
+//! every note command is under `cairn note`, and every timer command is
+//! under `cairn pomo`.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use cairn_core::vault::INBOX_NAME;
+use cairn_core::{ListKind, TaskRef};
 use clap::{Parser, Subcommand};
 
-use crate::app::LIST_INBOX;
+use crate::app::parse_open_list;
 use crate::config::VAULT_VARIABLE;
 
 #[derive(Debug, Parser)]
@@ -27,7 +31,8 @@ pub struct Cli {
 pub enum Command {
     /// Create a vault with its lists and folders, and make it the default vault
     Init {
-        /// The folder. The default is the current folder.
+        /// The folder. The default is the folder of --vault or CAIRN_VAULT,
+        /// and then the current folder.
         path: Option<PathBuf>,
     },
     /// Print the skill that teaches an LLM the vault format and the commands
@@ -50,9 +55,9 @@ pub enum PomoCommand {
     /// Start a work session
     Start {
         /// The task that you work on, in the form LIST:LINE
-        task: Option<String>,
+        task: Option<TaskRef>,
         /// The length in minutes. The default comes from the config file.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         minutes: Option<u32>,
     },
     /// Start a break. Cairn chooses a short break or a long break.
@@ -61,20 +66,22 @@ pub enum PomoCommand {
         #[arg(long)]
         long: bool,
         /// The length in minutes. The default comes from the config file.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         minutes: Option<u32>,
     },
     /// Show the timer
     Status {
-        /// Print only the time that remains, for a prompt or a status bar
+        /// Print only the time that remains, for a prompt or a status bar.
+        /// After the end of the timer, print that the phase is over.
         #[arg(long)]
         short: bool,
     },
-    /// Stop the timer. A work session that is over goes to the log.
+    /// Stop the timer. A work session or a break that is over goes to the
+    /// log.
     Stop,
     /// Wait until the timer ends, then ring the bell and notify
     Wait,
-    /// Show the work sessions in the log
+    /// Show the work sessions and the breaks in the log, with their totals
     Log {
         /// The number of days to show. 1 is today.
         #[arg(long, default_value_t = 1, value_name = "N")]
@@ -87,8 +94,8 @@ pub enum TaskCommand {
     /// Add a task. The default list is the inbox.
     Add {
         /// The list: inbox or todo
-        #[arg(short, long, default_value = LIST_INBOX, value_name = "LIST")]
-        list: String,
+        #[arg(short, long, default_value = INBOX_NAME, value_name = "LIST", value_parser = parse_open_list)]
+        list: ListKind,
         /// Put the task at the top of the list
         #[arg(long)]
         top: bool,
@@ -99,9 +106,10 @@ pub enum TaskCommand {
     /// Show tasks. Narrow the result with @context, +project, and words.
     List {
         /// Show only this list: inbox, todo, or done. Repeat the option for
-        /// more lists.
+        /// more lists. The tasks of the done list are completed, so add
+        /// --done or --all to see them.
         #[arg(short, long = "list", value_name = "LIST")]
-        lists: Vec<String>,
+        lists: Vec<ListKind>,
         /// Show open and completed tasks
         #[arg(long)]
         all: bool,
@@ -123,19 +131,19 @@ pub enum TaskCommand {
     Done {
         /// Tasks in the form LIST:LINE, such as todo:3
         #[arg(required = true, value_name = "TASK")]
-        tasks: Vec<String>,
+        tasks: Vec<TaskRef>,
     },
     /// Reopen a completed task
     Reopen {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
     },
     /// Move a task to another list
     Move {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
         /// The destination: inbox, todo, or done
-        list: String,
+        list: ListKind,
         /// Put the task at the top of the list
         #[arg(long)]
         top: bool,
@@ -143,7 +151,7 @@ pub enum TaskCommand {
     /// Add words to a task: +project, @context, or key:value
     Tag {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
         /// Words such as +kitchen, @waiting, or due:2026-12-05
         #[arg(required = true, value_name = "WORD")]
         words: Vec<String>,
@@ -151,7 +159,7 @@ pub enum TaskCommand {
     /// Remove words from a task: +project, @context, or a tag key
     Untag {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
         /// Words such as +kitchen, @waiting, or due
         #[arg(required = true, value_name = "WORD")]
         words: Vec<String>,
@@ -159,14 +167,15 @@ pub enum TaskCommand {
     /// Move a task to another line of the same list
     Reorder {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
         /// The new line number
-        line: usize,
+        line: NonZeroUsize,
     },
-    /// Replace the text of a task
+    /// Replace the whole line of a task. The new text sets the priority, the
+    /// dates, and the completion mark too.
     Edit {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
         /// The new text of the task
         #[arg(required = true)]
         text: Vec<String>,
@@ -174,7 +183,7 @@ pub enum TaskCommand {
     /// Delete a task
     Rm {
         /// The task in the form LIST:LINE
-        task: String,
+        task: TaskRef,
     },
     /// Move all completed tasks to done.txt
     Archive,
@@ -191,16 +200,17 @@ pub enum TaskCommand {
         /// The todo.txt file
         file: PathBuf,
         /// The list: inbox or todo
-        #[arg(short, long, default_value = LIST_INBOX, value_name = "LIST")]
-        list: String,
+        #[arg(short, long, default_value = INBOX_NAME, value_name = "LIST", value_parser = parse_open_list)]
+        list: ListKind,
     },
-    /// Show the projects and the number of open tasks in each one
+    /// Show the projects, with the number of open tasks and of next actions
+    /// in each one
     Projects,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum NoteCommand {
-    /// Create a note and open it in $EDITOR
+    /// Create a note and open it in the editor of $VISUAL or $EDITOR
     New {
         /// The type of the note, such as fleeting, literature, or permanent
         #[arg(long = "type", value_name = "TYPE")]
@@ -208,7 +218,7 @@ pub enum NoteCommand {
         /// A tag. Repeat the option for more tags.
         #[arg(short, long = "tag", value_name = "TAG")]
         tags: Vec<String>,
-        /// Do not open the note in $EDITOR
+        /// Do not open the note in the editor
         #[arg(long)]
         no_edit: bool,
         /// The title of the note
@@ -228,17 +238,17 @@ pub enum NoteCommand {
     },
     /// Print a note
     Show {
-        /// The id, the file name, or the title of the note
+        /// The id, the file name, the title, or an alias of the note
         note: String,
     },
-    /// Open a note in $EDITOR
+    /// Open a note in the editor of $VISUAL or $EDITOR
     Open {
-        /// The id, the file name, or the title of the note
+        /// The id, the file name, the title, or an alias of the note
         note: String,
     },
     /// Show the notes that link to a note
     Backlinks {
-        /// The id, the file name, or the title of the note
+        /// The id, the file name, the title, or an alias of the note
         note: String,
     },
     /// Show the wikilinks that match no note

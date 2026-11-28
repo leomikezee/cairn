@@ -36,8 +36,8 @@ An adapter implements these operations for one sync method.
 | Git | Git adapter, built last |
 
 `cairn serve` is a small server that implements WebDAV and hosts the web
-app.
-With `cairn serve`, you can host your own sync and install nothing else.
+app. With `cairn serve`, you can host your own sync and install nothing
+else.
 
 The put-if-unchanged operation prevents one device from overwriting the
 upload of another device. The second device gets a failure, merges, and
@@ -47,7 +47,8 @@ with the same result.
 ### Folder mode
 
 In folder mode, a folder sync tool moves the files and Cairn does not sync.
-Cairn works on the local folder and does three things to make that safe:
+Cairn works on the local folder and does three things to keep the files
+safe:
 
 - Cairn writes each file atomically, so the sync tool never reads a partial
   file.

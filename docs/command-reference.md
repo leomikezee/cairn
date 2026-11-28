@@ -26,6 +26,7 @@ due = ["due"]
 rec = ["rec"]
 pri = ["pri"]
 note = ["note"]
+defer = ["t"]
 
 [tui]
 mouse = true
@@ -68,7 +69,13 @@ hide_tags = []
 ```
 
 `vault` is the vault folder. `cairn init` writes the file with every
-setting.
+setting. If the file exists, `cairn init` sets `vault` and adds the
+settings that the file does not have. Your values, your comments, and the
+order of the file stay.
+
+A setting or a table that Cairn does not know is an error. A misspelled
+name, for example `[pomodoro]`, therefore stops every command with a
+message, and Cairn does not ignore it.
 
 No context and no tag has a meaning in the code of Cairn. The config file
 is the only place that gives one a meaning.
@@ -84,15 +91,17 @@ list of keys, so you can add keys in your own language.
 | `rec` | The interval of a repeating task | `rec` |
 | `pri` | The priority of a completed task | `pri` |
 | `note` | The id of the note that a task refers to | `note` |
+| `defer` | A defer date. When you complete a repeating task, the defer dates move with the due date. This setting does not hide a task. | `t` |
 
-- Cairn reads the first key of the list that a task has.
-- When Cairn writes a tag, it changes the key that the task already has. If
-  the task has none of the keys, Cairn writes the first key of the list.
-- Write a key with or without the `:`. A key starts with a letter and
-  contains no spaces.
+- Write a key with or without the `:`.
 - A setting that the file leaves out takes its default. An empty list turns
   the meaning off. For example, with `pri = []`, a completed task does not
   keep its priority.
+- [Tags that have a meaning in Cairn](../specs/todo-format.md#tags-that-have-a-meaning-in-cairn)
+  has the rules for the key that Cairn reads and the key that Cairn writes
+  when a list has more than one key.
+  [Words in the body](../specs/todo-format.md#words-in-the-body) has the
+  characters that a key can have.
 
 For example, with these settings, both `due:2026-12-01` and
 `截止:2026-12-01` are due dates, and Cairn writes `截止:` on a task that has
@@ -104,8 +113,8 @@ due = ["截止", "due"]
 rec = ["重复", "rec"]
 ```
 
-The contexts in `hide_contexts` are lists too, so the same works there, for
-example `hide_contexts = ["waiting", "等待"]`.
+Each `hide_contexts` setting is a list too, so you can add contexts in your
+own language, for example `hide_contexts = ["waiting", "等待"]`.
 
 ## Hidden tasks
 
@@ -114,7 +123,10 @@ Each view has a table with the same two settings.
 | Setting | A task is hidden from the view when |
 |---|---|
 | `hide_contexts` | The task has one of these contexts. Write a name with or without the `@`. |
-| `hide_tags` | The task has one of these tags. Write a key with or without the `:`. If the value of the tag is a date, the tag hides the task only until that date. |
+| `hide_tags` | The task has one of these tags. Write a key with or without the `:`. The value of the tag decides how long the tag hides the task. |
+
+[Hidden tasks](../specs/vault-format.md#hidden-tasks) in the vault format
+has the rule for a value that is a date and for a value that is not a date.
 
 | Table | View | Default `hide_contexts` | Default `hide_tags` |
 |---|---|---|---|
@@ -125,13 +137,16 @@ Each view has a table with the same two settings.
 - A setting that the file leaves out takes its default. An empty list
   hides nothing.
 - `cairn task review` and `cairn task projects` use the `[next]` table.
-- When you complete a repeating task, the tags in `hide_tags` of `[next]`
-  move with the due date. The [todo file format](../specs/todo-format.md#repeating-tasks)
-  has the rules.
+- These settings change only what a view shows. They never change what
+  Cairn writes to a task.
 
-With the defaults, `t:2026-12-15` defers a task: the task is not a next
-action before December 15. To use another tag, for example `start:`, put
-`start` in `hide_tags`.
+With the defaults, `t:2026-12-15` defers a task. The task is not a next
+action before December 15, because `t` is in `hide_tags` of `[next]`. When
+the task repeats, the `t:` date moves with the due date, because `t` is in
+`defer` of `[tags]`. To use another tag, for example `start:`, put `start`
+in both settings. The
+[todo file format](../specs/todo-format.md#repeating-tasks) has the rules
+for the dates of a repeating task.
 
 ## Pomodoro settings
 
@@ -145,6 +160,9 @@ The `[pomo]` table sets the timer.
 | `long_break_every` | A long break follows this number of work sessions in one day. With 0, every break is short. | 4 |
 | `on_finish` | The command that `cairn pomo wait` runs at the end of a timer. The message is the last argument of the command. An empty text runs no command. | Empty |
 
+A length is 1 minute or more. Cairn refuses a config file or a `--minutes`
+option with a length of 0.
+
 For example, this setting shows a desktop notification on Linux:
 
 ```toml
@@ -156,7 +174,7 @@ on_finish = "notify-send Cairn"
 
 | Command | Effect |
 |---|---|
-| `cairn init [DIR]` | Creates the vault in the folder and writes the path of the folder to the config file. The default folder is the current folder. |
+| `cairn init [DIR]` | Creates the vault in the folder and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
 
@@ -198,13 +216,18 @@ prints the reference of each task.
 A line number changes when a line above it moves. Run a command that shows
 the tasks again before you use an old reference.
 
+Before a command writes a todo file, the command reads the file again. If
+another program changed the file after the command read it, the command
+writes nothing and reports the name of the file. Run the command again.
+`cairn task inbox` keeps the answers that it saved before the change.
+
 ## `cairn task`
 
 | Command | Effect |
 |---|---|
-| `add [-l LIST] [--top] TEXT...` | Adds a task with the current date as its creation date. The default list is the inbox. |
-| `list [-l LIST]... [--all \| --done] [QUERY...]` | Shows the open tasks. `--all` adds the completed tasks, and `--done` shows only the completed tasks. Leaves out the tasks that the `[list]` table hides. |
-| `next [QUERY...]` | Shows the next actions: the open tasks in the todo list that the `[next]` table does not hide. |
+| `add [-l LIST] [--top] TEXT...` | Adds a task with the current date as its creation date. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
+| `list [-l LIST]... [--all \| --done] [QUERY...]` | Shows the open tasks. `--all` adds the completed tasks, and `--done` shows only the completed tasks. Leaves out the tasks that the `[list]` table hides. The tasks of the `done` list are completed, so `-l done` needs `--done` or `--all`. |
+| `next [QUERY...]` | Shows the next actions. The next actions are the open tasks in the todo list that the `[next]` table does not hide. |
 | `inbox` | Shows each capture in the inbox and asks for its destination. |
 | `done TASK...` | Completes the tasks. For a repeating task, adds the next task on the following line. |
 | `reopen TASK` | Reopens a completed task. |
@@ -217,7 +240,7 @@ the tasks again before you use an old reference.
 | `archive` | Moves all completed tasks to `done.txt`. |
 | `agenda [--days N]` | Shows the open tasks that are due within `N` days, with the earliest first. The default is 7. Marks each overdue task. Leaves out the tasks that the `[agenda]` table hides. |
 | `review` | Shows the counts and the tasks that a weekly review needs. Shows the open tasks that each context and each tag of the `[next]` table hides. |
-| `import FILE [-l LIST]` | Adds the tasks of a todo.txt file to a list. The default list is the inbox. |
+| `import FILE [-l LIST]` | Adds the tasks of a todo.txt file to a list. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
 | `projects` | Shows each project with its number of open tasks and its number of next actions. |
 
 ### Projects
@@ -306,8 +329,8 @@ One timer runs at a time on a device.
 | Command | Effect |
 |---|---|
 | `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE`. |
-| `break [--long] [--minutes N]` | Starts a break. Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
-| `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time, and prints nothing if no timer runs. |
+| `break [--long] [--minutes N]` | Starts a break. With the default settings, Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
+| `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. After the end of the timer, it prints that the phase is over, for example `work is over`. It prints nothing if no timer is stored. |
 | `stop` | Stops the timer. |
 | `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. |
 | `log [--days N]` | Shows the work sessions and the breaks of the last `N` days, their counts, and the total of their minutes. The default is 1, which is today. |
@@ -315,12 +338,9 @@ One timer runs at a time on a device.
 - A work session or a break that runs to its end goes to `pomodoro.txt` in
   the vault. It goes to the log when you run `stop`, or when you start the
   next phase.
-- A work session or a break that you stop before its end is not in the
-  log.
-- Breaks count as working time. The total of `log` adds the minutes of the
-  work sessions and of the breaks.
-- Only work sessions count toward the next long break.
 - `start` and `break` fail while a timer runs. Run `stop` first.
+- [Pomodoro log](../specs/vault-format.md#pomodoro-log) has the form of the
+  log and the rules for what the log counts.
 
 No process runs while a timer runs. `start` stores the start time in
 `pomo.state`, in the state folder of Cairn. On Linux, the folder is
@@ -393,13 +413,12 @@ one above the other.
 | Preview | The built-in preview shows the title, the type, the tags, and the text of the note as it is in the file. A long line goes on in the next row. A program of your choice can print the preview instead. |
 | Related | The things that belong to the note. This pane is the details pane, so you can give it the focus and work in it. |
 
-Both panes can have the focus. `o` goes from the list to the preview, then
-to the related things, and so on round the panes. A click on a pane gives
-it the focus.
+Both panes can have the focus. `o` goes from the list to the preview, and
+then to the Related pane. A click on a pane gives it the focus.
 
 In the preview, `j` and `k` scroll by one line. The mouse wheel scrolls
-the preview too, also while another pane has the focus. The preview starts at the top again when you
-select another note.
+the preview too, also while another pane has the focus. The preview starts
+at the top again when you select another note.
 
 A preview with more rows than its pane has a scrollbar on its right
 border. A preview that fits in its pane has no scrollbar, and it does not
@@ -409,7 +428,7 @@ scroll.
 
 The `preview_command` setting of the `[tui]` table names a program that
 prints the preview. The interface runs the program on the file of the
-selected note and shows what the program prints, with its colours.
+selected note and shows what the program prints, with its colors.
 
 ```toml
 [tui]
@@ -418,10 +437,13 @@ preview_command = "bat --color=always --style=plain --paging=never"
 
 - The program must print the note and stop. A program that waits for keys
   does not work in a pane. Use the mode of the program that only prints.
-- Most programs print no colours when their output is not a terminal. Add
-  the option that forces the colours, such as `--color=always`.
-- Spaces separate the words of the command. No shell reads the command,
-  so quotes and pipes have no meaning. For those, name a script.
+- Most programs print no colors when their output is not a terminal. Add
+  the option that forces the colors, such as `--color=always`.
+- Spaces separate the words of the command. To put a space in one word,
+  put the word in quotes, as in `--title "My note"`. Cairn runs the program
+  directly and not in a shell, so a pipe or a variable has no meaning. For
+  those, name a script. The `on_finish` setting and the editor in `$VISUAL`
+  or `$EDITOR` follow the same rules.
 - The path of the note is the last argument. To put the path at another
   place, write `{path}` there.
 - `{width}` is the number of columns of the preview. The `COLUMNS`
@@ -441,16 +463,16 @@ These things belong to a note:
 
 The bottom rows are the one place for the keys. Two keys that undo each
 other share one entry: `t/T tag` adds and removes words, `x/X done`
-completes a task and opens it again, `p/P timer` starts and stops the
-timer, and `o/O pane` goes to the next pane and to the pane before. In
-the Agenda tab, `[/]` goes one step earlier and later, and the word after
-it is the size of the step: `[/] day`, `[/] week`, `[/] month`, or
-`[/] year`. They show only the keys
-that can do something now. For example, the keys for a task show only
-while a task is selected, and the key that opens a folder shows only on a
-folder. The keys change with the tab, the view of the Agenda tab, the pane
-that has the focus, the selected row, and an open question. They take at
-most 4 rows.
+completes a task and reopens it, `p/P timer` starts and stops the timer,
+and `o/O pane` goes to the next pane and to the pane before. In the Agenda
+tab, `[/]` goes one step earlier and later, and the word after it is the
+size of the step: `[/] day`, `[/] week`, `[/] month`, or `[/] year`.
+
+The bottom rows show only the keys that can do something now. For example,
+the keys for a task show only while a task is selected, and the key that
+opens a folder shows only on a folder. The keys change with the tab, the
+view of the Agenda tab, the pane that has the focus, the selected row, and
+an open question. The keys take at most 4 rows.
 
 The inbox, the next actions, and the review together show every open task.
 The review shows the tasks that the next actions hide.
@@ -476,7 +498,7 @@ The review shows the tasks that the next actions hide.
 | `t` | Asks for words to add to the selected task: `+project`, `@context`, or `key:value` |
 | `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
-| `X` | Opens the selected completed task again. The views of the Agenda tab show the tasks that were completed on a day. |
+| `X` | Reopens the selected completed task. The views of the Agenda tab show the tasks that were completed on a day. |
 | `d` | Deletes the selected task after you press `y` |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
@@ -510,8 +532,8 @@ folder without notes does not appear.
 
 A click on the selected folder opens it.
 
-The first column can have the focus too: press `o` or `O` until its
-border stands out, or click one of its rows. Then `j` and `k` move the
+The first column can have the focus too. Press `o` or `O` until its
+border is bold, or click one of its rows. Then `j` and `k` move the
 selection in it, and `l`, Right, or Enter opens the selected row. A folder
 becomes the shown folder, and a note becomes the selected note of the
 folder above. A second click on the selected row opens it too.
@@ -538,8 +560,8 @@ list until `cairn task archive` moves it to the archive, so its reference
 can name the todo list.
 
 In the schedule, the day view, and the week view, each task is a row, and
-the keys for a task work on it: `x`, `X`, `e`, `t`, `T`, `d`, `p`. The day view
-and the week view open with the first task selected. A journal note is a
+the keys for a task work on it: `x`, `X`, `e`, `t`, `T`, `d`, `p`. The day
+view and the week view open with the first task selected. A journal note is a
 row too, and the details pane shows the note.
 
 The month view and the year view are grids of days. They have no task
@@ -566,14 +588,14 @@ A grid takes 65 percent of the width, and the details pane shows the
 selected day. In a grid, the selected day is reversed, today is bold and
 underlined, and a dot follows each day that has something. The week starts
 on Monday, and the names of the weekdays have three letters and their own
-colour.
+color.
 
 The month grid grows with the terminal. When a day can be 12 columns wide
-and 2 rows high, which needs a terminal of about 130 columns and 20 rows,
-the grid draws a border around each day, with the number of the day in the
-top border. Two days that are next to each other share one line of their
-borders. The border of the selected day stands out. Inside the border, the
-grid shows the contents of the day:
+and 2 rows high, the grid draws a border around each day, with the number
+of the day in the top border. A day of that size needs a terminal of about
+130 columns and 20 rows. Two days that are next to each other share one
+line of their borders. The border of the selected day stands out. Inside
+the border, the grid shows the contents of the day:
 
 - The first line is the number of tasks that are due, such as `2 tasks`.
   The grid does not show the texts of the tasks. The details pane and the
@@ -602,9 +624,9 @@ The interface watches the vault folder. When another program changes a
 todo file or a note, the interface reads the file again and shows a
 message. If the operating system cannot watch the folder, press `r`.
 
-Before the interface writes a change, it reads the todo files again. If
-another program changed a file, the interface does not write. It shows the
-new lists and a message, and you do the action again.
+The interface has the same write check as the commands. If another program
+changed a todo file that an action writes, the interface does not write. It
+shows the new lists and a message, and you do the action again.
 
 | Mouse | Action |
 |---|---|
@@ -613,28 +635,29 @@ new lists and a message, and you do the action again.
 | The wheel over a list | Scrolls the list by 3 rows, if the list has more rows than its pane. The selected row stays as it is, so it can go out of view. A key that moves the selection brings the list back to the selected row. |
 | The wheel over the preview of a note | Scrolls the preview by 3 lines, if the preview has more rows than its pane |
 | A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. |
-| A drag of a task to another row | Moves the task in its file to the place of that row, when the button goes up. While you drag, the row under the mouse is bold and underlined. This works in the Inbox tab and the Next tab, where `J` and `K` work. A task moves only in its own list. |
+| A drag of a task to another row | Moves the task in its file to the place of that row, when the button goes up. While you drag, the row under the mouse is bold and underlined. The drag works in the Inbox tab and the Next tab, where `J` and `K` work. A task moves only in its own list. |
 | A click on a key in the bottom rows | Does what the key does. In an entry with two keys, such as `t/T tag`, a click on one of the keys does that key, and a click on the word does the first key. |
 
 The lists, the grids of the Agenda tab, and the columns of the Notes tab
-each keep their own lines. The interface does not store the lines, so they
-are at their first places again when it starts.
+each keep their own places for the lines between the panes. The interface
+does not store those places, so each line is at its default place again
+when the interface starts.
 
 The `[tui]` table of the config file has these settings.
 
 | Setting | Meaning | Default |
 |---|---|---|
 | `mouse` | The interface reads the mouse | `true` |
-| `color` | The interface uses colours | `true` |
+| `color` | The interface uses colors | `true` |
 | `preview_command` | The command that prints the preview of a note. See [the preview of a note](#the-preview-of-a-note). | Empty, for the built-in preview |
 
-### The colours
+### The colors
 
 The interface marks the parts of a task line and the parts of the screen
-with colours and with bold, dim, underlined, and reversed text.
+with colors and with bold, dim, underlined, and reversed text.
 
-Each colour has one purpose. With the default colours, no two purposes
-share a colour, so a colour on the screen always means the same thing.
+Each color has one purpose. With the default colors, no two purposes
+share a color, so a color on the screen always means the same thing.
 
 | Purpose | Setting | Default |
 |---|---|---|
@@ -650,19 +673,19 @@ share a colour, so a colour on the screen always means the same thing.
 | A key in the bottom rows | `key` | `lightcyan` |
 | The timer in a work session | `timer_work` | `lightmagenta` |
 | The timer in a break | `timer_break` | `lightgreen` |
-| The name of a weekday in a grid of days | `weekday` | `208`, an orange from the 256 colours |
+| The name of a weekday in a grid of days | `weekday` | `208`, an orange from the 256 colors |
 
-The other things have no colour:
+The other things have no color:
 
 | Thing | Style |
 |---|---|
 | The reference of a task, such as `todo:12` | Dim. The references of a list have one width, so the texts of the tasks start in one column. |
-| A priority, a due date before today, and a due date of today | Bold, with their colour |
+| A priority, a due date before today, and a due date of today | Bold, with their color |
 | A priority below `C` | Bold and dim |
 | A `key:value` tag that is not a near due date | Dim |
-| A completed task | Dim. Its projects and its contexts keep their colours. |
-| A pomodoro session below a day | Dim. The projects and the contexts of its task keep their colours. |
-| The numbers in a row of the Projects tab | Dim. Only the name of the project has the colour. |
+| A completed task | Dim. Its projects and its contexts keep their colors. |
+| A pomodoro session below a day | Dim. The projects and the contexts of its task keep their colors. |
+| The numbers in a row of the Projects tab | Dim. Only the name of the project has the color. |
 | The title of a group, in a list and in a details pane | Bold |
 | A line of the details of a task | A dim label, and the styles of a task for the words after it |
 | The border of a pane without the focus | Dim |
@@ -671,7 +694,7 @@ The other things have no colour:
 | Today in a grid of days | Bold and underlined |
 | The selected row, the selected day, the open tab, and the open view | Reversed |
 | The text of a note in the built-in preview | Plain. The title is bold, and the type and the tags are dim. |
-| The preview from another program | The colours and the styles of the program. The `[tui.theme]` table does not change them. Without colours, the text keeps its bold, italic, and underlined parts. |
+| The preview from another program | The colors and the styles of the program. The `[tui.theme]` table does not change them. Without colors, the text keeps its bold, italic, and underlined parts. |
 
 A task, a project, a context, and a tag look the same in every pane: in
 the list of each tab, in each view of the Agenda tab, and in each details
@@ -679,30 +702,30 @@ pane.
 
 A list with more rows than its pane has a scrollbar on its right border.
 
-The `[tui.theme]` table sets the colour of each purpose. Set only the
-colours that you want to change. You can give two settings one colour.
-Then that colour has two purposes on your screen.
+The `[tui.theme]` table sets the color of each purpose. Set only the
+colors that you want to change. You can give two settings one color.
+Then that color has two purposes on your screen.
 
-A colour is one of these values:
+A color is one of these values:
 
-- The name of one of the 16 colours of the terminal: `black`, `red`,
+- The name of one of the 16 colors of the terminal: `black`, `red`,
   `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `darkgray`,
   `lightred`, `lightgreen`, `lightyellow`, `lightblue`, `lightmagenta`,
   `lightcyan`, and `white`. The terminal decides how each name looks, so
-  these colours follow the theme of your terminal.
-- A number from `0` to `255`, for one of the 256 colours.
-- A colour as `#rrggbb`, for a terminal with true colour.
+  these colors follow the theme of your terminal.
+- A number from `0` to `255`, for one of the 256 colors.
+- A color as `#rrggbb`, for a terminal with true color.
 
-`cairn` reports an error if a value is not a colour.
+`cairn` reports an error if a value is not a color.
 
-To turn the colours off, set `color = false`, or set the `NO_COLOR`
-environment variable to a value that is not empty. Without colours, the
+To turn the colors off, set `color = false`, or set the `NO_COLOR`
+environment variable to a value that is not empty. Without colors, the
 interface still uses bold, dim, and reversed text.
 
 While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
-The interface does not yet create or open a note, reopen a completed task,
-or archive the completed tasks. Use the `cairn note` and `cairn task`
-commands for those actions, then press `r`.
+The interface does not yet create or open a note, or archive the completed
+tasks. Use the `cairn note` and `cairn task` commands for those actions,
+then press `r`.

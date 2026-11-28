@@ -6,7 +6,7 @@ use cairn_core::note::{NOTES_DIR, NOTE_EXTENSION};
 use cairn_core::storage::{join, walk, SEPARATOR, VAULT_ROOT};
 use cairn_core::{DirStorage, NewNote, Note, NoteIndex, Storage};
 
-use crate::app::{fail, join_words, CliResult, Ctx};
+use crate::app::{command_line, fail, join_words, CliResult, Ctx};
 use crate::cli::NoteCommand;
 
 pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
@@ -74,7 +74,7 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 }
                 let target = join(NOTES_DIR, &path);
                 // Never replace a note that is already in the vault.
-                if ctx.storage.read(&target)?.is_some() {
+                if ctx.storage.exists(&target)? {
                     skipped += 1;
                     continue;
                 }
@@ -96,7 +96,7 @@ fn find<'a>(index: &'a NoteIndex, target: &str) -> CliResult<&'a Note> {
     match index.resolve(target) {
         Some(note) => Ok(note),
         None => fail(format!(
-            "no note has the id, file name, or title {target:?}"
+            "no note has the id, file name, title, or alias {target:?}"
         )),
     }
 }
@@ -118,15 +118,12 @@ fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
         return Ok(());
     };
     // The editor value can contain arguments, as in `code --wait`.
-    let mut words = editor.split_whitespace();
-    let Some(program) = words.next() else {
-        return fail("$EDITOR is empty");
-    };
+    let (program, arguments) = command_line("the editor in $VISUAL or $EDITOR", editor)?;
     let mut file = ctx.storage.root().to_path_buf();
     for part in path.split(SEPARATOR) {
         file.push(part);
     }
-    let status = Command::new(program).args(words).arg(&file).status()?;
+    let status = Command::new(&program).args(arguments).arg(&file).status()?;
     if !status.success() {
         return fail(format!("{program} exited with {status}"));
     }

@@ -25,10 +25,11 @@ Read the files directly when a command does not show what you need.
 ## Find the vault
 
 Cairn uses the first of these: the `--vault <DIR>` option, the
-`CAIRN_VAULT` variable, and the `vault` field of
-`~/.config/cairn/config.toml`. `cairn init [DIR]` creates the lists and
-the folders of a vault, keeps the files that exist, and writes the path of
-the vault to the config file.
+`CAIRN_VAULT` variable, and the `vault` field of the config file. The
+config file is `cairn/config.toml` in the config directory of the platform.
+On Linux, the path is `~/.config/cairn/config.toml`. `cairn init [DIR]`
+creates the lists and the folders of a vault, keeps the files that exist,
+and writes the path of the vault to the config file.
 
 ## Files in a vault
 
@@ -54,10 +55,10 @@ Cairn. The user chooses the names.
 
 ## The user's settings
 
-No tag and no context has a fixed meaning. The user's config file,
-`~/.config/cairn/config.toml`, names the tags that have a meaning, and the
-contexts and the tags that hide a task from each view. Read the file before
-you assume a name. The values below are the defaults.
+No tag and no context has a fixed meaning. The user's config file names
+the tags that have a meaning, and the contexts and the tags that hide a task
+from each view. Read the file before you assume a name. The values below are
+the defaults.
 
 ```toml
 [tags]
@@ -65,6 +66,7 @@ due = ["due"]
 rec = ["rec"]
 pri = ["pri"]
 note = ["note"]
+defer = ["t"]
 
 [next]
 hide_contexts = ["waiting", "someday"]
@@ -84,8 +86,11 @@ hide_tags = []
   list has the meaning.
 - When you write one of these tags on a task, use the key that the task
   already has. If the task has none, use the first key of the list.
+- `defer` names the tags that hold a defer date. When a repeating task
+  gets its next task, the defer dates move with the due date. `defer` does
+  not hide a task. `hide_tags` of a view does.
 - The rest of this skill writes the default keys: `due:`, `rec:`, `pri:`,
-  and `note:`.
+  `note:`, and `t:`.
 
 ## Hidden tasks
 
@@ -97,7 +102,7 @@ Each view of the tasks has a table in the config file with two settings.
 - A task with a tag in `hide_tags` is hidden until the date in the value of
   the tag. If the value is not a date, the task is hidden always.
 
-With the default config:
+With the default config, use these words:
 
 | Word | Use it when |
 |---|---|
@@ -147,7 +152,7 @@ the start of each line.
 
 | Command | Effect |
 |---|---|
-| `cairn task add [-l LIST] [--top] TEXT...` | Adds a task. The default list is `inbox`. |
+| `cairn task add [-l LIST] [--top] TEXT...` | Adds a task. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
 | `cairn task list [-l LIST]... [--all \| --done] [QUERY...]` | Shows open tasks |
 | `cairn task next [QUERY...]` | Shows what the user can do today |
 | `cairn task done TASK...` | Completes tasks. A repeating task gets its next task. |
@@ -161,7 +166,7 @@ the start of each line.
 | `cairn task archive` | Moves completed tasks to `done.txt` |
 | `cairn task agenda [--days N]` | Shows tasks that are due within `N` days, and overdue tasks |
 | `cairn task review` | Shows the counts for a weekly review |
-| `cairn task import FILE [-l LIST]` | Adds the tasks of a todo.txt file |
+| `cairn task import FILE [-l LIST]` | Adds the tasks of a todo.txt file. `LIST` is `inbox` or `todo`. |
 | `cairn task projects` | Shows each project with its open tasks and its next actions |
 
 `QUERY` words narrow the result: `@home` for a context, `+kitchen` for a
@@ -228,8 +233,8 @@ command returns at once, except `cairn pomo wait`.
 | Command | Effect |
 |---|---|
 | `cairn pomo start [TASK] [--minutes N]` | Starts a work session, for a task in the form `LIST:LINE` |
-| `cairn pomo break [--long]` | Starts a break |
-| `cairn pomo status` | Shows the phase, the time that remains, and the task |
+| `cairn pomo break [--long] [--minutes N]` | Starts a break |
+| `cairn pomo status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. |
 | `cairn pomo stop` | Stops the timer. A work session or a break that ran to its end goes to the log. |
 | `cairn pomo log [--days N]` | Shows the work sessions and the breaks of the last `N` days, with the total of their minutes |
 
@@ -245,7 +250,7 @@ past work. Do not edit it.
 
 ## Convert imported notes
 
-`cairn note import` only copies files. A copied note has no id, so
+`cairn note import` only copies files. If a copied note has no id,
 `cairn note list` shows its file name in the id column. Convert the notes
 only when the user asks. Do one note at a time.
 
@@ -281,7 +286,8 @@ For each such note in `notes/`:
    file name in `aliases`. Wikilinks to the old name then still work.
 5. Rename the file to `<id>-<slug>.md` in the same folder. The slug is the
    title in lowercase, with each run of characters that are not letters or
-   digits replaced by one hyphen.
+   digits replaced by one hyphen. Keep at most 60 characters, and do not
+   end the slug with a hyphen.
 
 After the last note, run `cairn note check`. The command prints each
 wikilink that matches no note. Fix each one that the conversion broke, and

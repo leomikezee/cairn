@@ -24,18 +24,31 @@ const PARENT_DIR: &str = "..";
 /// The separator of paths on Windows. A vault path must not contain it.
 const WINDOWS_SEPARATOR: char = '\\';
 
-pub trait Storage {
-    /// Returns the sorted names of the files directly in `dir`. The value
-    /// `""` means the vault root. Returns an empty list if the directory
-    /// does not exist.
-    fn list_files(&self, dir: &str) -> Result<Vec<String>>;
+/// One file or one directory in a directory of the vault.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DirEntry {
+    /// The name, without the path of the directory.
+    pub name: String,
+    pub is_dir: bool,
+}
 
-    /// Returns the sorted names of the directories directly in `dir`.
-    fn list_dirs(&self, dir: &str) -> Result<Vec<String>>;
+/// The files of a vault. A platform implements `list`, `read`, `write`,
+/// and `remove`. `exists` has a default that reads the file, and a platform
+/// can replace it with a faster check.
+pub trait Storage {
+    /// Returns the files and the directories directly in `dir`, sorted by
+    /// name. The value `""` means the vault root. Returns an empty list if
+    /// the directory does not exist.
+    fn list(&self, dir: &str) -> Result<Vec<DirEntry>>;
 
     /// Returns the text of the file. Returns `None` if the file does not
     /// exist.
     fn read(&self, path: &str) -> Result<Option<String>>;
+
+    /// Returns true if the file exists.
+    fn exists(&self, path: &str) -> Result<bool> {
+        Ok(self.read(path)?.is_some())
+    }
 
     /// Creates or replaces a file. Creates the parent directories if they do
     /// not exist. A reader must never see a partial file.
@@ -62,18 +75,18 @@ pub fn walk<S: Storage + ?Sized>(storage: &S, dir: &str) -> Result<Vec<String>> 
     let mut found = Vec::new();
     let mut pending = vec![dir.to_string()];
     while let Some(current) = pending.pop() {
-        for name in storage.list_files(&current)? {
-            if !name.starts_with(HIDDEN_PREFIX) {
-                found.push(join(&current, &name));
+        let entries = storage.list(&current)?;
+        let visible = |entry: &&DirEntry| !entry.name.starts_with(HIDDEN_PREFIX);
+        for entry in entries.iter().filter(visible) {
+            if !entry.is_dir {
+                found.push(join(&current, &entry.name));
             }
         }
-        let mut dirs = storage.list_dirs(&current)?;
         // `pop` takes from the end of the stack. Push the directories in
         // reverse so that the walk visits them in sorted order.
-        dirs.reverse();
-        for name in dirs {
-            if !name.starts_with(HIDDEN_PREFIX) {
-                pending.push(join(&current, &name));
+        for entry in entries.iter().rev().filter(visible) {
+            if entry.is_dir {
+                pending.push(join(&current, &entry.name));
             }
         }
     }
@@ -130,27 +143,38 @@ impl MemoryStorage {
 }
 
 impl Storage for MemoryStorage {
-    fn list_files(&self, dir: &str) -> Result<Vec<String>> {
-        Ok(self
+    fn list(&self, dir: &str) -> Result<Vec<DirEntry>> {
+        // The first part of each path below `dir` is an entry. The entry is
+        // a directory if the path has more parts.
+        let mut entries: Vec<DirEntry> = self
             .below(dir)
-            .filter(|rest| !rest.contains(SEPARATOR))
-            .map(str::to_string)
-            .collect())
-    }
-
-    fn list_dirs(&self, dir: &str) -> Result<Vec<String>> {
-        let mut dirs: Vec<String> = self
-            .below(dir)
-            .filter_map(|rest| rest.split_once(SEPARATOR))
-            .map(|(first, _)| first.to_string())
+            .map(|rest| match rest.split_once(SEPARATOR) {
+                Some((first, _)) => DirEntry {
+                    name: first.to_string(),
+                    is_dir: true,
+                },
+                None => DirEntry {
+                    name: rest.to_string(),
+                    is_dir: false,
+                },
+            })
             .collect();
-        dirs.dedup();
-        Ok(dirs)
+        // Sort by name, as the storage in a directory does. The order of
+        // the paths is not the order of the names: `notes-old/a.md` comes
+        // before `notes/a.md`, and `notes` comes before `notes-old`.
+        entries.sort();
+        entries.dedup();
+        Ok(entries)
     }
 
     fn read(&self, path: &str) -> Result<Option<String>> {
         check_path(path)?;
         Ok(self.files.get(path).cloned())
+    }
+
+    fn exists(&self, path: &str) -> Result<bool> {
+        check_path(path)?;
+        Ok(self.files.contains_key(path))
     }
 
     fn write(&mut self, path: &str, contents: &str) -> Result<()> {
@@ -176,7 +200,7 @@ mod dir {
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
 
-    use super::{check_path, Storage, SEPARATOR};
+    use super::{check_path, DirEntry, Storage, SEPARATOR};
     use crate::error::{Error, Result};
 
     /// The start and the end of the name of a temporary file.
@@ -236,16 +260,18 @@ mod dir {
             }
             Ok(full)
         }
+    }
 
-        fn list(&self, dir: &str, want_dirs: bool) -> Result<Vec<String>> {
+    impl Storage for DirStorage {
+        fn list(&self, dir: &str) -> Result<Vec<DirEntry>> {
             let full = self.resolve_dir(dir)?;
-            let entries = match fs::read_dir(&full) {
-                Ok(entries) => entries,
+            let read = match fs::read_dir(&full) {
+                Ok(read) => read,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
                 Err(error) => return Err(failed(Action::List, &full, &error)),
             };
-            let mut names = Vec::new();
-            for entry in entries {
+            let mut entries = Vec::new();
+            for entry in read {
                 let entry = entry.map_err(|error| failed(Action::List, &full, &error))?;
                 // Follow symlinks, so that a symlink to a notes folder works.
                 let is_dir = match fs::metadata(entry.path()) {
@@ -254,26 +280,13 @@ mod dir {
                     // directory.
                     Err(_) => continue,
                 };
-                if is_dir != want_dirs {
-                    continue;
-                }
                 // A name that is not valid Unicode cannot be a vault path.
                 if let Ok(name) = entry.file_name().into_string() {
-                    names.push(name);
+                    entries.push(DirEntry { name, is_dir });
                 }
             }
-            names.sort();
-            Ok(names)
-        }
-    }
-
-    impl Storage for DirStorage {
-        fn list_files(&self, dir: &str) -> Result<Vec<String>> {
-            self.list(dir, false)
-        }
-
-        fn list_dirs(&self, dir: &str) -> Result<Vec<String>> {
-            self.list(dir, true)
+            entries.sort();
+            Ok(entries)
         }
 
         fn read(&self, path: &str) -> Result<Option<String>> {
@@ -285,8 +298,22 @@ mod dir {
             }
         }
 
+        fn exists(&self, path: &str) -> Result<bool> {
+            let full = self.resolve(path)?;
+            match fs::metadata(&full) {
+                Ok(metadata) => Ok(metadata.is_file()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(failed(Action::Read, &full, &error)),
+            }
+        }
+
         fn write(&mut self, path: &str, contents: &str) -> Result<()> {
             let full = self.resolve(path)?;
+            // If the file is a symlink, write the file that the symlink
+            // names. A rename over the symlink would replace the symlink
+            // with a regular file. A file that does not exist yet has no
+            // other name, so its path stays as it is.
+            let full = fs::canonicalize(&full).unwrap_or(full);
             let parent = full.parent().unwrap_or(&self.root).to_path_buf();
             fs::create_dir_all(&parent).map_err(|error| failed(Action::Create, &parent, &error))?;
             // Write a temporary file in the same directory, then rename it
@@ -331,6 +358,7 @@ mod dir {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::storage::tests::names;
         use crate::storage::walk;
 
         #[test]
@@ -339,7 +367,8 @@ mod dir {
             let mut storage = DirStorage::new(temp.path());
 
             assert_eq!(storage.read("todo.txt").unwrap(), None);
-            assert!(storage.list_files("notes").unwrap().is_empty());
+            assert!(!storage.exists("todo.txt").unwrap());
+            assert!(storage.list("notes").unwrap().is_empty());
 
             storage.write("todo.txt", "one\n").unwrap();
             storage.write("todo.txt", "one\ntwo\n").unwrap();
@@ -350,8 +379,11 @@ mod dir {
                 storage.read("todo.txt").unwrap().as_deref(),
                 Some("one\ntwo\n")
             );
-            assert_eq!(storage.list_files("").unwrap(), vec!["todo.txt"]);
-            assert_eq!(storage.list_dirs("").unwrap(), vec!["notes"]);
+            assert!(storage.exists("todo.txt").unwrap());
+            // A directory is not a file.
+            assert!(!storage.exists("notes").unwrap());
+            assert_eq!(names(&storage, ""), vec!["notes/", "todo.txt"]);
+            assert_eq!(names(&storage, "notes"), vec!["a.md", "deep/"]);
             assert_eq!(
                 walk(&storage, "notes").unwrap(),
                 vec!["notes/a.md", "notes/deep/b.md"]
@@ -368,8 +400,33 @@ mod dir {
             let mut storage = DirStorage::new(temp.path());
             for path in ["../x", "/etc/passwd", "a/../../x", "a//b", "", "a\\b"] {
                 assert!(storage.read(path).is_err(), "{path:?}");
+                assert!(storage.exists(path).is_err(), "{path:?}");
                 assert!(storage.write(path, "x").is_err(), "{path:?}");
             }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_write_keeps_a_symlink_and_changes_its_target() {
+            let vault = tempfile::tempdir().unwrap();
+            let elsewhere = tempfile::tempdir().unwrap();
+            let target = elsewhere.path().join("shared-todo.txt");
+            fs::write(&target, "one\n").unwrap();
+            let link = vault.path().join("todo.txt");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            let mut storage = DirStorage::new(vault.path());
+            storage.write("todo.txt", "one\ntwo\n").unwrap();
+
+            assert!(fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "one\ntwo\n");
+            assert_eq!(
+                storage.read("todo.txt").unwrap().as_deref(),
+                Some("one\ntwo\n")
+            );
         }
     }
 }
@@ -377,6 +434,19 @@ mod dir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Returns the names of the entries of a directory. The name of a
+    /// directory ends with the separator.
+    pub(crate) fn names<S: Storage>(storage: &S, dir: &str) -> Vec<String> {
+        let entries = storage.list(dir).unwrap();
+        entries
+            .into_iter()
+            .map(|entry| match entry.is_dir {
+                true => format!("{}{SEPARATOR}", entry.name),
+                false => entry.name,
+            })
+            .collect()
+    }
 
     #[test]
     fn memory_storage_lists_one_level_at_a_time() {
@@ -388,13 +458,24 @@ mod tests {
             ("notesfile.md", ""),
         ]);
         assert_eq!(
-            storage.list_files("").unwrap(),
-            vec!["notesfile.md", "todo.txt"]
+            names(&storage, ""),
+            vec!["notes/", "notesfile.md", "todo.txt"]
         );
-        assert_eq!(storage.list_dirs("").unwrap(), vec!["notes"]);
-        assert_eq!(storage.list_files("notes").unwrap(), vec!["a.md"]);
-        assert_eq!(storage.list_dirs("notes").unwrap(), vec!["deep"]);
-        assert_eq!(storage.list_files("missing").unwrap(), Vec::<String>::new());
+        assert_eq!(names(&storage, "notes"), vec!["a.md", "deep/"]);
+        assert!(storage.list("missing").unwrap().is_empty());
+        assert!(storage.exists("notes/a.md").unwrap());
+        assert!(!storage.exists("notes").unwrap());
+        assert!(!storage.exists("missing.md").unwrap());
+    }
+
+    #[test]
+    fn memory_storage_lists_directories_in_the_order_of_their_names() {
+        let storage = MemoryStorage::with_files(&[
+            ("notes/a.md", ""),
+            ("notes-old/a.md", ""),
+            ("b/a.md", ""),
+        ]);
+        assert_eq!(names(&storage, ""), vec!["b/", "notes/", "notes-old/"]);
     }
 
     #[test]

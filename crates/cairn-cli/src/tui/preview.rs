@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 use ansi_to_tui::IntoText;
 use ratatui::text::Line;
 
+use crate::app::{command_line, CliResult};
+
 /// The text in the command that stands for the path of the note.
 const PATH_PLACEHOLDER: &str = "{path}";
 /// The text in the command that stands for the number of columns of the
@@ -28,19 +30,20 @@ pub struct Invocation {
 }
 
 /// Returns the program and the arguments for a command from the config
-/// file. Spaces separate the words of the command. No shell reads the
-/// command, so quotes and pipes have no meaning.
+/// file. [`command_line`] splits the command into its words.
 ///
 /// - `{path}` in a word becomes the path of the note. If no word has it,
 ///   the path is the last argument.
 /// - `{width}` in a word becomes the number of columns of the preview.
 ///
-/// Returns `None` for a command without a word.
-pub fn invocation(command: &str, path: &str, width: u16) -> Option<Invocation> {
-    let mut words = command.split_whitespace();
-    let program = words.next()?.to_string();
+/// Returns an error for a command without a word, and for a quote that
+/// does not end.
+pub fn invocation(command: &str, path: &str, width: u16) -> CliResult<Invocation> {
+    // The interface shows the error after the name of the setting.
+    let (program, words) = command_line("the value", command)?;
     let mut has_path = false;
     let mut arguments: Vec<String> = words
+        .iter()
         .map(|word| {
             has_path |= word.contains(PATH_PLACEHOLDER);
             word.replace(PATH_PLACEHOLDER, path)
@@ -50,11 +53,11 @@ pub fn invocation(command: &str, path: &str, width: u16) -> Option<Invocation> {
     if !has_path {
         arguments.push(path.to_string());
     }
-    Some(Invocation { program, arguments })
+    Ok(Invocation { program, arguments })
 }
 
 /// Returns the lines of some text that a program printed for a terminal.
-/// The colours and the styles of the text come from its escape sequences.
+/// The colors and the styles of the text come from its escape sequences.
 pub fn lines_of(output: &[u8]) -> Result<Vec<Line<'static>>, String> {
     output
         .into_text()
@@ -65,9 +68,7 @@ pub fn lines_of(output: &[u8]) -> Result<Vec<Line<'static>>, String> {
 /// Runs the command on a file and returns the lines that it prints.
 fn run(command: &str, file: &Path, width: u16) -> Result<Vec<Line<'static>>, String> {
     let path = file.to_string_lossy();
-    let Some(invocation) = invocation(command, &path, width) else {
-        return Err("the command is empty".to_string());
-    };
+    let invocation = invocation(command, &path, width).map_err(|error| error.to_string())?;
     let output = Command::new(&invocation.program)
         .args(&invocation.arguments)
         .env(COLUMNS_VARIABLE, width.to_string())
@@ -178,7 +179,14 @@ mod tests {
         // The width alone does not take the place of the path.
         let width = invocation("tool --width {width}", "/v/a.md", 40).unwrap();
         assert_eq!(words(&width), vec!["tool", "--width", "40", "/v/a.md"]);
-        assert_eq!(invocation("   ", "/v/a.md", 40), None);
+        // A quoted word keeps its spaces.
+        let quoted = invocation("tool --title 'My note' {path}", "/v/a.md", 40).unwrap();
+        assert_eq!(
+            words(&quoted),
+            vec!["tool", "--title", "My note", "/v/a.md"]
+        );
+        assert!(invocation("   ", "/v/a.md", 40).is_err());
+        assert!(invocation("tool 'no end", "/v/a.md", 40).is_err());
     }
 
     #[test]

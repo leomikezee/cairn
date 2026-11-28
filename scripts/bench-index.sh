@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generates a large vault of random notes and tasks, and measures how long
-# the cairn commands take on it. The result answers the open question in
-# designs/architecture.md: does Cairn need an index cache?
+# the cairn commands take on it. The result shows whether Cairn needs the
+# index cache that designs/architecture.md describes.
 #
 # Usage, from any directory:
 #
@@ -33,20 +33,26 @@ else
     trap 'rm -rf "$work"' EXIT
 fi
 
-export XDG_CONFIG_HOME="$work/config"
-export XDG_STATE_HOME="$work/state"
-unset CAIRN_VAULT VISUAL EDITOR
+unset VISUAL EDITOR
 vault="$work/vault"
 
 if [ -n "${CAIRN:-}" ]; then
     cairn="$CAIRN"
 else
-    # A release build, because a debug build is several times slower and
-    # would not show what a user gets.
+    # Build in release mode, because a debug build is several times slower
+    # and does not show what a user gets.
     echo "Building cairn in release mode..."
     cargo build --quiet --release --manifest-path "$repo/Cargo.toml"
     cairn="$repo/target/release/cairn"
 fi
+
+# Keep cairn away from your own config file and your own vault. Linux finds
+# the config file through the XDG variables, and macOS finds it through
+# HOME. Set HOME after the build, because cargo needs your own HOME.
+export HOME="$work/home"
+export XDG_CONFIG_HOME="$work/config"
+export XDG_STATE_HOME="$work/state"
+export CAIRN_VAULT="$vault"
 
 # The same seed gives the same vault, so two runs can be compared.
 RANDOM=20261127
@@ -76,14 +82,13 @@ sentence() {
     done
 }
 
-# Returns the id of note number $1: 12 digits, as a real id has.
+# Prints the id of note number $1. The id has 12 digits, as a real id has.
 note_id() {
     printf '2%011d' "$1"
 }
 
 echo "Generating $notes notes and $tasks tasks. This takes about half a minute..."
-mkdir -p "$vault/notes" "$vault/journal" "$XDG_CONFIG_HOME/cairn"
-printf 'vault = "%s"\n' "$vault" >"$XDG_CONFIG_HOME/cairn/config.toml"
+mkdir -p "$vault/notes" "$vault/journal"
 
 # Build the paragraphs one time. Each note then picks some of them, so the
 # generation stays fast.
@@ -109,8 +114,9 @@ for ((n = 1; n <= notes; n++)); do
         for ((p = 0; p < 6; p++)); do
             printf '%s\n\n' "${paragraphs[RANDOM % ${#paragraphs[@]}]}"
         done
-        # Four wikilinks to other notes by id, one in ten notes with a link
-        # by title to the previous note, and one in ten with a broken link.
+        # Each note links to four other notes by id. One note in ten also
+        # links to the previous note by title, and one in ten has a broken
+        # link.
         for ((l = 0; l < 4; l++)); do
             printf 'See [[%s]].\n' "$(note_id $((1 + RANDOM % notes)))"
         done
@@ -163,8 +169,9 @@ echo "The vault has $notes notes, $tasks open tasks, and is $size on disk."
 measure() {
     local label="$1" start end total=0 i
     shift
-    # One run that is not measured, so the operating system has the files in
-    # memory. That is the state after the first command of a session.
+    # Run the command one time without a measurement, so the operating
+    # system has the files in memory. A session is in that state after its
+    # first command.
     "$@" >/dev/null
     for ((i = 0; i < runs; i++)); do
         start="$(date +%s%N)"

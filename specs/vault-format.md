@@ -4,7 +4,8 @@ A vault is one folder. This document lists the files that Cairn reads and
 writes in a vault. Two other documents describe the contents of the files:
 [Todo file format](todo-format.md) and [Note format](note-format.md).
 
-This is version 1, a draft. The format can change until the first release.
+This format is version 1, a draft. The format can change until the first
+release.
 
 ## Layout
 
@@ -37,13 +38,9 @@ vault root.
 - Besides the three lists and `pomodoro.txt`, Cairn does not read or
   change any file in the vault root.
 
-Words in a task say what the task belongs to. The
-[Todo file format](todo-format.md) specifies each word.
-
-| Word | Meaning |
-|---|---|
-| `+name` | The task belongs to the project `name` |
-| `@name` | The task has the context `name` |
+Words in a task say what the task belongs to. `+name` is a project and
+`@name` is a context.
+[Words in the body](todo-format.md#words-in-the-body) specifies each word.
 
 ### Projects
 
@@ -75,8 +72,11 @@ These settings belong to the front end and are not part of the vault. The
 [command reference](../docs/command-reference.md#hidden-tasks) lists the
 settings of the `cairn` command and their defaults.
 
-A defer date is a date in a tag that hides a task from the next actions.
-With the default settings of the `cairn` command, the tag is `t:`.
+A defer date is a date in a defer tag. The
+[todo file format](todo-format.md#tags-that-have-a-meaning-in-cairn)
+specifies the defer tag. A defer tag hides a task only if the settings of a
+view name it. With the default settings of the `cairn` command, the defer
+tag is `t:`, and the next actions hide a task until its `t:` date.
 
 ### Next actions
 
@@ -158,9 +158,7 @@ behind. You can delete it.
 
 ## State outside the vault
 
-Cairn keeps device state outside the vault. Device state is not part of
-this format. Device state includes these items:
-
-- The path of the vault to open.
-- A pomodoro timer that is in progress.
-- The base copies that the sync engine keeps.
+Cairn keeps device state outside the vault, and device state is not part
+of this format. An example is a pomodoro timer that is in progress.
+[State that belongs to one device](../designs/architecture.md#state-that-belongs-to-one-device)
+lists the device state.

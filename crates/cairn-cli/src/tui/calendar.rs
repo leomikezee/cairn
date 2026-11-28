@@ -1,5 +1,6 @@
-//! The month grid of the calendar view. This module knows the days of a
-//! month and their places in the grid. It does not draw.
+//! The grids of days of the Agenda tab: the month grid and the year grid.
+//! This module knows the days of a month, their places in a grid, and the
+//! names of the weekdays and of the months. It does not draw.
 
 use cairn_core::Date;
 
@@ -22,7 +23,7 @@ const MIN_LARGE_HEIGHT: u16 = 2;
 /// a large grid.
 pub const SHARED_BORDER: u16 = 1;
 /// A day of the grid is at most this wide, so that the grid stays readable
-/// on a very wide screen.
+/// on a wide screen.
 const MAX_CELL_WIDTH: u16 = 28;
 /// A day of the grid is at most this high.
 const MAX_CELL_HEIGHT: u16 = 7;
@@ -155,8 +156,9 @@ impl YearGrid {
     }
 
     /// Returns the column and the row of the top left corner of the border
-    /// of a month, from the top left corner of the part of the screen. Returns `None`
-    /// for a month above the first row that shows. `month` counts from 1.
+    /// of a month, from the top left corner of the part of the screen.
+    /// Returns `None` for a month above the first row that shows. `month`
+    /// counts from 1.
     pub fn origin(&self, month: u32) -> Option<(u16, u16)> {
         let index = month_index(month);
         let row = (index / self.columns).checked_sub(self.first_row)?;
@@ -363,7 +365,7 @@ mod tests {
         assert_eq!(grid.width(), 105);
         // A month with fewer weeks has higher days.
         assert_eq!(Grid::fit(106, 27, 4).cell_height, 6);
-        // A very large screen does not stretch the days without limit.
+        // A large screen does not stretch the days without limit.
         assert_eq!(
             Grid::fit(400, 100, 5),
             Grid {

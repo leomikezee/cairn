@@ -50,8 +50,8 @@ pub struct Review<'a> {
     pub inbox: usize,
     /// The overdue tasks, the tasks that are due soon, and then one section
     /// for each context and each tag that hides tasks from the next
-    /// actions. The next actions hide these tasks, so the review is the
-    /// place where they come back into view.
+    /// actions. The next actions hide these tasks, so the review shows
+    /// them.
     pub sections: Vec<Section<'a>>,
     /// The projects that have an open task and no next action.
     pub stalled_projects: Vec<&'a str>,
@@ -64,8 +64,8 @@ impl Vault {
     /// near the end of the supported range.
     pub fn review(&self, today: Date) -> Option<Review<'_>> {
         let until = today.add_days(REVIEW_DAYS)?;
-        let inbox = open_tasks(self, &ListKind::Inbox).len();
-        let todo = open_tasks(self, &ListKind::Todo);
+        let inbox = self.open_in(&ListKind::Inbox).len();
+        let todo = self.open_in(&ListKind::Todo);
 
         let mut overdue = Vec::new();
         let mut due_soon = Vec::new();
@@ -132,15 +132,6 @@ impl Vault {
             unarchived,
         })
     }
-}
-
-/// Returns the open tasks of a list.
-fn open_tasks<'a>(vault: &'a Vault, kind: &ListKind) -> Vec<Entry<'a>> {
-    vault
-        .entries_in(kind)
-        .into_iter()
-        .filter(|entry| !entry.task.is_completed())
-        .collect()
 }
 
 #[cfg(test)]
