@@ -504,6 +504,7 @@ The review shows the tasks that the next actions hide.
 | `d` | Deletes the selected task after you press `y` |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
+| `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `d` for `done.txt`. The task goes to the end of that list. Another key cancels. |
 | `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab. |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |

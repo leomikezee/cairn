@@ -177,7 +177,7 @@ fn on_key(
     if let Some(action) = keys::action_for(app, key.code) {
         return apply(action, app, ctx, terminal);
     }
-    if matches!(app.mode(), Mode::ConfirmDelete(..)) {
+    if matches!(app.mode(), Mode::ConfirmDelete(..) | Mode::MoveTo(..)) {
         app.cancel();
     } else if let Some(input) = app.input_mut() {
         // The input line handles the characters, the arrow keys,
@@ -252,6 +252,8 @@ fn apply(
         Action::AskDelete => app.ask_delete(),
         Action::MoveTask(delta) => app.move_task(&mut ctx.storage, delta)?,
         Action::ToTodo => app.move_to_todo(&mut ctx.storage)?,
+        Action::AskMove => app.ask_move(),
+        Action::MoveTo(list) => app.move_to_list(&mut ctx.storage, list)?,
         Action::Archive => app.archive(&mut ctx.storage)?,
         Action::StartWork => {
             let task = app.current_task_text();

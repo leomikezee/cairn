@@ -245,8 +245,32 @@ impl App {
             self.message = "only an inbox task moves to the todo list".to_string();
             return Ok(());
         }
+        self.mode = Mode::MoveTo(kind, index);
+        self.move_to_list(storage, ListKind::Todo)
+    }
+
+    /// Asks for the list that the selected task moves to.
+    pub fn ask_move(&mut self) {
+        match self.current_task() {
+            Some((kind, index)) => {
+                self.message.clear();
+                self.mode = Mode::MoveTo(kind, index);
+            }
+            None => self.message = NEEDS_TASK.to_string(),
+        }
+    }
+
+    /// Moves the task that [`App::ask_move`] asked about to the end of a
+    /// list.
+    pub fn move_to_list<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        to: ListKind,
+    ) -> CliResult<()> {
+        let Mode::MoveTo(kind, index) = std::mem::replace(&mut self.mode, Mode::Normal) else {
+            return Ok(());
+        };
         self.change(storage, |vault| {
-            let to = ListKind::Todo;
             let placed = vault.move_to(&kind, index, &to, Position::Bottom)?;
             Ok(format!("moved to {}", task_ref(&to, placed)))
         })?;

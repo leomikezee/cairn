@@ -1033,6 +1033,10 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
             let question = format!(" delete {}?", task_ref(kind, *index));
             frame.render_widget(Paragraph::new(question), first);
         }
+        Mode::MoveTo(kind, index) => {
+            let question = format!(" move {} to which list?", task_ref(kind, *index));
+            frame.render_widget(Paragraph::new(question), first);
+        }
         Mode::Normal => {
             // The timer has the color of its phase.
             let mut spans = vec![Span::raw(KEY_INDENT)];

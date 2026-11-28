@@ -83,6 +83,8 @@ pub enum Mode {
     Input { prompt: Prompt, input: Input },
     /// The interface waits for a yes or a no before it deletes a task.
     ConfirmDelete(ListKind, usize),
+    /// The interface waits for the list that a task moves to.
+    MoveTo(ListKind, usize),
 }
 
 /// One tab of the interface.
@@ -1271,6 +1273,36 @@ mod tests {
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, NEEDS_TASK);
         assert_eq!(storage.read("todo.txt").unwrap().unwrap(), text);
+    }
+
+    #[test]
+    fn a_task_moves_to_the_list_that_a_person_names() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The selected task is the first task of the todo list.
+        app.ask_move();
+        assert!(matches!(app.mode(), Mode::MoveTo(ListKind::Todo, 0)));
+        app.move_to_list(&mut storage, ListKind::Inbox).unwrap();
+        assert!(matches!(app.mode(), Mode::Normal));
+        assert_eq!(app.message, "moved to inbox:3");
+        assert_eq!(
+            storage.read("inbox.txt").unwrap().unwrap(),
+            "An idea\nAnother idea\n(A) Call Bob @phone due:2026-11-28\n"
+        );
+        assert!(!todo(&storage).contains("Call Bob"));
+
+        // A person can leave the question without a move.
+        let before = storage.clone();
+        app.ask_move();
+        app.cancel();
+        assert!(matches!(app.mode(), Mode::Normal));
+        assert_eq!(storage, before);
+
+        // The list that the task is in is not a place to move it to.
+        app.ask_move();
+        app.move_to_list(&mut storage, ListKind::Todo).unwrap();
+        assert_eq!(app.message, "the task is already in that list");
+        assert_eq!(storage, before);
     }
 
     #[test]

@@ -50,6 +50,10 @@ pub enum Action {
     /// Moves the selected task in its file by a number of rows.
     MoveTask(isize),
     ToTodo,
+    /// Asks for the list that the selected task moves to.
+    AskMove,
+    /// Moves the task of the question to a list.
+    MoveTo(ListKind),
     /// Moves every completed task to the archive.
     Archive,
     StartWork,
@@ -144,6 +148,9 @@ struct Situation {
     input: bool,
     /// The question before a delete is open.
     confirm: bool,
+    /// The question about the list for a task is open. The value is the
+    /// list that the task is in.
+    moving: Option<ListKind>,
     tab: Tab,
     focus: Focus,
     /// The list pane has the focus.
@@ -183,6 +190,10 @@ impl Situation {
         Situation {
             input: matches!(app.mode(), Mode::Input { .. }),
             confirm: matches!(app.mode(), Mode::ConfirmDelete(..)),
+            moving: match app.mode() {
+                Mode::MoveTo(kind, _) => Some(*kind),
+                _ => None,
+            },
             tab: app.tab(),
             focus,
             in_list,
@@ -209,7 +220,7 @@ impl Situation {
 
     /// No input line and no question is open.
     fn normal(&self) -> bool {
-        !self.input && !self.confirm
+        !self.input && !self.confirm && self.moving.is_none()
     }
 
     /// The Agenda tab shows a view with a date: every view except the
@@ -270,6 +281,30 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // The question about the list for a task. Each list has a key,
+        // except the list that the task is in.
+        bind(vec![letter('i', MoveTo(ListKind::Inbox))], |s| {
+            if s.moving.is_some_and(|from| from != ListKind::Inbox) {
+                When::Shown("inbox")
+            } else {
+                When::Off
+            }
+        }),
+        bind(vec![letter('t', MoveTo(ListKind::Todo))], |s| {
+            if s.moving.is_some_and(|from| from != ListKind::Todo) {
+                When::Shown("todo")
+            } else {
+                When::Off
+            }
+        }),
+        bind(vec![letter('d', MoveTo(ListKind::Done))], |s| {
+            if s.moving.is_some_and(|from| from != ListKind::Done) {
+                When::Shown("done")
+            } else {
+                When::Off
+            }
+        }),
+        // Every other key cancels a question.
         Binding {
             keys: Vec::new(),
             extra: Some(HintKey {
@@ -277,7 +312,7 @@ fn table() -> Vec<Binding> {
                 code: Some(escape),
             }),
             when: |s| {
-                if s.confirm {
+                if s.confirm || s.moving.is_some() {
                     When::Shown("cancel")
                 } else {
                     When::Off
@@ -550,6 +585,14 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // M asks for the list, so it moves a task of any list to any list.
+        bind(vec![letter('M', AskMove)], |s| {
+            if s.normal() {
+                When::shown_if(s.task.is_some(), "move to list")
+            } else {
+                When::Off
+            }
+        }),
         // The key works in every tab, because it is about all the lists and
         // not about the selected row.
         bind(vec![letter('A', Archive)], |s| {
@@ -798,6 +841,23 @@ mod tests {
         assert_eq!(edit(&app), Some(Action::EditNote));
         assert!(shown(&app).contains(&"edit note"));
         assert_eq!(app.current_note_path(), Some("notes/a.md".to_string()));
+    }
+
+    #[test]
+    fn the_question_about_a_list_has_a_key_for_each_other_list() {
+        let mut app = app();
+        // The Next tab has a task of the todo list under the selection.
+        assert_eq!(action_for(&app, KeyCode::Char('M')), Some(Action::AskMove));
+        app.ask_move();
+        let action = |character| action_for(&app, KeyCode::Char(character));
+        assert_eq!(action('i'), Some(Action::MoveTo(ListKind::Inbox)));
+        assert_eq!(action('d'), Some(Action::MoveTo(ListKind::Done)));
+        // The task is in the todo list, so that list has no key. The keys
+        // of the tab do not work while the question is open.
+        assert_eq!(action('t'), None);
+        assert_eq!(action('x'), None);
+        let shown: Vec<&str> = hints(&app).iter().map(|hint| hint.action).collect();
+        assert_eq!(shown, vec!["inbox", "done", "cancel"]);
     }
 
     #[test]
