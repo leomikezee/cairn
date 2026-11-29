@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="icons/icon_original.jpeg" alt="Cairn icon" width="160">
+</p>
+
 # Cairn
 
 Cairn is a plain-text tool for GTD task management, a Zettelkasten, and the
