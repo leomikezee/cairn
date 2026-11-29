@@ -204,7 +204,9 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 
 - `type` is `fleeting`, `literature`, `permanent`, or any other word.
 - A wikilink target is an id, a file name without `.md`, a title, or an
-  alias. `[[target|shown text]]` sets the displayed text.
+  alias. `[[target|shown text]]` sets the displayed text. The text
+  between `[[` and `]]` cannot contain `[` or `]`, so `[["a"], ["b"]]`
+  is not a link.
 - A wikilink to a note that does not exist is allowed.
 
 ## Note commands

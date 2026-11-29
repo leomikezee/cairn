@@ -37,7 +37,8 @@ const DAYS_IN_WEEK: i64 = 7;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Quit,
-    /// Removes the filter. Quits if no filter is set.
+    /// Goes back one level: removes the filter, gives the focus back to
+    /// the list, or goes to the folder above. It never quits.
     Escape,
     /// Goes into the thing under the selection.
     Enter,
@@ -693,12 +694,20 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
-        // Esc removes the filter first, and quits when no filter is set.
+        // Esc goes back one level, and never quits. The word says what it
+        // does now. With nothing to go back from, the key still works: it
+        // says in the status line that q quits.
         bind(vec![key(escape, Escape)], |s| {
-            if s.normal() {
-                When::shown_if(s.filtered, "clear filter")
-            } else {
+            if !s.normal() {
                 When::Off
+            } else if s.filtered {
+                When::Shown("clear filter")
+            } else if s.focus != Focus::List {
+                When::Shown("back to list")
+            } else if s.in_folder {
+                When::Shown("folder above")
+            } else {
+                When::Hidden
             }
         }),
         bind(vec![letter('q', Quit)], |s| {

@@ -155,6 +155,15 @@ pub enum Divider {
     Parent,
 }
 
+/// A scrollbar that a person can drag with the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    /// The scrollbar of the list of the tab.
+    List,
+    /// The scrollbar of the preview of a note.
+    Preview,
+}
+
 /// The places of the lines between the panes, in thousandths of the width
 /// of the screen from its left side. A person moves a line with the mouse.
 /// Each kind of layout has its own lines, so a wide month grid does not
@@ -279,6 +288,8 @@ pub struct App {
     splits: Splits,
     /// The line that the mouse drags, while a button is down on it.
     drag: Option<Divider>,
+    /// The scrollbar that the mouse drags, while a button is down on it.
+    bar_drag: Option<Bar>,
     /// The task that the mouse drags to another place of its list, while a
     /// button is down on it: the row where the drag started, and the row
     /// under the mouse.
@@ -325,6 +336,7 @@ impl App {
             list_scroll: None,
             splits: Splits::default(),
             drag: None,
+            bar_drag: None,
             row_drag: None,
             message: String::new(),
             error: String::new(),
@@ -701,8 +713,8 @@ impl App {
     }
 
     /// Scrolls the preview of a note to a line. The preview stops at its
-    /// last line.
-    fn scroll_preview_to(&mut self, line: usize) {
+    /// last line. A drag of its scrollbar uses it.
+    pub fn scroll_preview_to(&mut self, line: usize) {
         let lines = match &self.external_preview {
             // The lines that another program printed.
             Some(lines) => lines.len(),
@@ -762,10 +774,18 @@ impl App {
     /// shows now, and `height` is the number of rows of its pane. A list
     /// that fits in its pane does not scroll.
     pub fn scroll_list(&mut self, delta: isize, offset: usize, height: usize) {
+        self.scroll_list_to(offset.saturating_add_signed(delta), height);
+    }
+
+    /// Scrolls the list so that it shows the row at `offset` first, and
+    /// keeps the selected row as it is. The list stops when its last row is
+    /// in view. A list that fits in its pane does not scroll. A drag of its
+    /// scrollbar uses it.
+    pub fn scroll_list_to(&mut self, offset: usize, height: usize) {
         let Some(last) = self.rows.len().checked_sub(height).filter(|last| *last > 0) else {
             return;
         };
-        self.list_scroll = Some(offset.saturating_add_signed(delta).min(last));
+        self.list_scroll = Some(offset.min(last));
     }
 
     /// Returns the position of the selected row of the details pane.
@@ -1608,6 +1628,45 @@ mod tests {
             vec!["202611271030  Tile choices", "grout  Grout"]
         );
         assert!(!app.clear_filter());
+    }
+
+    #[test]
+    fn esc_goes_back_one_level_and_never_quits() {
+        let mut storage = MemoryStorage::with_files(&[
+            ("todo.txt", "Call Bob\n"),
+            ("notes/projects/plan.md", "# Plan\n\nTiles and grout.\n"),
+            ("notes/idea.md", "# Idea\n"),
+        ]);
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // In a folder of the Notes tab, with a filter, and with the focus
+        // on the preview of a note.
+        app.set_tab(Tab::Notes);
+        assert_eq!(app.rows()[0].text, "projects/  (1)");
+        app.open_selected();
+        assert_eq!(app.folder(), "notes/projects");
+        answer(&mut app, &mut storage, Prompt::Filter, "plan");
+        app.set_focus(Focus::Preview);
+        assert_eq!(app.focus(), Focus::Preview);
+
+        // Each Esc goes back one level: the filter, the focus, the folder.
+        assert!(app.back());
+        assert_eq!(app.filter(), "");
+        assert_eq!(app.focus(), Focus::Preview);
+        assert!(app.back());
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.folder(), "notes/projects");
+        assert!(app.back());
+        assert_eq!(app.folder(), "notes");
+        // The folder above selects the folder that the tab came from.
+        assert_eq!(app.rows()[app.selected()].text, "projects/  (1)");
+        // With nothing left, Esc does nothing, and it does not quit.
+        assert!(!app.back());
+        assert!(!app.quit);
+
+        // In another tab, the first Esc already has nothing to do.
+        app.set_tab(Tab::Next);
+        assert!(!app.back());
+        assert!(!app.quit);
     }
 
     /// A storage where no note can be read.

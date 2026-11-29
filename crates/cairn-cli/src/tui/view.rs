@@ -26,7 +26,7 @@ use super::calendar::{
     Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER, WEEKDAY_LABELS,
 };
 use super::keys::{help, hints, Hint};
-use super::state::{AgendaView, App, Divider, Focus, Mode, Splits, Tab};
+use super::state::{AgendaView, App, Bar, Divider, Focus, Mode, Splits, Tab};
 use super::theme::Theme;
 
 /// The details pane appears from this width of the terminal.
@@ -259,6 +259,71 @@ impl Areas {
         None
     }
 
+    /// Returns the scrollbar at a place of the screen. A pane has a
+    /// scrollbar on the right border of its frame while it has more rows
+    /// than fit in it. On the rows of a scrollbar, the right border of the
+    /// list is the scrollbar and not the line between the panes. The left
+    /// border of the next pane still moves the line.
+    pub fn bar_at(&self, column: u16, row: u16, app: &App) -> Option<Bar> {
+        let on = |frame: Rect| {
+            let (x, top, bottom) = bar_track(frame);
+            column == x && row >= top && row <= bottom
+        };
+        if let Some(frame) = self.preview_frame {
+            if app.preview_limit() > 0 && on(frame) {
+                return Some(Bar::Preview);
+            }
+        }
+        if list_overflow(app, self) > 0 && on(self.list_frame) {
+            return Some(Bar::List);
+        }
+        None
+    }
+
+    /// Returns what a press of the mouse on a row of a scrollbar does.
+    /// `last` is the largest position of the pane, the number of rows that
+    /// do not fit in it.
+    pub fn bar_press(&self, bar: Bar, row: u16, last: usize) -> BarPress {
+        let Some(frame) = self.bar_frame(bar) else {
+            return BarPress::To(0);
+        };
+        let (_, top, bottom) = bar_track(frame);
+        if row == top {
+            BarPress::Up
+        } else if row == bottom {
+            BarPress::Down
+        } else {
+            BarPress::To(self.bar_place(bar, row, last))
+        }
+    }
+
+    /// Returns the position of a pane for a row of its scrollbar, from 0 at
+    /// the top of the track to `last` at its bottom. The track is between
+    /// the two arrows. A row above or below the track, where the mouse can
+    /// be during a drag, gives the first or the last position.
+    pub fn bar_place(&self, bar: Bar, row: u16, last: usize) -> usize {
+        let Some(frame) = self.bar_frame(bar) else {
+            return 0;
+        };
+        let (_, top, bottom) = bar_track(frame);
+        let (first, end) = (top.saturating_add(1), bottom.saturating_sub(1));
+        if end <= first {
+            return if row > first { last } else { 0 };
+        }
+        let along = usize::from(row.clamp(first, end) - first);
+        let span = usize::from(end - first);
+        // Round to the nearest position, so that the end of the track
+        // reaches the last one.
+        (along * last + span / 2) / span
+    }
+
+    fn bar_frame(&self, bar: Bar) -> Option<Rect> {
+        match bar {
+            Bar::List => Some(self.list_frame),
+            Bar::Preview => self.preview_frame,
+        }
+    }
+
     /// Returns a column of the screen in thousandths of the width of the
     /// screen from its left side.
     pub fn place_of(&self, column: u16) -> u16 {
@@ -380,6 +445,40 @@ fn row_in(area: Rect, column: u16, row: u16, offset: usize, count: usize) -> Opt
 /// as far as it must.
 fn offset_for(selected: usize, height: u16) -> usize {
     (selected + 1).saturating_sub(usize::from(height))
+}
+
+/// What a press of the mouse on a scrollbar does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPress {
+    /// The arrow at the top: one row up.
+    Up,
+    /// The arrow at the bottom: one row down.
+    Down,
+    /// The track: the pane goes to this position, and a drag starts.
+    To(usize),
+}
+
+/// Returns the place of the scrollbar of a frame: its column, and its first
+/// and last rows. The scrollbar is on the right border, between the two
+/// corners, and its first and last rows are its arrows. The drawing puts it
+/// there with `Margin::new(0, 1)`.
+fn bar_track(frame: Rect) -> (u16, u16, u16) {
+    let column = frame.x.saturating_add(frame.width.saturating_sub(1));
+    let top = frame.y.saturating_add(1);
+    let bottom = frame.y.saturating_add(frame.height.saturating_sub(2));
+    (column, top, bottom)
+}
+
+/// Returns the number of rows of the list that do not fit in its pane. The
+/// list can scroll down by this number of rows, and it has a scrollbar if
+/// the number is not 0. A grid of days has no scrollbar.
+pub fn list_overflow(app: &App, areas: &Areas) -> usize {
+    if app.grid_day().is_some() {
+        return 0;
+    }
+    app.rows()
+        .len()
+        .saturating_sub(usize::from(areas.list.height))
 }
 
 /// Returns the part of a frame inside its border.
@@ -1527,6 +1626,36 @@ mod tests {
             .draw(|frame| draw(frame, app, &mut list_state, None))
             .unwrap();
         terminal.backend().to_string()
+    }
+
+    #[test]
+    fn the_scrollbar_is_where_the_mouse_finds_it() {
+        let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
+        let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut list_state = ListState::default();
+        terminal
+            .draw(|frame| draw(frame, &app, &mut list_state, None))
+            .unwrap();
+        let areas = Areas::for_app(Rect::new(0, 0, 100, 30), &app);
+        let (column, top, bottom) = bar_track(areas.list_frame);
+        let symbol = |row: u16| {
+            terminal.backend().buffer()[(column, row)]
+                .symbol()
+                .to_string()
+        };
+        // The arrows are the first and the last rows of the scrollbar, and
+        // the thumb is at the top of the track, because the list is at its
+        // first row.
+        assert_eq!(symbol(top), "▲");
+        assert_eq!(symbol(bottom), "▼");
+        assert_eq!(symbol(top + 1), "█");
+        assert_eq!(areas.bar_at(column, top + 1, &app), Some(Bar::List));
+        // The corners of the frame are not the scrollbar.
+        assert_eq!(areas.bar_at(column, top - 1, &app), None);
+        assert_eq!(areas.bar_at(column, bottom + 1, &app), None);
     }
 
     #[test]

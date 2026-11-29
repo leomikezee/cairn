@@ -1,6 +1,6 @@
 //! The layout that a person changes with the mouse: the lines between the
-//! panes, the drag of such a line, and the drag that moves a task to
-//! another row.
+//! panes, the drag of such a line, the drag of a scrollbar, and the drag
+//! that moves a task to another row.
 
 use super::*;
 
@@ -18,6 +18,16 @@ impl App {
     /// Starts or ends the drag of a line between two panes.
     pub fn set_drag(&mut self, divider: Option<Divider>) {
         self.drag = divider;
+    }
+
+    /// Returns the scrollbar that the mouse drags.
+    pub fn bar_drag(&self) -> Option<Bar> {
+        self.bar_drag
+    }
+
+    /// Starts or ends the drag of a scrollbar.
+    pub fn set_bar_drag(&mut self, bar: Option<Bar>) {
+        self.bar_drag = bar;
     }
 
     /// Returns true if the tasks of the list are in the order of their

@@ -525,7 +525,7 @@ The review shows the tasks that the next actions hide.
 | `P` | Stops the timer |
 | `r` | Reads the vault again. The interface also does this by itself. |
 | `?` | Opens the help in a panel in the middle of the screen. It lists every key that works now, also the keys that the bottom rows leave out, such as the arrow keys and Shift+Tab. Any key or click closes it. |
-| Esc | Removes the filter. Quits if no filter is set. It does the same in every pane. |
+| Esc | Goes back one level: it removes the filter, then gives the focus back to the list, then goes to the folder above in the Notes tab. Esc never quits. With nothing to go back from, the status line says that `q` quits. |
 | `q` | Quits |
 | Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |
 | Ctrl+Z | Stops the interface and gives the terminal back to the shell, in every mode. `fg` brings the interface back. Works only on Unix. |
@@ -676,7 +676,8 @@ shows the new lists and a message, and you do the action again.
 | A click on a row | Selects the row |
 | The wheel over a list | Scrolls the list by 3 rows, if the list has more rows than its pane. The selected row stays as it is, so it can go out of view. A key that moves the selection brings the list back to the selected row. |
 | The wheel over the preview of a note | Scrolls the preview by 3 lines, if the preview has more rows than its pane |
-| A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. |
+| A click or a drag on a scrollbar | Scrolls the list or the preview to that place. The drag goes on while the button is down, also when the mouse leaves the scrollbar. A click on an arrow scrolls one row. The selected row and the focus stay as they are. |
+| A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. Where the list has a scrollbar, drag the left border of the next pane instead. |
 | A drag of a task to another row | Moves the task in its file to the place of that row, when the button goes up. While you drag, the row under the mouse is bold and underlined. The drag works in the Inbox tab and the Next tab, where `J` and `K` work. A task moves only in its own list. |
 | A click on a key in the bottom rows | Does what the key does. In an entry with two keys, such as `t/T tag`, a click on one of the keys does that key, and a click on the word does the first key. |
 

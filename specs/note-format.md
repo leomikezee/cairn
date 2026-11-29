@@ -122,6 +122,10 @@ heading.
 
 A wikilink in a code span or in a code block is not a link.
 
+The text between `[[` and `]]` cannot contain `[` or `]`. Text such as a
+list of lists, `[["a"], ["b"]]`, is therefore not a link. A note with a
+bracket in its title can be linked by its id or its file name.
+
 A task refers to a note with the tag `note:<id>`.
 [Todo file format](todo-format.md) lists the tags.
 

@@ -42,8 +42,8 @@ use crate::pomo;
 
 use self::keys::Action;
 use self::preview::Previewer;
-use self::state::{App, Focus, Mode};
-use self::view::Areas;
+use self::state::{App, Bar, Focus, Mode};
+use self::view::{Areas, BarPress};
 use self::watch::Watch;
 
 /// The longest wait for an event. After it, the interface checks the
@@ -67,6 +67,8 @@ const MESSAGE_TIME: Duration = Duration::from_secs(3);
 /// The most characters that one paste adds to the input line. A longer
 /// paste is cut, and the status line says so.
 const MAX_PASTE: usize = 4096;
+/// The message for Esc when there is no level to go back from.
+const ESCAPE_DOES_NOT_QUIT: &str = "nothing to go back from. q quits.";
 /// The message for a paste while no input line is open.
 const PASTE_NEEDS_INPUT: &str = "paste into the input line, for example after a or /";
 
@@ -420,8 +422,8 @@ fn apply(
     match action {
         Action::Quit => app.quit = true,
         Action::Escape => {
-            if !app.clear_filter() {
-                app.quit = true;
+            if !app.back() {
+                app.message = ESCAPE_DOES_NOT_QUIT.to_string();
             }
         }
         Action::Enter => app.enter(),
@@ -578,7 +580,12 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
         // goes on until the button goes up, also when the mouse leaves the
         // line.
         MouseEventKind::Drag(MouseButton::Left) => {
-            if let Some(divider) = app.drag() {
+            // A drag of a scrollbar scrolls the pane to the place of the
+            // mouse, also when the mouse leaves the scrollbar.
+            if let Some(bar) = app.bar_drag() {
+                let place = areas.bar_place(bar, mouse.row, bar_last(bar, areas, app));
+                scroll_bar_to(bar, place, areas, app);
+            } else if let Some(divider) = app.drag() {
                 app.move_divider(divider, areas.place_of(mouse.column));
             } else if let Some(index) =
                 areas.row_at(mouse.column, mouse.row, offset, app.rows().len())
@@ -588,7 +595,10 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
                 app.drag_row_to(index);
             }
         }
-        MouseEventKind::Up(MouseButton::Left) => app.set_drag(None),
+        MouseEventKind::Up(MouseButton::Left) => {
+            app.set_drag(None);
+            app.set_bar_drag(None);
+        }
         MouseEventKind::Down(MouseButton::Left) => {
             let (column, row) = (mouse.column, mouse.row);
             let detail_rows = app.detail_rows().len();
@@ -605,6 +615,19 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
                 });
             if let Some(tab) = areas.tab_at(column, row) {
                 app.set_tab(tab);
+            } else if let Some(bar) = areas.bar_at(column, row, app) {
+                // A press on an arrow of a scrollbar scrolls one row. A
+                // press on its track scrolls the pane to that place, and a
+                // drag of the scrollbar starts. The focus stays where it
+                // is, as it does for the wheel.
+                match areas.bar_press(bar, row, bar_last(bar, areas, app)) {
+                    BarPress::Up => scroll_bar_by(bar, -1, areas, offset, app),
+                    BarPress::Down => scroll_bar_by(bar, 1, areas, offset, app),
+                    BarPress::To(place) => {
+                        app.set_bar_drag(Some(bar));
+                        scroll_bar_to(bar, place, areas, app);
+                    }
+                }
             } else if let Some(divider) = areas.divider_at(column, row) {
                 app.set_drag(Some(divider));
             } else if let Some(view) = areas.view_at(column, row) {
@@ -667,6 +690,34 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
         MouseEventKind::ScrollDown => on_wheel(1, mouse, areas, offset, app),
         MouseEventKind::ScrollUp => on_wheel(-1, mouse, areas, offset, app),
         _ => {}
+    }
+}
+
+/// Returns the largest position of the pane of a scrollbar: the number of
+/// its rows that do not fit in it.
+fn bar_last(bar: Bar, areas: &Areas, app: &App) -> usize {
+    match bar {
+        Bar::List => view::list_overflow(app, areas),
+        // The last drawing counted the rows of the preview.
+        Bar::Preview => app.preview_limit(),
+    }
+}
+
+/// Scrolls the pane of a scrollbar so that it shows the row at `place`
+/// first.
+fn scroll_bar_to(bar: Bar, place: usize, areas: &Areas, app: &mut App) {
+    match bar {
+        Bar::List => app.scroll_list_to(place, usize::from(areas.list.height)),
+        Bar::Preview => app.scroll_preview_to(place),
+    }
+}
+
+/// Scrolls the pane of a scrollbar by a number of rows, down or up.
+/// `offset` is the first row that the list shows now.
+fn scroll_bar_by(bar: Bar, step: isize, areas: &Areas, offset: usize, app: &mut App) {
+    match bar {
+        Bar::List => app.scroll_list(step, offset, usize::from(areas.list.height)),
+        Bar::Preview => app.scroll_preview(step),
     }
 }
 
@@ -952,6 +1003,104 @@ mod tests {
         app.move_by(1);
         assert_eq!(app.list_scroll(), None);
         assert_eq!(app.selected(), 1);
+    }
+
+    #[test]
+    fn a_drag_of_the_scrollbar_of_the_list_scrolls_the_list() {
+        let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
+        let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let screen = Rect::new(0, 0, 100, 30);
+        let areas = Areas::for_app(screen, &app);
+        let frame = areas.list_frame;
+        let last = 60 - usize::from(areas.list.height);
+        // The scrollbar is on the right border of the list. Its first and
+        // last rows are the arrows, and the track is between them.
+        let column = frame.x + frame.width - 1;
+        let (top, bottom) = (frame.y + 1, frame.y + frame.height - 2);
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+
+        // A press on the end of the track scrolls to the end, and a drag
+        // goes with the mouse, also past the ends of the track.
+        on_mouse(mouse(down, column, bottom - 1), &areas, 0, &mut app);
+        assert_eq!(app.list_scroll(), Some(last));
+        on_mouse(mouse(drag, column, top + 1), &areas, last, &mut app);
+        assert_eq!(app.list_scroll(), Some(0));
+        on_mouse(mouse(drag, 20, screen.height - 1), &areas, 0, &mut app);
+        assert_eq!(app.list_scroll(), Some(last));
+        on_mouse(mouse(drag, 20, 0), &areas, last, &mut app);
+        assert_eq!(app.list_scroll(), Some(0));
+        // The selected row and the line between the panes stay.
+        assert_eq!(app.selected(), 0);
+        assert_eq!(Areas::for_app(screen, &app).list_frame, frame);
+        // After the button goes up, a drag does not scroll.
+        on_mouse(mouse(up, 20, 0), &areas, 0, &mut app);
+        on_mouse(mouse(drag, column, bottom - 1), &areas, 0, &mut app);
+        assert_eq!(app.list_scroll(), Some(0));
+
+        // The arrows scroll one row.
+        on_mouse(mouse(down, column, bottom), &areas, 0, &mut app);
+        assert_eq!(app.list_scroll(), Some(1));
+        on_mouse(mouse(down, column, top), &areas, 1, &mut app);
+        assert_eq!(app.list_scroll(), Some(0));
+        on_mouse(mouse(up, column, top), &areas, 0, &mut app);
+
+        // The left border of the details pane still moves the line.
+        let detail = areas.detail_frame.expect("a wide screen has details");
+        on_mouse(mouse(down, detail.x, 5), &areas, 0, &mut app);
+        on_mouse(mouse(drag, 70, 5), &areas, 0, &mut app);
+        on_mouse(mouse(up, 70, 5), &areas, 0, &mut app);
+        assert_eq!(Areas::for_app(screen, &app).list_frame.width, 70);
+
+        // A list that fits has no scrollbar, so its border is the line.
+        let storage = MemoryStorage::with_files(&[("todo.txt", "one\ntwo\n")]);
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let areas = Areas::for_app(screen, &app);
+        assert_eq!(areas.bar_at(column, top + 1, &app), None);
+        on_mouse(mouse(down, column, top + 1), &areas, 0, &mut app);
+        assert_eq!(app.list_scroll(), None);
+        assert!(app.drag().is_some());
+    }
+
+    #[test]
+    fn a_drag_of_the_scrollbar_of_the_preview_scrolls_the_preview() {
+        let mut long = String::from("# Plan\n");
+        for number in 1..=40 {
+            long.push_str(&format!("\nline {number}\n"));
+        }
+        let storage = MemoryStorage::with_files(&[("notes/plan.md", long.as_str())]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.set_tab(Tab::Notes);
+        let screen = Rect::new(0, 0, 100, 30);
+        let areas = Areas::for_app(screen, &app);
+        // The drawing of the screen sets the limit, as the event loop does.
+        let limit = view::preview_overflow(&app, &areas);
+        assert!(limit > 0);
+        app.set_preview_limit(limit);
+        let frame = areas.preview_frame.expect("a note has a preview");
+        let column = frame.x + frame.width - 1;
+        let (top, bottom) = (frame.y + 1, frame.y + frame.height - 2);
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+
+        on_mouse(mouse(down, column, bottom - 1), &areas, 0, &mut app);
+        assert_eq!(app.preview_scroll(), limit);
+        on_mouse(mouse(drag, column, top + 1), &areas, 0, &mut app);
+        assert_eq!(app.preview_scroll(), 0);
+        on_mouse(
+            mouse(MouseEventKind::Up(MouseButton::Left), column, top),
+            &areas,
+            0,
+            &mut app,
+        );
+        on_mouse(mouse(down, column, bottom), &areas, 0, &mut app);
+        assert_eq!(app.preview_scroll(), 1);
+        // The focus stays on the list, as it does for the wheel.
+        assert_eq!(app.focus(), Focus::List);
     }
 
     #[test]

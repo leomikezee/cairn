@@ -113,6 +113,30 @@ impl App {
         true
     }
 
+    /// Goes back one level, for Esc. The levels, from the first:
+    ///
+    /// 1. The filter goes away.
+    /// 2. The focus goes back to the list from another pane.
+    /// 3. The Notes tab goes to the folder above.
+    ///
+    /// Returns false if there is no level to go back from. Esc never quits,
+    /// so that a person who presses it once too often to close something
+    /// does not lose the interface.
+    pub fn back(&mut self) -> bool {
+        if self.clear_filter() {
+            return true;
+        }
+        if self.focus != Focus::List {
+            self.set_focus(Focus::List);
+            return true;
+        }
+        if self.can_go_up() {
+            self.go_up();
+            return true;
+        }
+        false
+    }
+
     /// Completes the selected task and writes the change.
     pub fn complete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
         let Some((kind, index)) = self.current_task() else {

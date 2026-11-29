@@ -30,6 +30,10 @@ pub const NOTE_EXTENSION: &str = ".md";
 const FENCE: &str = "---";
 /// The character before the heading in a wikilink, as in `[[note#heading]]`.
 const HEADING_MARK: char = '#';
+/// The characters that the text of a wikilink cannot contain. The
+/// Markdown parser accepts them, so `[["a"], ["b"]]`, a list of lists, would
+/// be a link to `"a"], ["b"`.
+const NOT_IN_LINK: [char; 2] = ['[', ']'];
 /// The character that some people write before a tag.
 const TAG_MARK: char = '#';
 /// The character between the words of a slug.
@@ -129,7 +133,8 @@ impl Note {
                     // so only `NoteIndex::resolve` can tell a heading from
                     // a name.
                     let target = dest_url.trim();
-                    if !target.is_empty() && !links.iter().any(|link| link == target) {
+                    let valid = !target.is_empty() && !target.contains(NOT_IN_LINK);
+                    if valid && !links.iter().any(|link| link == target) {
                         links.push(target.to_string());
                     }
                 }
@@ -847,6 +852,19 @@ mod tests {
         // A link keeps its heading. `NoteIndex::resolve` decides what the
         // `#` means.
         assert_eq!(note.links, vec!["202611271100", "Order matters#why"]);
+    }
+
+    #[test]
+    fn a_list_of_lists_is_not_a_link() {
+        let note = Note::parse(
+            "notes/a.md",
+            "# Rules\n\n\
+             rules = [[\"t1 = t2 + t3\"], [\"t2 = t4 + t3\"], [\"t3 = 5\"], [\"t4 = 1\"]]\n\
+             See [[grout]] and [[x] y]].\n",
+        );
+        // The text of a wikilink cannot contain a bracket. The real link on
+        // the same lines is still a link.
+        assert_eq!(note.links, vec!["grout"]);
     }
 
     #[test]
