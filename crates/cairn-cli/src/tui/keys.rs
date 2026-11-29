@@ -18,6 +18,10 @@ const KEY_SEPARATOR: char = '/';
 /// terminal programs. The terminal is in raw mode, so Ctrl+C is a key and
 /// not a signal.
 const QUIT_CHORD: char = 'c';
+/// The key that opens the help screen.
+const HELP_KEY: char = '?';
+/// The name of [`QUIT_CHORD`] on the help screen.
+const QUIT_CHORD_LABEL: &str = "Ctrl+C";
 /// The number of days that `j` and `k` move the selected day in a grid of
 /// days.
 const DAYS_IN_WEEK: i64 = 7;
@@ -32,6 +36,9 @@ pub enum Action {
     /// Goes into the thing under the selection.
     Enter,
     CycleFocus(isize),
+    /// Gives the focus to the pane at the left, for -1, or at the right,
+    /// for 1.
+    FocusSide(isize),
     CycleView(isize),
     /// Moves the selected day of a grid of days by a number of days.
     MoveDay(i64),
@@ -67,6 +74,8 @@ pub enum Action {
     StartBreak,
     StopTimer,
     Reload,
+    /// Opens the help screen with every key that works now.
+    Help,
     /// Accepts the text of the input line.
     Submit,
     /// Closes the input line or the question.
@@ -181,6 +190,12 @@ struct Situation {
     /// task.
     task: Option<ListKind>,
     more_panes: bool,
+    /// A pane that can have the focus is at the left of the pane that has
+    /// it.
+    pane_left: bool,
+    /// A pane that can have the focus is at the right of the pane that
+    /// has it.
+    pane_right: bool,
     /// The inbox or the todo list has a completed task.
     archivable: bool,
     /// The tab has more than one row.
@@ -219,6 +234,8 @@ impl Situation {
                 _ => None,
             },
             more_panes: app.panes().len() > 1,
+            pane_left: app.side_pane(-1).is_some(),
+            pane_right: app.side_pane(1).is_some(),
             archivable: app.unarchived() > 0,
             many_rows: app.rows().len() > 1,
             filtered: !app.filter().is_empty(),
@@ -263,6 +280,15 @@ fn table() -> Vec<Binding> {
     }
 
     vec![
+        // The help screen comes first, so that a narrow screen, which
+        // cannot show every key in the bottom rows, still shows this one.
+        bind(vec![letter(HELP_KEY, Help)], |s| {
+            if s.normal() {
+                When::Shown("help")
+            } else {
+                When::Off
+            }
+        }),
         // The input line. Every other key goes to the line itself.
         bind(vec![key(enter, Submit)], |s| {
             if s.input {
@@ -430,23 +456,37 @@ fn table() -> Vec<Binding> {
                 When::shown_if(s.focus == Focus::Detail && s.target, "go to")
             }
         }),
-        // On a row of the folders that is not a folder, `l` has nothing to
-        // open.
         bind(
-            vec![letter('l', OpenSelected), hidden(Right, OpenSelected)],
+            vec![letter('h', GoUp), key(Backspace, GoUp), hidden(Left, GoUp)],
             |s| {
-                if s.normal() && s.browser && !s.folder {
-                    When::Hidden
+                if s.normal() && s.browser {
+                    When::shown_if(s.in_folder, "folder above")
+                } else {
+                    When::Off
+                }
+            },
+        ),
+        // Where no other row has them, `h` and `l` and the arrow keys give
+        // the focus to the pane at the left or at the right. In a list, `l`
+        // goes to the details or to the preview of a note. This is also
+        // true on a note in the folders, where `l` has no folder to open.
+        // From the details or the preview, `h` goes back to the list.
+        bind(
+            vec![letter('l', FocusSide(1)), hidden(Right, FocusSide(1))],
+            |s| {
+                let owned = s.dated() || (s.browser && s.folder);
+                if s.normal() && s.in_list && !owned {
+                    When::shown_if(s.pane_right, "right pane")
                 } else {
                     When::Off
                 }
             },
         ),
         bind(
-            vec![letter('h', GoUp), key(Backspace, GoUp), hidden(Left, GoUp)],
+            vec![letter('h', FocusSide(-1)), hidden(Left, FocusSide(-1))],
             |s| {
-                if s.normal() && s.browser {
-                    When::shown_if(s.in_folder, "folder above")
+                if s.normal() && matches!(s.focus, Focus::Detail | Focus::Preview) {
+                    When::shown_if(s.pane_left, "left pane")
                 } else {
                     When::Off
                 }
@@ -791,11 +831,157 @@ pub fn hints(app: &App) -> Vec<Hint> {
         .collect()
 }
 
+/// One line of the help screen: every key of an action, and the word for
+/// the action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpEntry {
+    pub keys: String,
+    pub action: &'static str,
+}
+
+/// Returns the name of a key on the help screen. The arrow keys and
+/// Shift+Tab, which the bottom rows leave out, have names here too.
+fn help_label(code: KeyCode) -> String {
+    match code {
+        KeyCode::Left => "←".to_string(),
+        KeyCode::Right => "→".to_string(),
+        KeyCode::Up => "↑".to_string(),
+        KeyCode::Down => "↓".to_string(),
+        KeyCode::BackTab => "Shift+Tab".to_string(),
+        other => HintKey::of(other).label,
+    }
+}
+
+/// Returns the lines of the help screen: each key that works now, also the
+/// keys that the bottom rows leave out, with the word for its action. The
+/// lines come from the same table as the bottom rows, so the two cannot
+/// disagree.
+///
+/// - An entry of the bottom rows gets its hidden keys, such as the arrow
+///   keys next to `j` and `k`. The number keys stay as their range, `1-6`.
+/// - A hidden row of the table whose action a shown row has too joins
+///   that row. In the day view, `h` and `l` join `[` and `]`.
+/// - The last line is Ctrl+C, which quits in every mode.
+pub fn help(app: &App) -> Vec<HelpEntry> {
+    let situation = Situation::of(app);
+    let mut entries: Vec<(Vec<Action>, Vec<String>, &'static str)> = Vec::new();
+    let mut unnamed: Vec<Key> = Vec::new();
+    for binding in table() {
+        match (binding.when)(&situation) {
+            When::Off => {}
+            When::Hidden => unnamed.extend(binding.keys),
+            When::Shown(action) => {
+                let shown = binding.keys.iter().filter(|key| key.shown);
+                let mut labels: Vec<String> = shown.map(|key| help_label(key.code)).collect();
+                labels.extend(binding.extra.map(|extra| extra.label));
+                let left_out = binding
+                    .keys
+                    .iter()
+                    .filter(|key| !key.shown && !matches!(key.code, KeyCode::Char(_)));
+                labels.extend(left_out.map(|key| help_label(key.code)));
+                let actions = binding.keys.iter().map(|key| key.action).collect();
+                entries.push((actions, labels, action));
+            }
+        }
+    }
+    for key in unnamed {
+        let same = entries
+            .iter_mut()
+            .find(|(actions, ..)| actions.contains(&key.action));
+        if let Some((_, labels, _)) = same {
+            let label = help_label(key.code);
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(_, labels, action)| HelpEntry {
+            keys: labels.join(&KEY_SEPARATOR.to_string()),
+            action,
+        })
+        .chain([HelpEntry {
+            keys: QUIT_CHORD_LABEL.to_string(),
+            action: "quit",
+        }])
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Config;
     use cairn_core::{Date, MemoryStorage};
+
+    #[test]
+    fn h_and_l_go_to_the_pane_at_the_left_and_at_the_right() {
+        let storage = MemoryStorage::with_files(&[
+            ("todo.txt", "Call Bob +work\n"),
+            ("notes/a.md", "# A\n\nSee [[b]].\n"),
+            ("notes/b.md", "# B\n"),
+        ]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let press = |app: &mut App, character| match action_for(app, KeyCode::Char(character)) {
+            Some(Action::FocusSide(step)) => app.focus_side(step),
+            other => panic!("{character} does {other:?}"),
+        };
+
+        // The Next tab: the task has a project, so the details can have
+        // the focus. l goes there, and h comes back.
+        assert!(hints(&app).iter().any(|hint| hint.action == "right pane"));
+        press(&mut app, 'l');
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(action_for(&app, KeyCode::Char('l')), None);
+        press(&mut app, 'h');
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(action_for(&app, KeyCode::Right), Some(Action::FocusSide(1)));
+
+        // The Notes tab, on a note in the folders: l goes to the preview,
+        // and h back to the list. h in the list still goes up a folder.
+        app.set_tab(Tab::Notes);
+        assert!(app.browser());
+        assert!(matches!(
+            app.current().map(|row| row.kind),
+            Some(RowKind::Note(_))
+        ));
+        press(&mut app, 'l');
+        assert_eq!(app.focus(), Focus::Preview);
+        press(&mut app, 'h');
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(action_for(&app, KeyCode::Char('h')), Some(Action::GoUp));
+    }
+
+    #[test]
+    fn the_help_has_the_keys_that_the_bottom_rows_leave_out() {
+        let mut app = app();
+        let line = |app: &App, action: &str| {
+            help(app)
+                .into_iter()
+                .find(|entry| entry.action == action)
+                .map(|entry| entry.keys)
+        };
+        // The Next tab: the arrow keys beside j and k, and Shift+Tab beside
+        // Tab. The number keys stay a range.
+        app.set_tab(Tab::Next);
+        assert_eq!(line(&app, "help").as_deref(), Some("?"));
+        assert_eq!(line(&app, "move").as_deref(), Some("j/k/↓/↑"));
+        assert_eq!(line(&app, "tab").as_deref(), Some("Tab/1-6/Shift+Tab"));
+        assert_eq!(line(&app, "quit").as_deref(), Some("q"));
+        assert_eq!(
+            help(&app).last().map(|entry| entry.keys.as_str()),
+            Some("Ctrl+C")
+        );
+        // The day view: h and l do what [ and ] do.
+        app.set_tab(Tab::Agenda);
+        app.set_view(AgendaView::Day);
+        assert_eq!(line(&app, "day").as_deref(), Some("[/]/h/l/←/→"));
+        // An open input line has only its own keys, and Ctrl+C.
+        app.ask(Prompt::Add);
+        let actions: Vec<&str> = help(&app).iter().map(|entry| entry.action).collect();
+        assert_eq!(actions, ["accept", "cancel", "quit"]);
+    }
 
     #[test]
     fn only_plain_keys_and_shift_reach_the_table() {

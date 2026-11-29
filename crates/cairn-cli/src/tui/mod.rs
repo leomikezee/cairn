@@ -24,7 +24,7 @@ mod view;
 mod watch;
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyEvent, KeyEventKind, KeyModifiers,
@@ -54,6 +54,8 @@ const WHEEL_ROWS: isize = 3;
 const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
 /// The text between two lines of a timer command in the status line.
 const LINE_SEPARATOR: &str = "  ";
+/// How long a message that is not an error stays in the status line.
+const MESSAGE_TIME: Duration = Duration::from_secs(3);
 
 /// Runs the interface until the person quits.
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
@@ -101,6 +103,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
     let mut list_state = ListState::default();
     let mut watch = Watch::start(ctx.storage.root());
     let mut previewer = Previewer::new(ctx.preview_command.clone());
+    let mut messages = MessageTimer::new(Instant::now());
     while !app.quit {
         // Read the files that another program changed. While the input
         // line or a question is open, the change waits, so that the task
@@ -138,6 +141,9 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         };
         app.set_external_preview(external);
         app.set_preview_limit(view::preview_overflow(app, &areas));
+        // The tick draws the screen again at least each TICK, so an old
+        // message goes away at most one TICK late.
+        messages.tick(app, Instant::now());
         let timer = pomo::summary(&ctx.state_dir, ctx.now);
         terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
         // Wait for an event, and draw again after a tick so that the timer
@@ -154,6 +160,12 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
                 }
             }
             Event::Mouse(_) if too_small => {}
+            // A click closes the help screen, as a key does.
+            Event::Mouse(mouse) if app.help_open() => {
+                if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                    app.set_help(false);
+                }
+            }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 let result = on_key(key, app, ctx, terminal);
                 report(app, result);
@@ -210,6 +222,12 @@ fn on_key(
         app.quit = true;
         return Ok(());
     }
+    // The help screen only shows the keys. Any other key closes it and
+    // does nothing else, so that a key pressed to close it acts on no row.
+    if app.help_open() {
+        app.set_help(false);
+        return Ok(());
+    }
     let action = keys::is_plain(key)
         .then(|| keys::action_for(app, key.code))
         .flatten();
@@ -242,7 +260,7 @@ where
     F: FnOnce(&mut App, &mut Ctx<'_>) -> CliResult<Option<String>>,
 {
     if ctx.editor.is_none() {
-        app.message = NO_EDITOR.to_string();
+        app.show_error(NO_EDITOR.to_string());
         return Ok(());
     }
     let Some(path) = path(app, ctx)? else {
@@ -280,6 +298,7 @@ fn apply(
         }
         Action::Enter => app.enter(),
         Action::CycleFocus(step) => app.cycle_focus(step),
+        Action::FocusSide(step) => app.focus_side(step),
         Action::CycleView(step) => app.cycle_view(step),
         Action::MoveDay(days) => app.move_day(days),
         Action::MovePeriod(steps) => app.move_period(steps),
@@ -321,6 +340,7 @@ fn apply(
             let result = pomo::stop(ctx);
             show_timer_result(app, result);
         }
+        Action::Help => app.set_help(true),
         Action::Reload => app.reload(&ctx.storage)?,
         Action::Submit => app.submit(&mut ctx.storage)?,
         Action::Cancel => app.cancel(),
@@ -334,7 +354,40 @@ fn apply(
 /// interface. Only an error of the terminal itself closes it.
 fn report(app: &mut App, result: CliResult<()>) {
     if let Err(error) = result {
-        app.message = error.to_string();
+        app.show_error(error.to_string());
+    }
+}
+
+/// Clears a message of the status line that is not an error, after the
+/// message was on the screen for [`MESSAGE_TIME`]. An error stays, so that
+/// the person can read it and act on it.
+struct MessageTimer {
+    /// The message that the timer saw last.
+    text: String,
+    /// The time when that message first showed.
+    since: Instant,
+}
+
+impl MessageTimer {
+    fn new(now: Instant) -> MessageTimer {
+        MessageTimer {
+            text: String::new(),
+            since: now,
+        }
+    }
+
+    /// Starts the time of a new message, or clears an old message.
+    fn tick(&mut self, app: &mut App, now: Instant) {
+        if app.message != self.text {
+            self.text.clone_from(&app.message);
+            self.since = now;
+        } else if !app.message.is_empty()
+            && !app.message_is_error()
+            && now.duration_since(self.since) >= MESSAGE_TIME
+        {
+            app.message.clear();
+            self.text.clear();
+        }
     }
 }
 
@@ -493,6 +546,39 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         }
+    }
+
+    #[test]
+    fn a_message_goes_away_after_a_time_and_an_error_stays() {
+        let mut app = app();
+        let start = Instant::now();
+        let mut messages = MessageTimer::new(start);
+        let later = |seconds| start + Duration::from_secs(seconds);
+
+        app.message = "completed todo:1".to_string();
+        messages.tick(&mut app, start);
+        messages.tick(&mut app, later(2));
+        assert_eq!(app.message, "completed todo:1");
+        messages.tick(&mut app, later(3));
+        assert_eq!(app.message, "");
+
+        // A new message starts its own time.
+        app.message = "reloaded".to_string();
+        messages.tick(&mut app, later(4));
+        messages.tick(&mut app, later(6));
+        assert_eq!(app.message, "reloaded");
+
+        app.show_error("cannot write todo.txt".to_string());
+        assert!(app.message_is_error());
+        messages.tick(&mut app, later(7));
+        messages.tick(&mut app, later(60));
+        assert_eq!(app.message, "cannot write todo.txt");
+        // Another message replaces the error, and it is not an error.
+        app.message = "added inbox:2".to_string();
+        assert!(!app.message_is_error());
+        messages.tick(&mut app, later(61));
+        messages.tick(&mut app, later(64));
+        assert_eq!(app.message, "");
     }
 
     #[test]

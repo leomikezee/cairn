@@ -308,11 +308,11 @@ impl App {
                 let kept = self.kept_selection();
                 self.vault = on_disk;
                 self.refresh_after_reload(kept);
-                self.message = CHANGED_ON_DISK.to_string();
+                self.show_error(CHANGED_ON_DISK.to_string());
                 Ok(false)
             }
             Err(error) => {
-                self.message = error.to_string();
+                self.show_error(error.to_string());
                 Ok(false)
             }
         }

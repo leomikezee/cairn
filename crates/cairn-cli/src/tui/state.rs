@@ -40,6 +40,7 @@ use super::theme::Theme;
 const NOTHING_RELATED: &str = "Nothing belongs to this note.";
 /// The message when no other pane can take the focus.
 const NOTHING_TO_SELECT: &str = "the details have nothing to select";
+const NO_PANE_THERE: &str = "no pane on that side";
 /// The message when an action needs a task and the selected row is not one.
 const NEEDS_TASK: &str = "select a task first";
 /// The message after the file watcher reported a change.
@@ -284,6 +285,13 @@ pub struct App {
     row_drag: Option<(usize, usize)>,
     /// A message for the status line, about the last action.
     pub message: String,
+    /// The text of the last error. The message is an error while it is
+    /// this text, see [`App::message_is_error`]. Another message replaces
+    /// the error, and it is not an error then.
+    error: String,
+    /// The help screen with every key is open. It covers the panes, and
+    /// the next key or click closes it.
+    help: bool,
     pub quit: bool,
 }
 
@@ -316,10 +324,35 @@ impl App {
             drag: None,
             row_drag: None,
             message: String::new(),
+            error: String::new(),
+            help: false,
             quit: false,
         };
         app.refresh();
         Ok(app)
+    }
+
+    /// Returns true while the help screen is open.
+    pub fn help_open(&self) -> bool {
+        self.help
+    }
+
+    /// Opens or closes the help screen.
+    pub fn set_help(&mut self, open: bool) {
+        self.help = open;
+    }
+
+    /// Shows an error in the status line. An error looks different from
+    /// the other messages, and it stays until another message replaces it.
+    pub fn show_error(&mut self, text: String) {
+        self.error.clone_from(&text);
+        self.message = text;
+    }
+
+    /// Returns true if the message of the status line is an error, which
+    /// [`App::show_error`] set.
+    pub fn message_is_error(&self) -> bool {
+        !self.message.is_empty() && self.message == self.error
     }
 
     /// Reads the vault again, for changes that another program made. If a
@@ -580,6 +613,36 @@ impl App {
             .unwrap_or(0);
         let next = (position + count).saturating_add_signed(step) % count;
         self.set_focus(panes[next]);
+    }
+
+    /// Returns the pane at the left of the pane that has the focus, for a
+    /// step of -1, or at its right, for 1. `None` if no pane that can have
+    /// the focus is there.
+    ///
+    /// The panes stand in three columns: the folder above, in the Notes
+    /// tab; the list; and the preview of a note above the details. To the
+    /// right of the list, the preview comes before the details.
+    pub fn side_pane(&self, step: isize) -> Option<Focus> {
+        let column = |pane: Focus| -> usize {
+            match pane {
+                Focus::Parent => 0,
+                Focus::List => 1,
+                Focus::Preview | Focus::Detail => 2,
+            }
+        };
+        let target = column(self.focus).checked_add_signed(step)?;
+        self.panes()
+            .into_iter()
+            .find(|pane| column(*pane) == target)
+    }
+
+    /// Gives the focus to the pane at the left or at the right, see
+    /// [`App::side_pane`]. Without a pane there, the message says so.
+    pub fn focus_side(&mut self, step: isize) {
+        match self.side_pane(step) {
+            Some(pane) => self.set_focus(pane),
+            None => self.message = NO_PANE_THERE.to_string(),
+        }
     }
 
     /// Returns the position of the selected row of the first column of the

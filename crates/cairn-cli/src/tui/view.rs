@@ -10,8 +10,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-    Wrap,
+    Block, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Wrap,
 };
 use ratatui::Frame;
 
@@ -25,7 +25,7 @@ use crate::app::task_ref;
 use super::calendar::{
     Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER, WEEKDAY_LABELS,
 };
-use super::keys::{hints, Hint};
+use super::keys::{help, hints, Hint};
 use super::state::{AgendaView, App, Divider, Focus, Mode, Splits, Tab};
 use super::theme::Theme;
 
@@ -73,6 +73,23 @@ const DAY_TITLE: &str = " Day ";
 const PARENT_TITLE: &str = " Folder above ";
 /// The text of the status line when no timer runs.
 const NO_TIMER: &str = "no timer";
+/// The title of the frame of the help screen.
+const HELP_TITLE: &str = " Keys that work now ";
+/// The text at the bottom of the frame of the help screen.
+const HELP_CLOSE: &str = " any key or click closes ";
+/// The text at the bottom of the frame of the help screen when some
+/// columns do not fit.
+const HELP_CUT: &str = " more keys: widen the terminal ";
+/// The cells between the panel of the help screen and each edge of the
+/// screen.
+const HELP_MARGIN: u16 = 1;
+/// The empty columns inside the border of the help panel, at its left and
+/// at its right.
+const HELP_PADDING: u16 = 1;
+/// The space between two columns of the help screen.
+const HELP_COLUMN_GAP: &str = "    ";
+/// The mark before an error in the status line.
+const ERROR_MARK: &str = "!";
 /// The smallest terminal that the interface draws in. A smaller terminal
 /// shows only a message about its size. At this size the bottom rows, the
 /// tabs, and a list of a few rows fit.
@@ -591,6 +608,81 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     }
 
     draw_status(frame, app, areas.status, timer);
+    if app.help_open() {
+        draw_help(frame, app);
+    }
+}
+
+/// Draws the help screen as a panel that floats in the middle of the
+/// screen, over the panes. The panel is as large as its entries, with a
+/// margin to the edges of the screen, so the screen around it stays in
+/// view.
+///
+/// The entries go down in one column if the screen is high enough, and
+/// in more columns if not. A column of keys is as wide as its longest
+/// keys, so the words for the actions line up.
+fn draw_help(frame: &mut Frame, app: &App) {
+    let screen = frame.area();
+    let entries = help(app);
+    // The border and the padding take this many cells on each axis.
+    let frame_cells = 2 * HELP_PADDING + 2;
+    let around = 2 * HELP_MARGIN + frame_cells;
+    let most_rows = usize::from(screen.height.saturating_sub(around)).max(1);
+    let most_width = usize::from(screen.width.saturating_sub(around));
+    // As few columns as the height allows, with the rows spread evenly
+    // over them.
+    let columns = entries.len().div_ceil(most_rows).max(1);
+    let rows = entries.len().div_ceil(columns).max(1);
+
+    let text_width = |text: &str| Span::raw(text).width();
+    let pad = |text: &str, width: usize| {
+        let gap = width.saturating_sub(text_width(text));
+        format!("{text}{}", " ".repeat(gap))
+    };
+    let mut lines: Vec<Vec<Span>> = vec![Vec::new(); rows];
+    for (index, column) in entries.chunks(rows).enumerate() {
+        let keys = column.iter().map(|entry| text_width(&entry.keys));
+        let actions = column.iter().map(|entry| text_width(entry.action));
+        let (keys, actions) = (keys.max().unwrap_or(0), actions.max().unwrap_or(0));
+        for (line, entry) in lines.iter_mut().zip(column) {
+            if index > 0 {
+                line.push(Span::raw(HELP_COLUMN_GAP));
+            }
+            line.push(Span::styled(pad(&entry.keys, keys), app.theme().key()));
+            line.push(Span::raw(KEY_GAP));
+            line.push(Span::styled(pad(entry.action, actions), Theme::dim()));
+        }
+    }
+    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    let content = lines.iter().map(Line::width).max().unwrap_or(0);
+    // The columns that do not fit are cut off at the right. The frame then
+    // says so, so that no key is hidden without a word.
+    let fits = content <= most_width;
+    let bottom = if fits { HELP_CLOSE } else { HELP_CUT };
+    let titles = text_width(HELP_TITLE).max(text_width(bottom));
+
+    let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+    let width = cells(content.max(titles))
+        .saturating_add(frame_cells)
+        .min(screen.width.saturating_sub(2 * HELP_MARGIN));
+    let height = cells(rows)
+        .saturating_add(2)
+        .min(screen.height.saturating_sub(2 * HELP_MARGIN));
+    let area = Rect {
+        x: screen.x + (screen.width - width) / 2,
+        y: screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    };
+    let block = Block::bordered()
+        .title(HELP_TITLE)
+        .title_bottom(bottom)
+        .padding(Padding::horizontal(HELP_PADDING))
+        .border_style(app.theme().border(true));
+    let text_area = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    frame.render_widget(Paragraph::new(lines), text_area);
 }
 
 /// Returns true if a screen is smaller than [`MIN_WIDTH`] by
@@ -1086,7 +1178,14 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
                     Theme::bold(),
                 ));
             }
-            if !app.message.is_empty() {
+            if app.message_is_error() {
+                // An error has a mark, so that it stands out also without
+                // colors.
+                spans.push(Span::styled(
+                    format!("   {ERROR_MARK} {}", app.message),
+                    theme.error(),
+                ));
+            } else if !app.message.is_empty() {
                 spans.push(Span::raw(format!("   {}", app.message)));
             }
             frame.render_widget(Paragraph::new(Line::from(spans)), first);
@@ -1422,6 +1521,71 @@ mod tests {
             .draw(|frame| draw(frame, app, &mut list_state, None))
             .unwrap();
         terminal.backend().to_string()
+    }
+
+    #[test]
+    fn the_help_screen_floats_in_the_middle_and_shows_every_key() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\nSend mail\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        assert_eq!(
+            super::super::keys::action_for(&app, KeyCode::Char('?')),
+            Some(super::super::keys::Action::Help)
+        );
+        assert!(key_lines(&app, 100)[0].starts_with(" ? help"));
+
+        app.set_help(true);
+        let text = drawn_at(&app, 100, 30);
+        for part in [
+            HELP_TITLE,
+            HELP_CLOSE,
+            // The keys of the longest entry set the column, so the word of
+            // a shorter entry comes after spaces.
+            "j/k/↓/↑ ",
+            "Tab/1-6/Shift+Tab  tab",
+            "Ctrl+C",
+        ] {
+            assert!(text.contains(part), "{part:?} is missing from:\n{text}");
+        }
+        // The panel is in the middle and as large as its entries, so the
+        // tabs and the start of the list stay in view around it.
+        assert!(text.contains(" 2 Next "), "{text}");
+        assert!(text.contains("> todo:1"), "{text}");
+        let buffer = {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            let mut list_state = ListState::default();
+            terminal
+                .draw(|frame| draw(frame, &app, &mut list_state, None))
+                .unwrap();
+            terminal.backend().buffer().clone()
+        };
+        let (title, row) = place_of(&buffer, HELP_TITLE, 0).expect("the panel has a title");
+        assert!(
+            title > 20 && title < 50,
+            "the title starts at column {title}"
+        );
+        assert!(row > 1, "the panel starts at row {row}");
+
+        // A low screen has room for few rows, so some columns are cut off,
+        // and the frame says so.
+        let text = drawn_at(&app, MIN_WIDTH, 12);
+        assert!(text.contains(HELP_CUT), "{text}");
+    }
+
+    #[test]
+    fn an_error_in_the_status_line_has_a_mark() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+
+        app.message = "completed todo:1".to_string();
+        let text = drawn(&app);
+        assert!(text.contains("   completed todo:1"), "{text}");
+        assert!(!text.contains("! completed"), "{text}");
+
+        app.show_error("cannot write todo.txt".to_string());
+        let text = drawn(&app);
+        assert!(text.contains("   ! cannot write todo.txt"), "{text}");
     }
 
     #[test]

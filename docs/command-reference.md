@@ -369,7 +369,7 @@ Next tab.
 | Top row | The tabs: Inbox, Next, Agenda, Projects, Notes, and Review |
 | Left | The list of the tab |
 | Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list. |
-| Bottom rows | The first row has the pomodoro timer, the filter, and a message about the last action. The rows below it have every key that works now. |
+| Bottom rows | The first row has the pomodoro timer, the filter, and a message about the last action. The message goes away after 3 seconds. An error starts with `!`, is bold, has the color of an overdue task, and stays until the next message. The rows below it have every key that works now. |
 
 Each pane has a border with a title. The title of the list has the name of
 the tab and the number of its tasks, notes, or projects. The number does
@@ -396,6 +396,8 @@ focus and work in it. The border of the pane that has the focus is bold.
 | Key | Action |
 |---|---|
 | `o` | Gives the focus to the next pane of the tab. The round is the list, the preview of a note, the details pane, and the first column of the Notes tab. A pane that does not show, or that has nothing to select, is not in the round. |
+| `l`, Right | In a list, gives the focus to the pane at the right: the preview of a note, or else the details pane. On a note in the folders of the Notes tab, it does the same, because a note has no folder to open. A folder, a grid of days, and the day view and the week view use the key for their own action. |
+| `h`, Left | In the preview or the details pane, gives the focus back to the list |
 | `O` | Gives the focus to the pane before. From a pane next to the list, `o` or `O` gives the focus back to the list. |
 | Enter | From the list and from the preview, gives the focus to the next pane. In a grid of days and on a folder, Enter opens the day or the folder. |
 | `j`, `k` | Move the selection in the pane that has the focus. In the details pane, the selection steps over the lines that are not tasks, notes, folders, or projects. The preview of a note has no selection, so `j` and `k` scroll it. |
@@ -518,6 +520,7 @@ The review shows the tasks that the next actions hide.
 | `b` | Starts a break |
 | `P` | Stops the timer |
 | `r` | Reads the vault again. The interface also does this by itself. |
+| `?` | Opens the help in a panel in the middle of the screen. It lists every key that works now, also the keys that the bottom rows leave out, such as the arrow keys and Shift+Tab. Any key or click closes it. |
 | Esc | Removes the filter. Quits if no filter is set. It does the same in every pane. |
 | `q` | Quits |
 | Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |

@@ -254,6 +254,14 @@ impl Theme {
     }
 
     /// The style of a key in the bottom rows.
+    /// The style of an error in the status line. It has the color of a
+    /// task that is overdue. Without colors it is still bold, and the
+    /// status line puts a mark before it.
+    pub fn error(self) -> Style {
+        self.paint(self.palette.overdue)
+            .add_modifier(Modifier::BOLD)
+    }
+
     pub fn key(self) -> Style {
         self.paint(self.palette.key).add_modifier(Modifier::BOLD)
     }
