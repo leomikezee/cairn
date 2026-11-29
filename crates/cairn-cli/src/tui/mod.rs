@@ -40,7 +40,7 @@ use tui_input::Input;
 use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
 
-use self::keys::Action;
+use self::keys::{Action, HelpAction};
 use self::preview::Previewer;
 use self::state::{App, Bar, Focus, Mode};
 use self::view::{Areas, BarPress};
@@ -207,6 +207,9 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             };
             app.set_external_preview(external);
             app.set_preview_limit(view::preview_overflow(app, &areas));
+            // The help screen scrolls only as far as its last row, and
+            // that depends on the size of the screen.
+            app.set_help_limit(view::help_overflow(app, screen));
             terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
             dirty = false;
         }
@@ -266,12 +269,13 @@ fn on_event(
         }
         Event::Mouse(_) | Event::Paste(_) if too_small => {}
         Event::Paste(text) => paste(app, &text),
-        // A click closes the help screen, as a key does.
-        Event::Mouse(mouse) if app.help_open() => {
-            if matches!(mouse.kind, MouseEventKind::Down(_)) {
-                app.set_help(false);
-            }
-        }
+        // A click closes the help screen, and the wheel scrolls it.
+        Event::Mouse(mouse) if app.help_open() => match mouse.kind {
+            MouseEventKind::Down(_) => app.set_help(false),
+            MouseEventKind::ScrollDown => app.scroll_help(WHEEL_ROWS),
+            MouseEventKind::ScrollUp => app.scroll_help(-WHEEL_ROWS),
+            _ => {}
+        },
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             let result = on_key(key, app, ctx, terminal);
             report(app, result);
@@ -328,10 +332,15 @@ fn on_key(
     if keys::is_suspend_chord(key) {
         return suspend(app, ctx, terminal);
     }
-    // The help screen only shows the keys. Any other key closes it and
-    // does nothing else, so that a key pressed to close it acts on no row.
+    // The help screen only shows the keys. Its own keys scroll it and close
+    // it, and another key does nothing, so that no key acts on a row while
+    // the help covers the rows.
     if app.help_open() {
-        app.set_help(false);
+        match keys::help_action(key) {
+            Some(HelpAction::Scroll(step)) => app.scroll_help(step),
+            Some(HelpAction::Close) => app.set_help(false),
+            None => {}
+        }
         return Ok(());
     }
     let action = keys::is_plain(key)

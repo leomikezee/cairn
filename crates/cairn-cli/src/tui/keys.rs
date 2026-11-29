@@ -732,6 +732,32 @@ pub fn action_for(app: &App, code: KeyCode) -> Option<Action> {
         .map(|key| key.action)
 }
 
+/// What a key does while the help screen is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpAction {
+    /// Scrolls the help screen by a number of rows, down or up.
+    Scroll(isize),
+    Close,
+}
+
+/// Returns what a key does while the help screen is open. `j`, `k`, and
+/// the arrow keys scroll it. Esc, Enter, `q`, and the key that opened it
+/// close it. Another key does nothing, so that a key pressed by mistake
+/// neither closes the help nor acts on a row.
+pub fn help_action(key: KeyEvent) -> Option<HelpAction> {
+    if !is_plain(key) {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => Some(HelpAction::Scroll(1)),
+        KeyCode::Char('k') | KeyCode::Up => Some(HelpAction::Scroll(-1)),
+        KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(HELP_KEY) => {
+            Some(HelpAction::Close)
+        }
+        _ => None,
+    }
+}
+
 /// Returns true for Ctrl+C, which quits in every mode.
 pub fn is_quit_chord(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(QUIT_CHORD)
@@ -1182,6 +1208,32 @@ mod tests {
         assert_eq!(action(&app, 'x'), None);
         assert_eq!(action_for(&app, KeyCode::Esc), None);
         app.cancel();
+
+        // The help screen has its own keys. A key that is not one of them
+        // does nothing.
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(
+            help_action(press(KeyCode::Char('j'))),
+            Some(HelpAction::Scroll(1))
+        );
+        assert_eq!(
+            help_action(press(KeyCode::Up)),
+            Some(HelpAction::Scroll(-1))
+        );
+        for code in [
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Char('q'),
+            KeyCode::Char('?'),
+        ] {
+            assert_eq!(
+                help_action(press(code)),
+                Some(HelpAction::Close),
+                "{code:?}"
+            );
+        }
+        assert_eq!(help_action(press(KeyCode::Char('x'))), None);
+        assert_eq!(help_action(press(KeyCode::Char('d'))), None);
 
         // The input line has two keys of its own.
         app.ask(Prompt::Add);

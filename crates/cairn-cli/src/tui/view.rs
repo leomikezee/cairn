@@ -76,7 +76,9 @@ const NO_TIMER: &str = "no timer";
 /// The title of the frame of the help screen.
 const HELP_TITLE: &str = " Keys that work now ";
 /// The text at the bottom of the frame of the help screen.
-const HELP_CLOSE: &str = " any key or click closes ";
+const HELP_CLOSE: &str = " Esc closes ";
+/// The bottom border of the help screen when its rows do not fit.
+const HELP_SCROLL: &str = " j/k scroll  Esc closes ";
 /// The text at the bottom of the frame of the help screen when some
 /// columns do not fit.
 const HELP_CUT: &str = " more keys: widen the terminal ";
@@ -712,59 +714,89 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     }
 }
 
-/// Draws the help screen as a panel that floats in the middle of the
+/// The help screen, laid out for one size of the screen.
+struct HelpLayout {
+    lines: Vec<Line<'static>>,
+    /// The panel with its border.
+    area: Rect,
+    /// The number of rows that do not fit in the panel. The panel scrolls
+    /// by this many rows.
+    overflow: usize,
+    /// The words on the bottom border.
+    bottom: &'static str,
+}
+
+/// Lays out the help screen as a panel that floats in the middle of the
 /// screen, over the panes. The panel is as large as its entries, with a
 /// margin to the edges of the screen, so the screen around it stays in
 /// view.
 ///
-/// The entries go down in one column if the screen is high enough, and
-/// in more columns if not. A column of keys is as wide as its longest
-/// keys, so the words for the actions line up.
-fn draw_help(frame: &mut Frame, app: &App) {
-    let screen = frame.area();
+/// The entries go down in one column if the screen is high enough, and in
+/// more columns if not, as many as the width allows. The rows that still
+/// do not fit scroll. A column of keys is as wide as its longest keys, so
+/// the words for the actions line up.
+fn help_layout(app: &App, screen: Rect) -> HelpLayout {
     let entries = help(app);
     // The border and the padding take this many cells on each axis.
     let frame_cells = 2 * HELP_PADDING + 2;
     let around = 2 * HELP_MARGIN + frame_cells;
     let most_rows = usize::from(screen.height.saturating_sub(around)).max(1);
     let most_width = usize::from(screen.width.saturating_sub(around));
-    // As few columns as the height allows, with the rows spread evenly
-    // over them.
-    let columns = entries.len().div_ceil(most_rows).max(1);
-    let rows = entries.len().div_ceil(columns).max(1);
 
     let text_width = |text: &str| Span::raw(text).width();
     let pad = |text: &str, width: usize| {
         let gap = width.saturating_sub(text_width(text));
         format!("{text}{}", " ".repeat(gap))
     };
-    let mut lines: Vec<Vec<Span>> = vec![Vec::new(); rows];
-    for (index, column) in entries.chunks(rows).enumerate() {
-        let keys = column.iter().map(|entry| text_width(&entry.keys));
-        let actions = column.iter().map(|entry| text_width(entry.action));
-        let (keys, actions) = (keys.max().unwrap_or(0), actions.max().unwrap_or(0));
-        for (line, entry) in lines.iter_mut().zip(column) {
-            if index > 0 {
-                line.push(Span::raw(HELP_COLUMN_GAP));
+    let theme = app.theme();
+    // Returns the lines of the entries in a number of columns, with the
+    // rows spread evenly over them.
+    let in_columns = |columns: usize| -> Vec<Line<'static>> {
+        let rows = entries.len().div_ceil(columns).max(1);
+        let mut lines: Vec<Vec<Span<'static>>> = vec![Vec::new(); rows];
+        for (index, column) in entries.chunks(rows).enumerate() {
+            let keys = column.iter().map(|entry| text_width(&entry.keys));
+            let actions = column.iter().map(|entry| text_width(entry.action));
+            let (keys, actions) = (keys.max().unwrap_or(0), actions.max().unwrap_or(0));
+            for (line, entry) in lines.iter_mut().zip(column) {
+                if index > 0 {
+                    line.push(Span::raw(HELP_COLUMN_GAP));
+                }
+                line.push(Span::styled(pad(&entry.keys, keys), theme.key()));
+                line.push(Span::raw(KEY_GAP));
+                line.push(Span::styled(pad(entry.action, actions), Theme::dim()));
             }
-            line.push(Span::styled(pad(&entry.keys, keys), app.theme().key()));
-            line.push(Span::raw(KEY_GAP));
-            line.push(Span::styled(pad(entry.action, actions), Theme::dim()));
         }
+        lines.into_iter().map(Line::from).collect()
+    };
+    let content_width = |lines: &[Line]| lines.iter().map(Line::width).max().unwrap_or(0);
+    // As few columns as the height allows, and fewer while they are wider
+    // than the screen.
+    let mut columns = entries.len().div_ceil(most_rows).max(1);
+    let mut lines = in_columns(columns);
+    while columns > 1 && content_width(&lines) > most_width {
+        columns -= 1;
+        lines = in_columns(columns);
     }
-    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
-    let content = lines.iter().map(Line::width).max().unwrap_or(0);
-    // The columns that do not fit are cut off at the right. The frame then
-    // says so, so that no key is hidden without a word.
-    let fits = content <= most_width;
-    let bottom = if fits { HELP_CLOSE } else { HELP_CUT };
+    let content = content_width(&lines);
+    let overflow = lines.len().saturating_sub(most_rows);
+    // A single column that is wider than the screen is cut off at the
+    // right. The frame then says so, so that no key is hidden without a
+    // word.
+    let bottom = if content > most_width {
+        HELP_CUT
+    } else if overflow > 0 {
+        HELP_SCROLL
+    } else {
+        HELP_CLOSE
+    };
     let titles = text_width(HELP_TITLE).max(text_width(bottom));
 
     let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
     let width = cells(content.max(titles))
         .saturating_add(frame_cells)
         .min(screen.width.saturating_sub(2 * HELP_MARGIN));
-    let height = cells(rows)
+    let height = cells(lines.len())
         .saturating_add(2)
         .min(screen.height.saturating_sub(2 * HELP_MARGIN));
     let area = Rect {
@@ -773,15 +805,51 @@ fn draw_help(frame: &mut Frame, app: &App) {
         width,
         height,
     };
+    HelpLayout {
+        lines,
+        area,
+        overflow,
+        bottom,
+    }
+}
+
+/// Returns the number of rows of the help screen that do not fit on a
+/// screen. The help screen can scroll down by this number of rows.
+pub fn help_overflow(app: &App, screen: Rect) -> usize {
+    if app.help_open() {
+        help_layout(app, screen).overflow
+    } else {
+        0
+    }
+}
+
+/// Draws the help screen. See [`help_layout`].
+fn draw_help(frame: &mut Frame, app: &App) {
+    let layout = help_layout(app, frame.area());
+    let area = layout.area;
     let block = Block::bordered()
         .title(HELP_TITLE)
-        .title_bottom(bottom)
+        .title_bottom(layout.bottom)
         .padding(Padding::horizontal(HELP_PADDING))
         .border_style(app.theme().border(true));
     let text_area = block.inner(area);
+    let scroll = app.help_scroll().min(layout.overflow);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(lines), text_area);
+    frame.render_widget(
+        Paragraph::new(layout.lines).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
+        text_area,
+    );
+    // A help screen that scrolls has a scrollbar on its right border, as a
+    // pane has.
+    if layout.overflow > 0 {
+        let mut bar = ScrollbarState::new(layout.overflow).position(scroll);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight),
+            area.inner(Margin::new(0, 1)),
+            &mut bar,
+        );
+    }
 }
 
 /// Returns true if a screen is too narrow for the panes beside the list.
@@ -1707,10 +1775,48 @@ mod tests {
         );
         assert!(row > 1, "the panel starts at row {row}");
 
-        // A low screen has room for few rows, so some columns are cut off,
-        // and the frame says so.
-        let text = drawn_at(&app, MIN_WIDTH, 12);
-        assert!(text.contains(HELP_CUT), "{text}");
+        // On a screen of this size, every key fits, so the help does not
+        // scroll.
+        assert_eq!(help_overflow(&app, Rect::new(0, 0, 100, 30)), 0);
+    }
+
+    #[test]
+    fn the_help_screen_scrolls_to_every_key_on_a_small_screen() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\nSend mail\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.set_help(true);
+        let screen = Rect::new(0, 0, MIN_WIDTH, 12);
+        // A low and narrow screen has room for one column of few rows. The
+        // rows that do not fit scroll, and the frame says how.
+        let limit = help_overflow(&app, screen);
+        assert!(limit > 0);
+        app.set_help_limit(limit);
+        let first = drawn_at(&app, MIN_WIDTH, 12);
+        assert!(first.contains(HELP_SCROLL.trim()), "{first}");
+        assert!(!first.contains(HELP_CUT.trim()), "{first}");
+
+        // Each row comes into view as the help scrolls, down to the last
+        // row, Ctrl+C.
+        let mut seen = first;
+        for _ in 0..limit {
+            app.scroll_help(1);
+            seen.push_str(&drawn_at(&app, MIN_WIDTH, 12));
+        }
+        for entry in help(&app) {
+            assert!(
+                seen.contains(entry.action),
+                "{:?} never shows",
+                entry.action
+            );
+        }
+        assert!(seen.contains("Ctrl+C"), "{seen}");
+        // The help stops at its last row, and it opens again at its first.
+        app.scroll_help(5);
+        assert_eq!(app.help_scroll(), limit);
+        app.set_help(false);
+        app.set_help(true);
+        assert_eq!(app.help_scroll(), 0);
     }
 
     #[test]

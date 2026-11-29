@@ -512,7 +512,7 @@ The review shows the tasks that the next actions hide.
 | `b` | Starts a break |
 | `P` | Stops the timer |
 | `r` | Reads the vault again. The interface also does this by itself. |
-| `?` | Opens the help in a panel in the middle of the screen. It lists every key that works now, also the keys that the bottom rows leave out, such as the arrow keys and Shift+Tab. Any key or click closes it. |
+| `?` | Opens the help in a panel in the middle of the screen. It lists every key that works now, also the keys that the bottom rows leave out, such as the arrow keys and Shift+Tab. If the keys do not fit on the screen, `j`, `k`, the arrow keys, and the mouse wheel scroll the panel. Esc, Enter, `q`, `?`, or a click closes it. Other keys do nothing while it is open. |
 | Esc | Goes back one level: it removes the filter, then gives the focus back to the list, then goes to the folder above in the Notes tab. Esc never quits. With nothing to go back from, the status line says that `q` quits. |
 | `q` | Quits |
 | Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |

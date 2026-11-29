@@ -300,9 +300,13 @@ pub struct App {
     /// this text, see [`App::message_is_error`]. Another message replaces
     /// the error, and it is not an error then.
     error: String,
-    /// The help screen with every key is open. It covers the panes, and
-    /// the next key or click closes it.
+    /// The help screen with every key is open. It covers the panes. Esc
+    /// or a click closes it.
     help: bool,
+    /// The number of rows that the help screen is scrolled down.
+    help_scroll: usize,
+    /// The largest value of `help_scroll`, from the size of the screen.
+    help_limit: usize,
     /// The screen is too narrow for the panes beside the list, so the
     /// list is the only pane that shows and that can have the focus.
     narrow: bool,
@@ -341,6 +345,9 @@ impl App {
             message: String::new(),
             error: String::new(),
             help: false,
+            help_scroll: 0,
+            // Without a screen, the help screen does not scroll.
+            help_limit: 0,
             narrow: false,
             quit: false,
         };
@@ -353,9 +360,32 @@ impl App {
         self.help
     }
 
-    /// Opens or closes the help screen.
+    /// Opens or closes the help screen. It opens at its first row.
     pub fn set_help(&mut self, open: bool) {
         self.help = open;
+        self.help_scroll = 0;
+    }
+
+    /// Returns the number of rows that the help screen is scrolled down.
+    pub fn help_scroll(&self) -> usize {
+        self.help_scroll
+    }
+
+    /// Scrolls the help screen by a number of rows, down or up. It stops
+    /// at its last row.
+    pub fn scroll_help(&mut self, delta: isize) {
+        self.help_scroll = self
+            .help_scroll
+            .saturating_add_signed(delta)
+            .min(self.help_limit);
+    }
+
+    /// Sets the number of rows that the help screen can scroll down. The
+    /// screen sets it for each drawing, because it depends on the size of
+    /// the terminal.
+    pub fn set_help_limit(&mut self, limit: usize) {
+        self.help_limit = limit;
+        self.help_scroll = self.help_scroll.min(limit);
     }
 
     /// Shows an error in the status line. An error looks different from
