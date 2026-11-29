@@ -375,6 +375,11 @@ Each pane has a border with a title. The title of the list has the name of
 the tab and the number of its tasks, notes, or projects. The number does
 not count the titles in a list, such as the name of a day.
 
+The interface needs a terminal of at least 40 columns and 10 rows. A
+smaller terminal shows only a message with the size it needs. Until you
+make the terminal larger, only `q` and Ctrl+C work, and the mouse does
+nothing, so that no key acts on rows that you cannot see.
+
 ### The details pane
 
 The details pane shows the selected row of the list. You can give it the

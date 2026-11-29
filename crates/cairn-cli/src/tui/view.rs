@@ -73,6 +73,12 @@ const DAY_TITLE: &str = " Day ";
 const PARENT_TITLE: &str = " Folder above ";
 /// The text of the status line when no timer runs.
 const NO_TIMER: &str = "no timer";
+/// The smallest terminal that the interface draws in. A smaller terminal
+/// shows only a message about its size. At this size the bottom rows, the
+/// tabs, and a list of a few rows fit.
+pub const MIN_WIDTH: u16 = 40;
+/// See [`MIN_WIDTH`].
+pub const MIN_HEIGHT: u16 = 10;
 
 /// The parts of the screen. Each pane has a frame, which is the pane with
 /// its border, and an inner part for its contents.
@@ -407,6 +413,10 @@ fn width(text: &str) -> u16 {
 
 /// Draws the whole screen. `timer` is the line about the pomodoro timer.
 pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Option<&str>) {
+    if too_small(frame.area()) {
+        draw_too_small(frame);
+        return;
+    }
     let areas = Areas::for_app(frame.area(), app);
     let theme = app.theme();
     let (today, due_keys) = (app.today(), app.due_keys());
@@ -581,6 +591,36 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     }
 
     draw_status(frame, app, areas.status, timer);
+}
+
+/// Returns true if a screen is smaller than [`MIN_WIDTH`] by
+/// [`MIN_HEIGHT`]. The interface then draws only a message about the size.
+pub fn too_small(screen: Rect) -> bool {
+    screen.width < MIN_WIDTH || screen.height < MIN_HEIGHT
+}
+
+/// Draws the message for a screen that is too small, in the middle of the
+/// screen. The message says the size that the interface needs, and the
+/// size of the screen now.
+fn draw_too_small(frame: &mut Frame) {
+    let area = frame.area();
+    let lines = vec![
+        Line::from("The terminal is too small.").centered(),
+        Line::from(format!(
+            "Make it at least {MIN_WIDTH}x{MIN_HEIGHT}. It is {}x{}.",
+            area.width, area.height
+        ))
+        .centered(),
+        Line::styled("Ctrl+C quits.", Theme::dim()).centered(),
+    ];
+    let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let top = area.height.saturating_sub(rows) / 2;
+    let middle = Rect {
+        y: area.y.saturating_add(top),
+        height: area.height.saturating_sub(top),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), middle);
 }
 
 /// Returns the lines of the preview of a note. Returns `None` while the
@@ -1382,6 +1422,30 @@ mod tests {
             .draw(|frame| draw(frame, app, &mut list_state, None))
             .unwrap();
         terminal.backend().to_string()
+    }
+
+    #[test]
+    fn a_terminal_below_the_smallest_size_shows_only_a_message() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let message = "The terminal is too small.";
+
+        let text = drawn_at(&app, MIN_WIDTH - 1, MIN_HEIGHT);
+        assert!(text.contains(message), "{text}");
+        assert!(
+            text.contains("Make it at least 40x10. It is 39x10."),
+            "{text}"
+        );
+        assert!(!text.contains("Call Bob"), "{text}");
+        let text = drawn_at(&app, MIN_WIDTH, MIN_HEIGHT - 1);
+        assert!(text.contains(message), "{text}");
+        // A very small screen wraps the message and does not panic.
+        drawn_at(&app, 8, 2);
+
+        let text = drawn_at(&app, MIN_WIDTH, MIN_HEIGHT);
+        assert!(!text.contains(message), "{text}");
+        assert!(text.contains("Call Bob"), "{text}");
     }
 
     #[test]

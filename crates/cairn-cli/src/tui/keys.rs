@@ -682,6 +682,12 @@ pub fn is_quit_chord(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(QUIT_CHORD)
 }
 
+/// Returns true for a key that quits now: Ctrl+C, or a key whose action in
+/// the table is to quit.
+pub fn quits(app: &App, key: KeyEvent) -> bool {
+    is_quit_chord(key) || (is_plain(key) && action_for(app, key.code) == Some(Action::Quit))
+}
+
 /// Returns true if the table can act on a key. The table has only plain
 /// keys and Shift, so Ctrl+X does not complete a task and Alt+D does not
 /// delete one.
@@ -807,6 +813,20 @@ mod tests {
         assert!(is_quit_chord(with(KeyCode::Char('c'), control)));
         assert!(!is_quit_chord(with(KeyCode::Char('c'), KeyModifiers::NONE)));
         assert!(!is_quit_chord(with(KeyCode::Char('x'), control)));
+    }
+
+    #[test]
+    fn q_and_ctrl_c_quit_and_q_in_the_input_line_is_text() {
+        let mut app = app();
+        let key = |code, modifiers| KeyEvent::new(code, modifiers);
+        let q = key(KeyCode::Char('q'), KeyModifiers::NONE);
+        let ctrl_c = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(quits(&app, q));
+        assert!(quits(&app, ctrl_c));
+        assert!(!quits(&app, key(KeyCode::Char('x'), KeyModifiers::NONE)));
+        app.ask(Prompt::Add);
+        assert!(!quits(&app, q));
+        assert!(quits(&app, ctrl_c));
     }
 
     fn app() -> App {

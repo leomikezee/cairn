@@ -121,7 +121,12 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         // The preview of a note scrolls only as far as its last row, and
         // that depends on the size of its pane.
         let size = terminal.size()?;
-        let areas = Areas::for_app(Rect::new(0, 0, size.width, size.height), app);
+        let screen = Rect::new(0, 0, size.width, size.height);
+        // A screen below the smallest size shows only a message. A key that
+        // changes something would act on rows that the person cannot see,
+        // so only the keys that quit work, and the mouse does nothing.
+        let too_small = view::too_small(screen);
+        let areas = Areas::for_app(screen, app);
         // If the config file names a program for the preview of a note,
         // the preview is what the program prints for the selected note.
         // The program runs only when the note or the width changes.
@@ -143,6 +148,12 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         match event::read()? {
             // A terminal can report the release of a key too. Act only on
             // the press.
+            Event::Key(key) if key.kind == KeyEventKind::Press && too_small => {
+                if keys::quits(app, key) {
+                    app.quit = true;
+                }
+            }
+            Event::Mouse(_) if too_small => {}
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 let result = on_key(key, app, ctx, terminal);
                 report(app, result);
