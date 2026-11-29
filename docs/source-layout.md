@@ -48,6 +48,7 @@ ls crates/cairn-core/src
 | `tui/calendar.rs` | The month grid of the calendar |
 | `tui/keys.rs` | The table of the keys: what each key does and when the bottom rows show it |
 | `tui/preview.rs` | The program that previews a note, from the config file |
+| `tui/signals.rs` | The signals that end the interface from outside, such as SIGTERM. The interface gives the terminal back before it ends. |
 | `tui/theme.rs` | The colors and the styles of the interface |
 | `tui/view.rs` | The layout and the drawing of the interface |
 | `tui/watch.rs` | The file watcher of the interface |

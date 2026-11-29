@@ -41,8 +41,9 @@ tui-input = "0.15"
 
 [target.'cfg(unix)'.dependencies]
 # Ctrl+Z in the full-screen interface stops the process, as a shell does.
-# The terminal is in raw mode, so the interface sends the signal itself.
-# crossterm already brings this crate.
+# The terminal is in raw mode, so the interface sends the signal itself. The
+# interface also catches SIGTERM, SIGHUP, and SIGINT, so that it gives the
+# terminal back before it ends. crossterm already brings this crate.
 signal-hook = "0.3"
 
 [dev-dependencies]

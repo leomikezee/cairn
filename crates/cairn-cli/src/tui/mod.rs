@@ -8,6 +8,8 @@
 //!   bottom rows show it.
 //! - [`preview`] runs the program that previews a note, if the config
 //!   file names one.
+//! - [`signals`] catches the signals that end the interface from outside,
+//!   so that the terminal is given back first.
 //! - [`theme`] has the colors and the styles.
 //! - [`view`] computes the layout and draws the screen.
 //! - [`watch`] reports the files that another program changed.
@@ -18,6 +20,7 @@ mod browse;
 mod calendar;
 mod keys;
 mod preview;
+mod signals;
 mod state;
 pub mod theme;
 mod view;
@@ -42,6 +45,7 @@ use crate::pomo;
 
 use self::keys::{Action, HelpAction};
 use self::preview::Previewer;
+use self::signals::EndSignals;
 use self::state::{App, Bar, Focus, Mode};
 use self::view::{Areas, BarPress};
 use self::watch::Watch;
@@ -85,10 +89,15 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
         ratatui::restore();
         return Err(error.into());
     }
-    let result = event_loop(&mut terminal, &mut app, ctx);
-    // Give the terminal back in every case, also after an error.
+    let signals = EndSignals::register();
+    let result = event_loop(&mut terminal, &mut app, ctx, &signals);
+    // Give the terminal back in every case, also after an error and after
+    // a signal from outside.
     leave_modes(ctx.mouse);
     ratatui::restore();
+    // A signal such as SIGTERM ends the process now, as it would have
+    // without the interface.
+    signals.end_as_asked();
     result
 }
 
@@ -134,7 +143,12 @@ fn release_modes_on_panic(mouse: bool) {
     }));
 }
 
-fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
+fn event_loop(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    signals: &EndSignals,
+) -> CliResult<()> {
     let mut list_state = ListState::default();
     let mut watch = Watch::start(ctx.storage.root());
     let mut previewer = Previewer::new(ctx.preview_command.clone());
@@ -145,6 +159,11 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
     let mut dirty = true;
     let mut timer: Option<String> = None;
     while !app.quit {
+        // A signal from outside, such as SIGTERM, ends the interface at
+        // most one TICK late, as a quit does.
+        if signals.received().is_some() {
+            break;
+        }
         // Read the files that another program changed. While the input
         // line or a question is open, the change waits, so that the task
         // of the question stays the task on the screen.
