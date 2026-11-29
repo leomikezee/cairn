@@ -30,7 +30,7 @@ use cairn_core::task::{
 use cairn_core::{Hide, ListKind, Rules, TagKeys};
 
 use crate::app::{fail, CliError, CliResult};
-use crate::tui::theme::{Palette, Theme};
+use crate::tui::theme::{Theme, ThemeSettings};
 
 /// The folder of Cairn in the config directory of the platform.
 const CONFIG_DIR: &str = "cairn";
@@ -258,10 +258,11 @@ pub struct Tui {
     /// An empty value is the built-in preview, which shows the text of the
     /// note as it is in the file.
     pub preview_command: String,
-    /// The colors of the interface. [`Palette`] names each setting and
-    /// reads its value. A value is the name of one of the 16 colors of the
-    /// terminal, a number from 0 to 255, or a color as `#rrggbb`.
-    pub theme: Palette,
+    /// The colors of the interface: a preset, and the colors that the
+    /// person changes. [`ThemeSettings`] names each setting and reads its
+    /// value. A color is the name of one of the 16 colors of the terminal,
+    /// a number from 0 to 255, or a color as `#rrggbb`.
+    pub theme: ThemeSettings,
 }
 
 impl Default for Tui {
@@ -270,7 +271,7 @@ impl Default for Tui {
             mouse: true,
             color: true,
             preview_command: String::new(),
-            theme: Palette::default(),
+            theme: ThemeSettings::default(),
         }
     }
 }
@@ -327,7 +328,7 @@ impl Config {
     /// Returns the colors and the styles of the full-screen interface.
     /// `no_color` is true if the environment asks for no colors.
     pub fn theme(&self, no_color: bool) -> Theme {
-        Theme::new(self.tui.color && !no_color, self.tui.theme)
+        Theme::new(self.tui.color && !no_color, self.tui.theme.palette())
     }
 
     /// Returns the length of each pomodoro phase.
@@ -506,6 +507,7 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::theme::{Palette, Preset};
 
     fn strings(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
@@ -532,11 +534,6 @@ mod tests {
             "mouse = true",
             "color = true",
             "preview_command = \"\"",
-            "[tui.theme]",
-            "project = \"cyan\"",
-            "priority_a = \"red\"",
-            "overdue = \"lightred\"",
-            "timer_break = \"lightgreen\"",
             "[pomo]",
             "work = 25",
             "long_break_every = 4",
@@ -549,6 +546,11 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part} is missing from:\n{text}");
         }
+        // Without a preset, the colors are the colors of the terminal. The
+        // file names no preset and no color, so that a preset that a person
+        // adds later changes every color.
+        assert!(!text.contains("preset"), "{text}");
+        assert!(!text.contains("project = "), "{text}");
         assert_eq!(Config::parse(&text).unwrap(), config);
     }
 
@@ -617,18 +619,55 @@ mod tests {
         // A setting that is not a color of the theme is an error too.
         assert!(Config::parse("[tui.theme]\nnotes = \"blue\"\n").is_err());
 
-        // The written file has each color as the text that a person types.
+        // The written file has each color that the table sets, as the text
+        // that a person types. The other colors come from the preset.
         let text = Config::parse("[tui.theme]\nproject = \"LightGreen\"\n")
             .unwrap()
             .to_text()
             .unwrap();
-        for part in [
-            "project = \"lightgreen\"",
-            "weekday = \"208\"",
-            "note = \"blue\"",
+        assert!(text.contains("project = \"lightgreen\""), "{text}");
+        assert!(!text.contains("weekday"), "{text}");
+    }
+
+    #[test]
+    fn the_preset_gives_the_colors_and_a_setting_changes_one() {
+        let theme = |text: &str| Config::parse(text).unwrap().theme(false);
+        for (name, preset) in [
+            ("catppuccin-latte", Preset::CatppuccinLatte),
+            ("catppuccin-frappe", Preset::CatppuccinFrappe),
+            ("catppuccin-macchiato", Preset::CatppuccinMacchiato),
+            ("catppuccin-mocha", Preset::CatppuccinMocha),
+            ("solarized-dark", Preset::SolarizedDark),
+            ("solarized-light", Preset::SolarizedLight),
+            ("gruvbox-dark", Preset::GruvboxDark),
+            ("gruvbox-light", Preset::GruvboxLight),
+            ("nord", Preset::Nord),
+            ("dracula", Preset::Dracula),
         ] {
-            assert!(text.contains(part), "{part:?} is not in:\n{text}");
+            let text = format!("[tui.theme]\npreset = \"{name}\"\n");
+            assert_eq!(theme(&text), Theme::new(true, preset.palette()), "{name}");
         }
+        // A color of the table wins over the color of the preset.
+        let custom = theme("[tui.theme]\npreset = \"nord\"\nproject = \"red\"\n");
+        let palette = Palette {
+            project: ratatui::style::Color::Red,
+            ..Preset::Nord.palette()
+        };
+        assert_eq!(custom, Theme::new(true, palette));
+        // Without colors, a preset changes nothing.
+        let plain = Config::parse("[tui]\ncolor = false\n[tui.theme]\npreset = \"nord\"\n")
+            .unwrap()
+            .theme(false);
+        assert_eq!(plain, Theme::new(false, Preset::Nord.palette()));
+        // A preset that does not exist is an error, and it names the
+        // presets.
+        let error = Config::parse("[tui.theme]\npreset = \"solarized\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("solarized-dark") && error.contains("dracula"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -699,7 +738,6 @@ mod tests {
             // The settings that the file did not have get their defaults.
             "short_break = 5\n",
             "hide_tags = [\"t\"]\n",
-            "[tui.theme]\n",
             "[agenda]\n",
         ] {
             assert!(after.contains(part), "{part:?} is not in:\n{after}");

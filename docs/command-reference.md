@@ -34,19 +34,7 @@ color = true
 preview_command = ""
 
 [tui.theme]
-project = "cyan"
-context = "magenta"
-note = "blue"
-priority_a = "red"
-priority_b = "yellow"
-priority_c = "green"
-overdue = "lightred"
-due_today = "lightyellow"
-border = "lightblue"
-key = "lightcyan"
-timer_work = "lightmagenta"
-timer_break = "lightgreen"
-weekday = "208"
+# preset = "catppuccin-mocha"
 
 [pomo]
 work = 25
@@ -699,10 +687,13 @@ The `[tui]` table of the config file has these settings.
 The interface marks the parts of a task line and the parts of the screen
 with colors and with bold, dim, underlined, and reversed text.
 
-Each color has one purpose. With the default colors, no two purposes
-share a color, so a color on the screen always means the same thing.
+Each color has one purpose. The colors that can show on one line of a
+task are all different, so each one means one thing there.
 
-| Purpose | Setting | Default |
+Without a preset, the interface uses the 16 colors of the terminal, so it
+follows the theme of the terminal, and no two purposes share a color:
+
+| Purpose | Setting | Color without a preset |
 |---|---|---|
 | A `+project` | `project` | `cyan` |
 | An `@context` | `context` | `magenta` |
@@ -717,6 +708,31 @@ share a color, so a color on the screen always means the same thing.
 | The timer in a work session | `timer_work` | `lightmagenta` |
 | The timer in a break | `timer_break` | `lightgreen` |
 | The name of a weekday in a grid of days | `weekday` | `208`, an orange from the 256 colors |
+
+The `preset` setting of the `[tui.theme]` table sets the colors of a known
+theme instead:
+
+```toml
+[tui.theme]
+preset = "catppuccin-mocha"
+```
+
+A preset sets only the colors of the text. The background is the one of
+your terminal, so pick the preset of the theme that your terminal uses.
+The colors are true colors, so the terminal needs true color.
+
+| Preset | The colors for each purpose |
+|---|---|
+| `catppuccin-latte`, `catppuccin-frappe`, `catppuccin-macchiato`, `catppuccin-mocha` | Project teal, context mauve, note blue, priorities red, yellow, and green, overdue maroon, due today peach, border lavender, key sapphire, work timer pink, break timer sky, weekday flamingo |
+| `solarized-dark`, `solarized-light` | Project cyan, context magenta, note blue, priorities red, yellow, and green, overdue orange, due today violet, border blue, key cyan, work timer magenta, break timer green. The weekdays have the tone for emphasis: base1 on dark, base01 on light. |
+| `gruvbox-dark` | The bright colors for a task: project aqua, context purple, note blue, priorities red, yellow, and green, overdue orange. Due today neutral yellow. The neutral colors for the screen: border blue, key aqua, work timer purple, break timer green, weekday orange. |
+| `gruvbox-light` | The faded colors for a task: project aqua, context purple, note blue, priorities red, yellow, and green, due today orange. Overdue neutral red. The neutral colors for the screen, as in `gruvbox-dark`. |
+| `nord` | Project nord8, context nord9, note nord10, priorities nord11, nord13, and nord14, overdue nord12, due today nord15, border nord8, key nord7, work timer nord15, break timer nord14, weekday nord12 |
+| `dracula` | Project cyan, context purple, note purple, priorities red, yellow, and green, overdue pink, due today orange, border purple, key cyan, work timer pink, break timer green, weekday orange |
+
+Solarized, Nord, and Dracula have fewer colors than the interface has
+purposes. In those presets, two purposes that never show on the same line
+can share a color.
 
 The other things have no color:
 
@@ -745,9 +761,13 @@ pane.
 
 A list with more rows than its pane has a scrollbar on its right border.
 
-The `[tui.theme]` table sets the color of each purpose. Set only the
+The `[tui.theme]` table can also set the color of each purpose. A color
+that the table sets wins over the color of the preset, so set only the
 colors that you want to change. You can give two settings one color.
 Then that color has two purposes on your screen.
+
+An older `cairn init` wrote every color into the table. Those colors win
+over the preset, so a new preset changes nothing until you delete them.
 
 A color is one of these values:
 

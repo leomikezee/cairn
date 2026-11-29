@@ -1,8 +1,9 @@
 //! The colors and the styles of the full-screen interface.
 //!
-//! The interface uses the 16 colors of the terminal, so it follows the
-//! theme of the terminal. Without colors, it still marks things with bold,
-//! dim, and reversed text.
+//! Without a preset, the interface uses the 16 colors of the terminal, so
+//! it follows the theme of the terminal. A preset, such as Catppuccin
+//! Mocha, sets colors of a known theme. Without colors, the interface still
+//! marks things with bold, dim, and reversed text.
 
 use cairn_core::pomodoro::Phase;
 use cairn_core::task::PROJECT_PREFIX;
@@ -43,63 +44,417 @@ const TIMER_BREAK_COLOR: Color = Color::LightGreen;
 /// colors, which most terminals have.
 const WEEKDAY_COLOR: Color = Color::Indexed(208);
 
-/// The colors of the interface. Each color has one purpose, and no two
-/// purposes share a color, so a color on the screen always means the same
-/// thing. A person can set each color in the `[tui.theme]` table of the
-/// config file.
+/// The colors of the interface, one for each purpose. The colors of a line
+/// of a task are all different, so that each one means one thing there.
+/// Without a preset, and in the presets with enough colors, no two
+/// purposes share a color at all. A [`Preset`] gives every color, and the
+/// `[tui.theme]` table of the config file can change each one, see
+/// [`ThemeSettings`].
 ///
 /// The things that have no color of their own use bold, dim, underlined,
 /// or reversed text. Examples are today in a grid of days and the title of
 /// a group.
-///
-/// The palette is also the `[tui.theme]` table. The name of a field is the
-/// name of its setting, and `color_setting` reads and writes each value.
-/// A setting that the config file leaves out takes its default color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     /// A `+project` word.
-    #[serde(with = "color_setting")]
     pub project: Color,
     /// An `@context` word.
-    #[serde(with = "color_setting")]
     pub context: Color,
     /// A note and a folder.
-    #[serde(with = "color_setting")]
     pub note: Color,
     /// The priority `A`.
-    #[serde(with = "color_setting")]
     pub priority_a: Color,
     /// The priority `B`.
-    #[serde(with = "color_setting")]
     pub priority_b: Color,
     /// The priority `C`.
-    #[serde(with = "color_setting")]
     pub priority_c: Color,
     /// A due date before today.
-    #[serde(with = "color_setting")]
     pub overdue: Color,
     /// A due date of today.
-    #[serde(with = "color_setting")]
     pub due_today: Color,
     /// The border of the pane that has the focus.
-    #[serde(with = "color_setting")]
     pub border: Color,
     /// A key in the bottom rows.
-    #[serde(with = "color_setting")]
     pub key: Color,
     /// The timer in a work session.
-    #[serde(with = "color_setting")]
     pub timer_work: Color,
     /// The timer in a break.
-    #[serde(with = "color_setting")]
     pub timer_break: Color,
     /// The name of a weekday in a grid of days.
-    #[serde(with = "color_setting")]
     pub weekday: Color,
 }
 
+/// The colors without a preset. They are the 16 colors of the terminal, so
+/// they follow the theme of the terminal.
+const TERMINAL: Palette = Palette {
+    project: PROJECT_COLOR,
+    context: CONTEXT_COLOR,
+    note: NOTE_COLOR,
+    priority_a: PRIORITY_A_COLOR,
+    priority_b: PRIORITY_B_COLOR,
+    priority_c: PRIORITY_C_COLOR,
+    overdue: OVERDUE_COLOR,
+    due_today: DUE_TODAY_COLOR,
+    border: BORDER_COLOR,
+    key: KEY_COLOR,
+    timer_work: TIMER_WORK_COLOR,
+    timer_break: TIMER_BREAK_COLOR,
+    weekday: WEEKDAY_COLOR,
+};
+
+/// Returns a color from its `0xrrggbb` value.
+const fn rgb(hex: u32) -> Color {
+    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// The accent colors of one flavor of Catppuccin, by their names in the
+/// palette of Catppuccin. Rosewater, the one accent without a purpose here,
+/// is left out.
+struct Catppuccin {
+    flamingo: u32,
+    pink: u32,
+    mauve: u32,
+    red: u32,
+    maroon: u32,
+    peach: u32,
+    yellow: u32,
+    green: u32,
+    teal: u32,
+    sky: u32,
+    sapphire: u32,
+    blue: u32,
+    lavender: u32,
+}
+
+/// The four flavors of Catppuccin, from
+/// <https://github.com/catppuccin/palette>.
+const LATTE: Catppuccin = Catppuccin {
+    flamingo: 0xdd7878,
+    pink: 0xea76cb,
+    mauve: 0x8839ef,
+    red: 0xd20f39,
+    maroon: 0xe64553,
+    peach: 0xfe640b,
+    yellow: 0xdf8e1d,
+    green: 0x40a02b,
+    teal: 0x179299,
+    sky: 0x04a5e5,
+    sapphire: 0x209fb5,
+    blue: 0x1e66f5,
+    lavender: 0x7287fd,
+};
+const FRAPPE: Catppuccin = Catppuccin {
+    flamingo: 0xeebebe,
+    pink: 0xf4b8e4,
+    mauve: 0xca9ee6,
+    red: 0xe78284,
+    maroon: 0xea999c,
+    peach: 0xef9f76,
+    yellow: 0xe5c890,
+    green: 0xa6d189,
+    teal: 0x81c8be,
+    sky: 0x99d1db,
+    sapphire: 0x85c1dc,
+    blue: 0x8caaee,
+    lavender: 0xbabbf1,
+};
+const MACCHIATO: Catppuccin = Catppuccin {
+    flamingo: 0xf0c6c6,
+    pink: 0xf5bde6,
+    mauve: 0xc6a0f6,
+    red: 0xed8796,
+    maroon: 0xee99a0,
+    peach: 0xf5a97f,
+    yellow: 0xeed49f,
+    green: 0xa6da95,
+    teal: 0x8bd5ca,
+    sky: 0x91d7e3,
+    sapphire: 0x7dc4e4,
+    blue: 0x8aadf4,
+    lavender: 0xb7bdf8,
+};
+const MOCHA: Catppuccin = Catppuccin {
+    flamingo: 0xf2cdcd,
+    pink: 0xf5c2e7,
+    mauve: 0xcba6f7,
+    red: 0xf38ba8,
+    maroon: 0xeba0ac,
+    peach: 0xfab387,
+    yellow: 0xf9e2af,
+    green: 0xa6e3a1,
+    teal: 0x94e2d5,
+    sky: 0x89dceb,
+    sapphire: 0x74c7ec,
+    blue: 0x89b4fa,
+    lavender: 0xb4befe,
+};
+
+impl Catppuccin {
+    /// Returns the colors of the interface for this flavor. Each purpose
+    /// has its own accent.
+    const fn palette(&self) -> Palette {
+        Palette {
+            project: rgb(self.teal),
+            context: rgb(self.mauve),
+            note: rgb(self.blue),
+            priority_a: rgb(self.red),
+            priority_b: rgb(self.yellow),
+            priority_c: rgb(self.green),
+            overdue: rgb(self.maroon),
+            due_today: rgb(self.peach),
+            border: rgb(self.lavender),
+            key: rgb(self.sapphire),
+            timer_work: rgb(self.pink),
+            timer_break: rgb(self.sky),
+            weekday: rgb(self.flamingo),
+        }
+    }
+}
+
+/// The accent colors of Solarized, from
+/// <https://ethanschoonover.com/solarized/>. Solarized uses the same
+/// accents on a dark and on a light background.
+const SOLARIZED_YELLOW: u32 = 0xb58900;
+const SOLARIZED_ORANGE: u32 = 0xcb4b16;
+const SOLARIZED_RED: u32 = 0xdc322f;
+const SOLARIZED_MAGENTA: u32 = 0xd33682;
+const SOLARIZED_VIOLET: u32 = 0x6c71c4;
+const SOLARIZED_BLUE: u32 = 0x268bd2;
+const SOLARIZED_CYAN: u32 = 0x2aa198;
+const SOLARIZED_GREEN: u32 = 0x859900;
+/// The tone of Solarized for emphasized text on a dark background, base1.
+const SOLARIZED_DARK_EMPHASIS: u32 = 0x93a1a1;
+/// The tone of Solarized for emphasized text on a light background, base01.
+const SOLARIZED_LIGHT_EMPHASIS: u32 = 0x586e75;
+
+/// Returns the colors of Solarized. Solarized has 8 accents for the 13
+/// purposes, so the purposes that never show on the same line share them.
+/// `emphasis` is the tone for emphasized text on the background, which
+/// the names of the weekdays use.
+const fn solarized(emphasis: u32) -> Palette {
+    Palette {
+        project: rgb(SOLARIZED_CYAN),
+        context: rgb(SOLARIZED_MAGENTA),
+        note: rgb(SOLARIZED_BLUE),
+        priority_a: rgb(SOLARIZED_RED),
+        priority_b: rgb(SOLARIZED_YELLOW),
+        priority_c: rgb(SOLARIZED_GREEN),
+        overdue: rgb(SOLARIZED_ORANGE),
+        due_today: rgb(SOLARIZED_VIOLET),
+        border: rgb(SOLARIZED_BLUE),
+        key: rgb(SOLARIZED_CYAN),
+        timer_work: rgb(SOLARIZED_MAGENTA),
+        timer_break: rgb(SOLARIZED_GREEN),
+        weekday: rgb(emphasis),
+    }
+}
+
+/// The colors of Gruvbox on a dark background, from
+/// <https://github.com/morhetz/gruvbox>. The bright accents mark the
+/// things in a task, and the neutral accents mark the parts of the screen.
+const GRUVBOX_DARK: Palette = Palette {
+    // Bright aqua, purple, and blue.
+    project: rgb(0x8ec07c),
+    context: rgb(0xd3869b),
+    note: rgb(0x83a598),
+    // Bright red, yellow, and green.
+    priority_a: rgb(0xfb4934),
+    priority_b: rgb(0xfabd2f),
+    priority_c: rgb(0xb8bb26),
+    // Bright orange and neutral yellow.
+    overdue: rgb(0xfe8019),
+    due_today: rgb(0xd79921),
+    // Neutral blue, aqua, purple, green, and orange.
+    border: rgb(0x458588),
+    key: rgb(0x689d6a),
+    timer_work: rgb(0xb16286),
+    timer_break: rgb(0x98971a),
+    weekday: rgb(0xd65d0e),
+};
+
+/// The colors of Gruvbox on a light background. The faded accents mark the
+/// things in a task, and the neutral accents mark the parts of the screen.
+const GRUVBOX_LIGHT: Palette = Palette {
+    // Faded aqua, purple, and blue.
+    project: rgb(0x427b58),
+    context: rgb(0x8f3f71),
+    note: rgb(0x076678),
+    // Faded red, yellow, and green.
+    priority_a: rgb(0x9d0006),
+    priority_b: rgb(0xb57614),
+    priority_c: rgb(0x79740e),
+    // Neutral red and faded orange.
+    overdue: rgb(0xcc241d),
+    due_today: rgb(0xaf3a03),
+    // Neutral blue, aqua, purple, green, and orange.
+    border: rgb(0x458588),
+    key: rgb(0x689d6a),
+    timer_work: rgb(0xb16286),
+    timer_break: rgb(0x98971a),
+    weekday: rgb(0xd65d0e),
+};
+
+/// The colors of Nord, from <https://www.nordtheme.com/docs/colors-and-palettes>.
+/// Nord has 9 accents for the 13 purposes, so the purposes that never show
+/// on the same line share them.
+const NORD: Palette = Palette {
+    // nord8, nord9, and nord10 from Frost.
+    project: rgb(0x88c0d0),
+    context: rgb(0x81a1c1),
+    note: rgb(0x5e81ac),
+    // nord11, nord13, and nord14 from Aurora.
+    priority_a: rgb(0xbf616a),
+    priority_b: rgb(0xebcb8b),
+    priority_c: rgb(0xa3be8c),
+    // nord12 and nord15 from Aurora.
+    overdue: rgb(0xd08770),
+    due_today: rgb(0xb48ead),
+    // nord8 is the main accent of Nord.
+    border: rgb(0x88c0d0),
+    // nord7 from Frost.
+    key: rgb(0x8fbcbb),
+    timer_work: rgb(0xb48ead),
+    timer_break: rgb(0xa3be8c),
+    weekday: rgb(0xd08770),
+};
+
+/// The colors of Dracula, from <https://draculatheme.com/contribute>.
+/// Dracula has 7 accents for the 13 purposes, so the purposes that never
+/// show on the same line share them.
+const DRACULA: Palette = Palette {
+    // Cyan and purple.
+    project: rgb(0x8be9fd),
+    context: rgb(0xbd93f9),
+    note: rgb(0xbd93f9),
+    // Red, yellow, and green.
+    priority_a: rgb(0xff5555),
+    priority_b: rgb(0xf1fa8c),
+    priority_c: rgb(0x50fa7b),
+    // Pink and orange.
+    overdue: rgb(0xff79c6),
+    due_today: rgb(0xffb86c),
+    // Purple is the main accent of Dracula.
+    border: rgb(0xbd93f9),
+    key: rgb(0x8be9fd),
+    timer_work: rgb(0xff79c6),
+    timer_break: rgb(0x50fa7b),
+    weekday: rgb(0xffb86c),
+};
+
+/// A set of colors from a known theme. A preset sets only the colors of
+/// the text. The background stays the one of the terminal, so a preset
+/// looks right on a terminal with the same theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Preset {
+    CatppuccinLatte,
+    CatppuccinFrappe,
+    CatppuccinMacchiato,
+    CatppuccinMocha,
+    SolarizedDark,
+    SolarizedLight,
+    GruvboxDark,
+    GruvboxLight,
+    Nord,
+    Dracula,
+}
+
+impl Preset {
+    /// Every preset, in the order of the documentation.
+    #[cfg(test)]
+    pub const ALL: [Preset; 10] = [
+        Preset::CatppuccinLatte,
+        Preset::CatppuccinFrappe,
+        Preset::CatppuccinMacchiato,
+        Preset::CatppuccinMocha,
+        Preset::SolarizedDark,
+        Preset::SolarizedLight,
+        Preset::GruvboxDark,
+        Preset::GruvboxLight,
+        Preset::Nord,
+        Preset::Dracula,
+    ];
+
+    pub fn palette(self) -> Palette {
+        match self {
+            Preset::CatppuccinLatte => LATTE.palette(),
+            Preset::CatppuccinFrappe => FRAPPE.palette(),
+            Preset::CatppuccinMacchiato => MACCHIATO.palette(),
+            Preset::CatppuccinMocha => MOCHA.palette(),
+            Preset::SolarizedDark => solarized(SOLARIZED_DARK_EMPHASIS),
+            Preset::SolarizedLight => solarized(SOLARIZED_LIGHT_EMPHASIS),
+            Preset::GruvboxDark => GRUVBOX_DARK,
+            Preset::GruvboxLight => GRUVBOX_LIGHT,
+            Preset::Nord => NORD,
+            Preset::Dracula => DRACULA,
+        }
+    }
+}
+
+/// The `[tui.theme]` table of the config file: a preset, and a color for
+/// each purpose that the person changes. A color that the table sets wins
+/// over the color of the preset. Without a preset, the colors are the 16
+/// colors of the terminal. The name of a field is the name of its setting,
+/// and `color_setting` reads and writes each value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Preset>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub project: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub context: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub note: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub priority_a: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub priority_b: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub priority_c: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub overdue: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub due_today: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub border: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub key: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub timer_work: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub timer_break: Option<Color>,
+    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    pub weekday: Option<Color>,
+}
+
+impl ThemeSettings {
+    /// Returns the colors of the preset, with the colors that the table
+    /// sets in their places.
+    pub fn palette(&self) -> Palette {
+        let base = self.preset.map_or(TERMINAL, Preset::palette);
+        Palette {
+            project: self.project.unwrap_or(base.project),
+            context: self.context.unwrap_or(base.context),
+            note: self.note.unwrap_or(base.note),
+            priority_a: self.priority_a.unwrap_or(base.priority_a),
+            priority_b: self.priority_b.unwrap_or(base.priority_b),
+            priority_c: self.priority_c.unwrap_or(base.priority_c),
+            overdue: self.overdue.unwrap_or(base.overdue),
+            due_today: self.due_today.unwrap_or(base.due_today),
+            border: self.border.unwrap_or(base.border),
+            key: self.key.unwrap_or(base.key),
+            timer_work: self.timer_work.unwrap_or(base.timer_work),
+            timer_break: self.timer_break.unwrap_or(base.timer_break),
+            weekday: self.weekday.unwrap_or(base.weekday),
+        }
+    }
+}
+
 /// Reads and writes a color as the text of a setting in the config file.
+/// The settings leave out a color that the table does not set, so
+/// `serialize` gets only a color that is there.
 mod color_setting {
     use ratatui::style::Color;
     use serde::de::Error;
@@ -107,13 +462,21 @@ mod color_setting {
 
     use super::{color_name, parse_color};
 
-    pub fn serialize<S: Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&color_name(*color))
+    pub fn serialize<S: Serializer>(
+        color: &Option<Color>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match color {
+            Some(color) => serializer.serialize_str(&color_name(*color)),
+            None => serializer.serialize_none(),
+        }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Color>, D::Error> {
         let text = String::deserialize(deserializer)?;
-        parse_color(&text).ok_or_else(|| {
+        parse_color(&text).map(Some).ok_or_else(|| {
             D::Error::custom(format!(
                 "{text:?} is not a color. Use a name such as red or lightblue, a number from \
                  0 to 255, or #rrggbb."
@@ -163,22 +526,9 @@ impl Palette {
 }
 
 impl Default for Palette {
+    /// The colors without a preset: the 16 colors of the terminal.
     fn default() -> Palette {
-        Palette {
-            project: PROJECT_COLOR,
-            context: CONTEXT_COLOR,
-            note: NOTE_COLOR,
-            priority_a: PRIORITY_A_COLOR,
-            priority_b: PRIORITY_B_COLOR,
-            priority_c: PRIORITY_C_COLOR,
-            overdue: OVERDUE_COLOR,
-            due_today: DUE_TODAY_COLOR,
-            border: BORDER_COLOR,
-            key: KEY_COLOR,
-            timer_work: TIMER_WORK_COLOR,
-            timer_break: TIMER_BREAK_COLOR,
-            weekday: WEEKDAY_COLOR,
-        }
+        TERMINAL
     }
 }
 
@@ -718,6 +1068,68 @@ mod tests {
             ..Palette::default()
         };
         assert_eq!(shared.shared_color(), Some(("project", "key")));
+    }
+
+    #[test]
+    fn each_preset_keeps_the_colors_of_a_task_line_apart() {
+        for preset in Preset::ALL {
+            let palette = preset.palette();
+            // The colors that can show on one line of a task are all
+            // different.
+            let line = [
+                palette.project,
+                palette.context,
+                palette.priority_a,
+                palette.priority_b,
+                palette.priority_c,
+                palette.overdue,
+                palette.due_today,
+            ];
+            for (position, color) in line.iter().enumerate() {
+                assert!(!line[..position].contains(color), "{preset:?}: {color:?}");
+            }
+            assert_ne!(palette.timer_work, palette.timer_break, "{preset:?}");
+            // A preset sets colors of its theme, never the colors that the
+            // terminal decides.
+            for (name, color) in palette.colors() {
+                assert!(matches!(color, Color::Rgb(..)), "{preset:?} {name}");
+            }
+        }
+        // The themes with enough accents give each purpose its own color.
+        for preset in [
+            Preset::CatppuccinLatte,
+            Preset::CatppuccinFrappe,
+            Preset::CatppuccinMacchiato,
+            Preset::CatppuccinMocha,
+            Preset::GruvboxDark,
+            Preset::GruvboxLight,
+        ] {
+            assert_eq!(preset.palette().shared_color(), None, "{preset:?}");
+        }
+        // The two Solarized presets differ in the tone for emphasis.
+        assert_ne!(
+            Preset::SolarizedDark.palette(),
+            Preset::SolarizedLight.palette()
+        );
+        assert_eq!(Preset::CatppuccinMocha.palette().project, rgb(0x94e2d5));
+    }
+
+    #[test]
+    fn a_color_of_the_table_wins_over_the_preset() {
+        let mocha = Preset::CatppuccinMocha.palette();
+        let settings = ThemeSettings {
+            preset: Some(Preset::CatppuccinMocha),
+            project: Some(Color::Red),
+            ..ThemeSettings::default()
+        };
+        let palette = settings.palette();
+        assert_eq!(palette.project, Color::Red);
+        // The other colors come from the preset.
+        assert_eq!(palette.context, mocha.context);
+        assert_eq!(palette.weekday, mocha.weekday);
+        // Without a preset, the colors are the 16 colors of the terminal.
+        assert_eq!(ThemeSettings::default().palette(), TERMINAL);
+        assert_eq!(Palette::default(), TERMINAL);
     }
 
     #[test]
