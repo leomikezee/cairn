@@ -514,7 +514,7 @@ The review shows the tasks that the next actions hide.
 | `T` | Asks for words to remove from the selected task. For a tag, type the key. |
 | `x` | Completes the selected task |
 | `X` | Reopens the selected completed task. The views of the Agenda tab show the tasks that were completed on a day. |
-| `d` | Deletes the selected task after you press `y` |
+| `d` | Deletes the selected task after you press `y`. The question shows the text of the task. |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
 | `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `d` for `done.txt`. The task goes to the end of that list. Another key cancels. |

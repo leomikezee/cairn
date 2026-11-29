@@ -1262,8 +1262,14 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
             frame.set_cursor_position((column, text_area.y));
         }
         Mode::ConfirmDelete(kind, index) => {
-            let question = format!(" delete {}?", task_ref(kind, *index));
-            frame.render_widget(Paragraph::new(question), first);
+            // The question names the task. The text of the task comes
+            // last, with the styles of a task, so that a narrow screen cuts
+            // the text and not the question.
+            let question = format!(" delete {}?  ", task_ref(kind, *index));
+            let text = app.task_text(kind, *index).unwrap_or_default();
+            let mut line = theme.task(&text, app.today(), app.due_keys());
+            line.spans.insert(0, Span::styled(question, Theme::bold()));
+            frame.render_widget(Paragraph::new(line), first);
         }
         Mode::MoveTo(kind, index) => {
             let question = format!(" move {} to which list?", task_ref(kind, *index));
@@ -1763,7 +1769,8 @@ mod tests {
 
         app.ask_delete();
         let text = drawn(&app);
-        assert!(text.contains(" delete todo:1?"), "{text}");
+        // The question names the task with its text.
+        assert!(text.contains(" delete todo:1?  Call Bob @phone"), "{text}");
         assert!(text.contains("y delete  another key cancel"), "{text}");
         app.cancel();
 

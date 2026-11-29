@@ -885,7 +885,14 @@ impl App {
     /// body, without the priority and the dates at the start of the line.
     pub fn current_task_text(&self) -> Option<String> {
         let (kind, index) = self.current_task()?;
-        let task = self.vault.list(&kind).file().get(index)?;
+        self.task_text(&kind, index)
+    }
+
+    /// Returns the text of a task without its markers, such as the
+    /// question before a delete shows. Returns `None` if the list has no
+    /// task at that position.
+    pub fn task_text(&self, kind: &ListKind, index: usize) -> Option<String> {
+        let task = self.vault.list(kind).file().get(index)?;
         Some(task.body().trim().to_string())
     }
 
