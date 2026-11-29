@@ -61,6 +61,7 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     app.set_theme(ctx.theme);
     let mut terminal = ratatui::init();
     if ctx.mouse {
+        release_mouse_on_panic();
         // Without this call the terminal keeps the mouse for its own text
         // selection, and the interface gets no mouse events.
         if let Err(error) = execute!(io::stdout(), EnableMouseCapture) {
@@ -77,6 +78,23 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     }
     ratatui::restore();
     result
+}
+
+/// Gives the mouse back to the terminal if the interface panics.
+///
+/// `ratatui::init` installs a panic hook that restores the screen and the
+/// raw mode, but it does not know about the mouse. Without this hook, the
+/// shell after a panic gets an escape code for each move of the mouse. The
+/// new hook runs first and then calls the hook of ratatui, which prints the
+/// panic message on the restored screen. It is installed once: the editor
+/// of a note takes the terminal again with `ratatui::try_init`, and the
+/// hooks that it adds call this one too.
+fn release_mouse_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        previous(info);
+    }));
 }
 
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
