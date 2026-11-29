@@ -59,7 +59,50 @@ These documents have the details:
 | `docs/` | Guides and reference for people who work on Cairn |
 | `skills/cairn/` | A skill that teaches an LLM the vault format and the commands |
 | `scripts/` | The smoke test and the benchmark of the `cairn` command |
+| `nix/` | The NixOS module and the Home Manager module |
 | `AGENTS.md` | Rules for coding agents that work in this repository |
+
+## Install with Nix
+
+The flake has the package, `packages.<system>.default`, an overlay, a
+NixOS module, and a Home Manager module. Add the flake to the inputs of
+your own flake. Replace the URL with the place of your copy of Cairn:
+
+```nix
+inputs.cairn = {
+  url = "git+file:///path/to/cairn";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+The Home Manager module installs `cairn` for one user and can write its
+config file. The settings are the settings of `config.toml`, which the
+[command reference](docs/command-reference.md) lists:
+
+```nix
+# In the modules of home-manager.users.you, or of a standalone Home
+# Manager configuration:
+imports = [ inputs.cairn.homeModules.default ];
+programs.cairn = {
+  enable = true;
+  settings = {
+    vault = "/home/you/vault";
+    tui.theme.preset = "catppuccin-mocha";
+  };
+};
+```
+
+With `settings`, the config file is in the Nix store, so `cairn init`
+cannot change it. Without `settings`, the module writes no config file,
+and `cairn init` writes one as usual.
+
+The NixOS module only installs `cairn` for every user:
+
+```nix
+# In the modules of nixosSystem:
+imports = [ inputs.cairn.nixosModules.default ];
+programs.cairn.enable = true;
+```
 
 ## Build and test
 
