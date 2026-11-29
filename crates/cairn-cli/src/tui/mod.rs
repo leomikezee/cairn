@@ -27,14 +27,15 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEvent, KeyEventKind, KeyModifiers,
-    MouseButton, MouseEvent, MouseEventKind,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 use ratatui::DefaultTerminal;
 use tui_input::backend::crossterm::EventHandler;
+use tui_input::Input;
 
 use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
@@ -57,45 +58,70 @@ const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
 const LINE_SEPARATOR: &str = "  ";
 /// How long a message that is not an error stays in the status line.
 const MESSAGE_TIME: Duration = Duration::from_secs(3);
+/// The most characters that one paste adds to the input line. A longer
+/// paste is cut, and the status line says so.
+const MAX_PASTE: usize = 4096;
+/// The message for a paste while no input line is open.
+const PASTE_NEEDS_INPUT: &str = "paste into the input line, for example after a or /";
 
 /// Runs the interface until the person quits.
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut app = App::load(&ctx.storage, ctx.rules.clone(), ctx.today)?;
     app.set_theme(ctx.theme);
     let mut terminal = ratatui::init();
-    if ctx.mouse {
-        release_mouse_on_panic();
-        // Without this call the terminal keeps the mouse for its own text
-        // selection, and the interface gets no mouse events.
-        if let Err(error) = execute!(io::stdout(), EnableMouseCapture) {
-            // The terminal is already in the mode of the interface. Give it
-            // back before the error goes to the person.
-            ratatui::restore();
-            return Err(error.into());
-        }
+    release_modes_on_panic(ctx.mouse);
+    if let Err(error) = enter_modes(ctx.mouse) {
+        // The terminal is already in the mode of the interface. Give it
+        // back before the error goes to the person.
+        leave_modes(ctx.mouse);
+        ratatui::restore();
+        return Err(error.into());
     }
     let result = event_loop(&mut terminal, &mut app, ctx);
     // Give the terminal back in every case, also after an error.
-    if ctx.mouse {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
-    }
+    leave_modes(ctx.mouse);
     ratatui::restore();
     result
 }
 
-/// Gives the mouse back to the terminal if the interface panics.
+/// Turns on the modes of the terminal that `ratatui::init` does not know
+/// about:
+///
+/// - Bracketed paste, so that pasted text comes as one event. Without
+///   it, each pasted character would be a key, and a paste in the list
+///   would complete and delete tasks.
+/// - The mouse, if the config file allows it. Without it the terminal
+///   keeps the mouse for its own text selection, and the interface gets
+///   no mouse events.
+fn enter_modes(mouse: bool) -> io::Result<()> {
+    execute!(io::stdout(), EnableBracketedPaste)?;
+    if mouse {
+        execute!(io::stdout(), EnableMouseCapture)?;
+    }
+    Ok(())
+}
+
+/// Turns off the modes of [`enter_modes`]. It can run more than once.
+fn leave_modes(mouse: bool) {
+    if mouse {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+    }
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
+}
+
+/// Turns off the modes of [`enter_modes`] if the interface panics.
 ///
 /// `ratatui::init` installs a panic hook that restores the screen and the
-/// raw mode, but it does not know about the mouse. Without this hook, the
-/// shell after a panic gets an escape code for each move of the mouse. The
-/// new hook runs first and then calls the hook of ratatui, which prints the
-/// panic message on the restored screen. It is installed once: the editor
-/// of a note takes the terminal again with `ratatui::try_init`, and the
-/// hooks that it adds call this one too.
-fn release_mouse_on_panic() {
+/// raw mode, but it does not know about these modes. Without this hook,
+/// the shell after a panic gets an escape code for each move of the mouse.
+/// The new hook runs first and then calls the hook of ratatui, which
+/// prints the panic message on the restored screen. It is installed once:
+/// the editor of a note takes the terminal again with `ratatui::try_init`,
+/// and the hooks that it adds call this one too.
+fn release_modes_on_panic(mouse: bool) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
+        leave_modes(mouse);
         previous(info);
     }));
 }
@@ -189,7 +215,8 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
                     app.quit = true;
                 }
             }
-            Event::Mouse(_) if too_small => {}
+            Event::Mouse(_) | Event::Paste(_) if too_small => {}
+            Event::Paste(text) => paste(app, &text),
             // A click closes the help screen, as a key does.
             Event::Mouse(mouse) if app.help_open() => {
                 if matches!(mouse.kind, MouseEventKind::Down(_)) {
@@ -296,17 +323,13 @@ where
     let Some(path) = path(app, ctx)? else {
         return Ok(());
     };
-    if ctx.mouse {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
-    }
+    leave_modes(ctx.mouse);
     ratatui::restore();
     let edited = crate::note::open_in_editor(ctx, &path);
     // Take the screen back before anything else, also after an error of
     // the editor. A new terminal draws the whole screen again.
     *terminal = ratatui::try_init()?;
-    if ctx.mouse {
-        execute!(io::stdout(), EnableMouseCapture)?;
-    }
+    enter_modes(ctx.mouse)?;
     edited?;
     app.reload(&ctx.storage)
 }
@@ -377,6 +400,50 @@ fn apply(
         Action::ConfirmDelete => app.confirm_delete(&mut ctx.storage)?,
     }
     Ok(())
+}
+
+/// Puts pasted text into the input line, at the cursor. The input line has
+/// one line, so the text becomes one line. Without an open input line, a
+/// paste does nothing and says so: its characters are text and never keys.
+fn paste(app: &mut App, text: &str) {
+    let Some(input) = app.input_mut() else {
+        app.message = PASTE_NEEDS_INPUT.to_string();
+        return;
+    };
+    let mut line = one_line(text);
+    let cut = line.chars().count() > MAX_PASTE;
+    if cut {
+        line = line.chars().take(MAX_PASTE).collect();
+    }
+    let cursor = input.cursor();
+    let value = input.value();
+    let at = value
+        .char_indices()
+        .nth(cursor)
+        .map_or(value.len(), |(index, _)| index);
+    let joined = format!("{}{line}{}", &value[..at], &value[at..]);
+    *input = Input::new(joined).with_cursor(cursor + line.chars().count());
+    if cut {
+        app.message = format!("the paste was cut to {MAX_PASTE} characters");
+    }
+}
+
+/// Returns pasted text as one line. A line break becomes a space, and so
+/// does a tab or another control character, which the input line cannot
+/// show.
+fn one_line(text: &str) -> String {
+    text.lines()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 /// Shows the error of an action in the status line. A file that the
@@ -576,6 +643,33 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         }
+    }
+
+    #[test]
+    fn a_paste_goes_into_the_input_line_as_one_line() {
+        let mut app = app();
+        // Without an input line, the paste is not keys: `x` and `d` do
+        // nothing to the tasks.
+        let rows = app.rows().len();
+        paste(&mut app, "xdy");
+        assert_eq!(app.message, PASTE_NEEDS_INPUT);
+        assert_eq!(app.rows().len(), rows);
+        assert!(matches!(app.mode(), Mode::Normal));
+
+        // In the input line, the text goes in at the cursor, and line
+        // breaks and tabs become spaces.
+        app.ask(state::Prompt::Add);
+        *app.input_mut().unwrap() = Input::new("Buy  tiles".to_string()).with_cursor(4);
+        paste(&mut app, "grout\r\nand\tglue\n");
+        let input = app.input_mut().unwrap();
+        assert_eq!(input.value(), "Buy grout and glue tiles");
+        assert_eq!(input.cursor(), 4 + "grout and glue".len());
+
+        // A very long paste is cut.
+        *app.input_mut().unwrap() = Input::new(String::new());
+        paste(&mut app, &"a".repeat(MAX_PASTE + 10));
+        assert_eq!(app.input_mut().unwrap().value().len(), MAX_PASTE);
+        assert_eq!(app.message, "the paste was cut to 4096 characters");
     }
 
     #[test]

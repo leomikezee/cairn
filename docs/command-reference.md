@@ -525,6 +525,12 @@ The review shows the tasks that the next actions hide.
 | `q` | Quits |
 | Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |
 
+A paste goes into the input line at the cursor, for example after `a` or
+`/`. The input line has one line, so each line break of the pasted text
+becomes a space, and a paste of more than 4096 characters is cut. Without
+an open input line, a paste does nothing: its characters never act as
+keys.
+
 ### The folders of the Notes tab
 
 Cairn does not prescribe how you file your notes. A note can be in any
