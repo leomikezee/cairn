@@ -165,7 +165,7 @@ impl Areas {
         let grid = app.is_some_and(|app| app.grid_day().is_some());
         let browser = app.is_some_and(App::browser);
 
-        let (parent_frame, list_frame, detail_frame) = if screen.width < WIDE {
+        let (parent_frame, list_frame, detail_frame) = if narrow(screen) {
             (None, body, None)
         } else if grid {
             let [list, day] = two_panes(body, splits.grid);
@@ -683,6 +683,12 @@ fn draw_help(frame: &mut Frame, app: &App) {
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     frame.render_widget(Paragraph::new(lines), text_area);
+}
+
+/// Returns true if a screen is too narrow for the panes beside the list.
+/// It shows only the list then.
+pub fn narrow(screen: Rect) -> bool {
+    screen.width < WIDE
 }
 
 /// Returns true if a screen is smaller than [`MIN_WIDTH`] by

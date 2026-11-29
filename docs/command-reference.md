@@ -368,7 +368,7 @@ Next tab.
 |---|---|
 | Top row | The tabs: Inbox, Next, Agenda, Projects, Notes, and Review |
 | Left | The list of the tab |
-| Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list. |
+| Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list, and the keys and the clicks that go to another pane do nothing there. |
 | Bottom rows | The first row has the pomodoro timer, the filter, and a message about the last action. The message goes away after 3 seconds. An error starts with `!`, is bold, has the color of an overdue task, and stays until the next message. The rows below it have every key that works now. |
 
 Each pane has a border with a title. The title of the list has the name of

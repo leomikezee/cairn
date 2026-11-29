@@ -292,6 +292,9 @@ pub struct App {
     /// The help screen with every key is open. It covers the panes, and
     /// the next key or click closes it.
     help: bool,
+    /// The screen is too narrow for the panes beside the list, so the
+    /// list is the only pane that shows and that can have the focus.
+    narrow: bool,
     pub quit: bool,
 }
 
@@ -326,6 +329,7 @@ impl App {
             message: String::new(),
             error: String::new(),
             help: false,
+            narrow: false,
             quit: false,
         };
         app.refresh();
@@ -580,6 +584,9 @@ impl App {
     /// nothing to select, is not in the round.
     pub fn panes(&self) -> Vec<Focus> {
         let mut panes = vec![Focus::List];
+        if self.narrow {
+            return panes;
+        }
         if self.preview_note().is_some() {
             panes.push(Focus::Preview);
         }
@@ -590,6 +597,16 @@ impl App {
             panes.push(Focus::Parent);
         }
         panes
+    }
+
+    /// Tells the state if the screen is too narrow for the panes beside
+    /// the list. The list is then the only pane, and a pane that loses its
+    /// place on the screen gives the focus back to the list.
+    pub fn set_narrow(&mut self, narrow: bool) {
+        self.narrow = narrow;
+        if narrow && self.focus != Focus::List {
+            self.set_focus(Focus::List);
+        }
     }
 
     /// Gives the focus to the next pane of the round.
@@ -2481,6 +2498,27 @@ mod tests {
         );
         app.set_tab(Tab::Next);
         assert_eq!(app.preview(), None);
+    }
+
+    #[test]
+    fn a_narrow_screen_has_only_the_list_as_a_pane() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob +work\n")]);
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        // The task has a project, so a wide screen has the details too.
+        assert_eq!(app.panes(), vec![Focus::List, Focus::Detail]);
+        app.cycle_focus(1);
+        assert_eq!(app.focus(), Focus::Detail);
+
+        // The details pane goes away, and the focus goes back to the list.
+        app.set_narrow(true);
+        assert_eq!(app.focus(), Focus::List);
+        assert_eq!(app.panes(), vec![Focus::List]);
+        assert_eq!(app.side_pane(1), None);
+        app.cycle_focus(1);
+        assert_eq!(app.focus(), Focus::List);
+
+        app.set_narrow(false);
+        assert_eq!(app.side_pane(1), Some(Focus::Detail));
     }
 
     #[test]

@@ -129,6 +129,9 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         // changes something would act on rows that the person cannot see,
         // so only the keys that quit work, and the mouse does nothing.
         let too_small = view::too_small(screen);
+        // A narrow screen shows only the list, so no other pane can have
+        // the focus.
+        app.set_narrow(view::narrow(screen));
         let areas = Areas::for_app(screen, app);
         // If the config file names a program for the preview of a note,
         // the preview is what the program prints for the selected note.
