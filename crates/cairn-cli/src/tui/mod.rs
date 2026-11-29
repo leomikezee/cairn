@@ -279,6 +279,9 @@ fn on_key(
         app.quit = true;
         return Ok(());
     }
+    if keys::is_suspend_chord(key) {
+        return suspend(app, ctx, terminal);
+    }
     // The help screen only shows the keys. Any other key closes it and
     // does nothing else, so that a key pressed to close it acts on no row.
     if app.help_open() {
@@ -298,6 +301,34 @@ fn on_key(
         // Backspace, Delete, Home, End, and the Ctrl keys of a shell.
         input.handle_event(&Event::Key(key));
     }
+    Ok(())
+}
+
+/// Stops the interface, as a shell stops a program on Ctrl+Z, and takes
+/// the screen back when the shell continues it with `fg`.
+///
+/// The terminal is in raw mode, so Ctrl+Z is a key and not a signal. The
+/// interface gives the terminal back to the shell first and then sends
+/// the signal to itself. The process stops inside `raise`. The files that
+/// another program changed meanwhile come from the watcher, as always.
+#[cfg(unix)]
+fn suspend(_app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
+    leave_modes(ctx.mouse);
+    ratatui::restore();
+    let stopped = signal_hook::low_level::raise(signal_hook::consts::SIGTSTP);
+    // Take the screen back before anything else, also after an error. A
+    // new terminal draws the whole screen again.
+    *terminal = ratatui::try_init()?;
+    enter_modes(ctx.mouse)?;
+    stopped?;
+    Ok(())
+}
+
+/// Says that Ctrl+Z needs Unix. Other systems have no shell that stops a
+/// program and brings it back.
+#[cfg(not(unix))]
+fn suspend(app: &mut App, _ctx: &mut Ctx<'_>, _terminal: &mut DefaultTerminal) -> CliResult<()> {
+    app.message = "Ctrl+Z works only on Unix".to_string();
     Ok(())
 }
 

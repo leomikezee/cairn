@@ -22,6 +22,12 @@ const QUIT_CHORD: char = 'c';
 const HELP_KEY: char = '?';
 /// The name of [`QUIT_CHORD`] on the help screen.
 const QUIT_CHORD_LABEL: &str = "Ctrl+C";
+/// The letter that stops the interface with Ctrl, in every mode, as a
+/// shell stops a program. `fg` in the shell brings it back.
+const SUSPEND_CHORD: char = 'z';
+/// The name of [`SUSPEND_CHORD`] on the help screen.
+#[cfg(unix)]
+const SUSPEND_CHORD_LABEL: &str = "Ctrl+Z";
 /// The number of days that `j` and `k` move the selected day in a grid of
 /// days.
 const DAYS_IN_WEEK: i64 = 7;
@@ -722,6 +728,11 @@ pub fn is_quit_chord(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(QUIT_CHORD)
 }
 
+/// Returns true for Ctrl+Z, which stops the interface in every mode.
+pub fn is_suspend_chord(key: KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(SUSPEND_CHORD)
+}
+
 /// Returns true for a key that quits now: Ctrl+C, or a key whose action in
 /// the table is to quit.
 pub fn quits(app: &App, key: KeyEvent) -> bool {
@@ -861,7 +872,8 @@ fn help_label(code: KeyCode) -> String {
 ///   keys next to `j` and `k`. The number keys stay as their range, `1-6`.
 /// - A hidden row of the table whose action a shown row has too joins
 ///   that row. In the day view, `h` and `l` join `[` and `]`.
-/// - The last line is Ctrl+C, which quits in every mode.
+/// - The last lines are Ctrl+Z, on Unix, and Ctrl+C, which work in every
+///   mode.
 pub fn help(app: &App) -> Vec<HelpEntry> {
     let situation = Situation::of(app);
     let mut entries: Vec<(Vec<Action>, Vec<String>, &'static str)> = Vec::new();
@@ -895,17 +907,24 @@ pub fn help(app: &App) -> Vec<HelpEntry> {
             }
         }
     }
-    entries
+    let mut lines: Vec<HelpEntry> = entries
         .into_iter()
         .map(|(_, labels, action)| HelpEntry {
             keys: labels.join(&KEY_SEPARATOR.to_string()),
             action,
         })
-        .chain([HelpEntry {
-            keys: QUIT_CHORD_LABEL.to_string(),
-            action: "quit",
-        }])
-        .collect()
+        .collect();
+    // Only a Unix shell can stop a program and bring it back.
+    #[cfg(unix)]
+    lines.push(HelpEntry {
+        keys: SUSPEND_CHORD_LABEL.to_string(),
+        action: "suspend",
+    });
+    lines.push(HelpEntry {
+        keys: QUIT_CHORD_LABEL.to_string(),
+        action: "quit",
+    });
+    lines
 }
 
 #[cfg(test)]
@@ -977,10 +996,15 @@ mod tests {
         app.set_tab(Tab::Agenda);
         app.set_view(AgendaView::Day);
         assert_eq!(line(&app, "day").as_deref(), Some("[/]/h/l/←/→"));
-        // An open input line has only its own keys, and Ctrl+C.
+        // An open input line has only its own keys, Ctrl+Z on Unix, and
+        // Ctrl+C.
         app.ask(Prompt::Add);
         let actions: Vec<&str> = help(&app).iter().map(|entry| entry.action).collect();
-        assert_eq!(actions, ["accept", "cancel", "quit"]);
+        if cfg!(unix) {
+            assert_eq!(actions, ["accept", "cancel", "suspend", "quit"]);
+        } else {
+            assert_eq!(actions, ["accept", "cancel", "quit"]);
+        }
     }
 
     #[test]
@@ -999,6 +1023,11 @@ mod tests {
         assert!(is_quit_chord(with(KeyCode::Char('c'), control)));
         assert!(!is_quit_chord(with(KeyCode::Char('c'), KeyModifiers::NONE)));
         assert!(!is_quit_chord(with(KeyCode::Char('x'), control)));
+        assert!(is_suspend_chord(with(KeyCode::Char('z'), control)));
+        assert!(!is_suspend_chord(with(
+            KeyCode::Char('z'),
+            KeyModifiers::NONE
+        )));
     }
 
     #[test]

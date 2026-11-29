@@ -524,6 +524,7 @@ The review shows the tasks that the next actions hide.
 | Esc | Removes the filter. Quits if no filter is set. It does the same in every pane. |
 | `q` | Quits |
 | Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |
+| Ctrl+Z | Stops the interface and gives the terminal back to the shell, in every mode. `fg` brings the interface back. Works only on Unix. |
 
 A paste goes into the input line at the cursor, for example after `a` or
 `/`. The input line has one line, so each line break of the pasted text

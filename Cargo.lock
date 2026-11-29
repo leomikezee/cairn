@@ -178,6 +178,7 @@ dependencies = [
  "ratatui",
  "serde",
  "shlex",
+ "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
  "toml",

@@ -36,5 +36,11 @@ toml_edit = "0.25"
 # keys.
 tui-input = "0.15"
 
+[target.'cfg(unix)'.dependencies]
+# Ctrl+Z in the full-screen interface stops the process, as a shell does.
+# The terminal is in raw mode, so the interface sends the signal itself.
+# crossterm already brings this crate.
+signal-hook = "0.3"
+
 [dev-dependencies]
 tempfile = "3"
