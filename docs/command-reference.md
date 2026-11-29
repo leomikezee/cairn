@@ -461,7 +461,11 @@ preview_command = "bat --color=always --style=plain --paging=never"
   environment variable has the same number, for a program that wraps its
   lines to it.
 - The program runs when you select a note, and again when the note or the
-  width of the pane changes. A slow program makes the selection slow.
+  width of the pane changes. It runs beside the interface, so a slow
+  program does not slow the keys. Until it ends, the pane shows the
+  built-in preview, or, after a change of the width, the last preview of
+  the same note. The interface keeps the previews of the last notes, up to
+  64 previews and 8 MiB, so going back to a note shows its preview at once.
 - If the program cannot run or fails, the preview shows the reason and
   then the text of the note.
 

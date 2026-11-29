@@ -737,6 +737,12 @@ impl App {
         self.external_preview = lines;
     }
 
+    /// Returns the number of rows that the preview of a note can scroll
+    /// down, as the last drawing of the screen set it.
+    pub fn preview_limit(&self) -> usize {
+        self.preview_limit
+    }
+
     /// Sets the number of rows that the preview of a note can scroll down.
     /// The screen sets it for each drawing, because it depends on the size
     /// of the pane.

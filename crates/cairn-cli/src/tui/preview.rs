@@ -5,13 +5,17 @@
 //! what the program prints. The program must print and stop. A program that
 //! waits for keys does not work in a pane.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
-use std::path::Path;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ansi_to_tui::IntoText;
+use lru::LruCache;
 use ratatui::text::Line;
 
 use crate::app::{command_line, CliResult};
@@ -144,38 +148,166 @@ fn run(
     lines_of(&stdout)
 }
 
-/// The note and the width of the last run, with the lines that the program
-/// printed.
-struct Cached {
+/// The most previews that the cache keeps. Each one is a note at one width.
+const CACHE_ENTRIES: usize = 64;
+/// The most bytes of text that the cache keeps, over all its previews. The
+/// newest preview stays even if it alone is larger.
+const CACHE_BYTES: usize = 8 * 1024 * 1024;
+
+/// What one preview was made from: the note, its text, and the width of
+/// the pane. The text is kept as a hash, so that the cache does not hold a
+/// second copy of every note. Two texts with the same 64-bit hash are so
+/// unlikely that the cost of a wrong preview does not matter.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
     path: String,
-    text: String,
+    text: u64,
     width: u16,
-    lines: Vec<Line<'static>>,
 }
 
-/// Runs the preview command and keeps the result of the last run. The
-/// interface draws the screen many times for one note, and the program runs
-/// only when the note, its text, or the width of the preview changes.
+impl Key {
+    fn new(path: &str, text: &str, width: u16) -> Key {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        Key {
+            path: path.to_string(),
+            text: hasher.finish(),
+            width,
+        }
+    }
+
+    /// Returns true if the other key is the same note with the same text,
+    /// at any width.
+    fn same_note(&self, other: &Key) -> bool {
+        self.path == other.path && self.text == other.text
+    }
+}
+
+/// The lines of one preview, with their size in bytes for the limit of the
+/// cache.
+struct Entry {
+    lines: Vec<Line<'static>>,
+    bytes: usize,
+}
+
+impl Entry {
+    fn new(key: &Key, lines: Vec<Line<'static>>) -> Entry {
+        let text: usize = lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .map(|span| span.content.len())
+            .sum();
+        Entry {
+            bytes: text + key.path.len(),
+            lines,
+        }
+    }
+}
+
+/// A run of the program in another thread.
+struct Job {
+    key: Key,
+    result: Receiver<Vec<Line<'static>>>,
+}
+
+/// Runs the preview command and keeps its recent results.
+///
+/// The program runs in another thread, so that a slow program does not
+/// stop the keys or the drawing. One run goes at a time. While it runs,
+/// [`Previewer::lines`] returns what it has, and [`Previewer::poll`] says
+/// when the run ended, so that the interface draws again and asks for the
+/// preview of the note that is selected then. A note that a person passed
+/// over meanwhile never gets a run.
+///
+/// The cache keeps the previews of the last notes, so that a person who
+/// goes back to a note sees it at once. It has a limit of entries and of
+/// bytes, so that it does not grow without end.
 pub struct Previewer {
     /// The command from the config file. `None` for the built-in preview.
     command: Option<String>,
-    cached: Option<Cached>,
+    cache: LruCache<Key, Entry>,
+    /// The bytes of all the entries of the cache.
+    bytes: usize,
+    /// The most bytes that the cache keeps.
+    budget: usize,
+    /// The run that has not ended yet.
+    job: Option<Job>,
     /// The longest time that one run of the program can take.
     limit: Duration,
 }
 
 impl Previewer {
     pub fn new(command: Option<String>) -> Previewer {
+        Previewer::with_cache(command, CACHE_ENTRIES, CACHE_BYTES)
+    }
+
+    /// Returns a previewer with a cache of at most `entries` previews and
+    /// `budget` bytes. The tests use small limits.
+    fn with_cache(command: Option<String>, entries: usize, budget: usize) -> Previewer {
+        let entries = NonZeroUsize::new(entries).unwrap_or(NonZeroUsize::MIN);
         Previewer {
-            limit: RUN_LIMIT,
             command,
-            cached: None,
+            cache: LruCache::new(entries),
+            bytes: 0,
+            budget,
+            job: None,
+            limit: RUN_LIMIT,
+        }
+    }
+
+    /// Returns true while the program runs.
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Takes the result of the run, if the run ended. Returns true if it
+    /// did, so that the interface draws the screen again.
+    pub fn poll(&mut self) -> bool {
+        let Some(job) = &self.job else {
+            return false;
+        };
+        let lines = match job.result.try_recv() {
+            Ok(lines) => lines,
+            Err(TryRecvError::Empty) => return false,
+            // The thread ended without a result, which happens only if it
+            // panicked. The next look at the note runs the program again.
+            Err(TryRecvError::Disconnected) => {
+                self.job = None;
+                return true;
+            }
+        };
+        if let Some(job) = self.job.take() {
+            self.store(job.key, lines);
+        }
+        true
+    }
+
+    /// Puts a preview in the cache, and removes the oldest previews while
+    /// the cache is over its limit of bytes.
+    fn store(&mut self, key: Key, lines: Vec<Line<'static>>) {
+        let entry = Entry::new(&key, lines);
+        self.bytes += entry.bytes;
+        // `push` returns the entry that the new one replaced, or the oldest
+        // entry if the cache was full.
+        if let Some((_, old)) = self.cache.push(key, entry) {
+            self.bytes -= old.bytes;
+        }
+        while self.bytes > self.budget && self.cache.len() > 1 {
+            match self.cache.pop_lru() {
+                Some((_, old)) => self.bytes -= old.bytes,
+                None => break,
+            }
         }
     }
 
     /// Returns the lines of the preview of a note from the program.
-    /// Returns `None` if the config file names no program. Then the
+    /// Returns `None` if the config file names no program, or while the
+    /// program runs for a note that it has no preview of. Then the
     /// interface shows its built-in preview.
+    ///
+    /// While the program runs for a new width of the pane, the lines are
+    /// the preview of the same note at the old width, so that the pane does
+    /// not flicker while a person resizes the terminal.
     ///
     /// `root` is the vault folder, `path` is the path of the note in the
     /// vault, and `text` is the text of the note. If the program fails, the
@@ -187,13 +319,29 @@ impl Previewer {
         text: &str,
         width: u16,
     ) -> Option<Vec<Line<'static>>> {
-        let command = self.command.as_deref()?;
-        let fresh = self.cached.as_ref().is_some_and(|cached| {
-            cached.path == path && cached.text == text && cached.width == width
-        });
-        if !fresh {
-            let result = run(command, &root.join(path), width, self.limit);
-            let lines = result.unwrap_or_else(|reason| {
+        let command = self.command.clone()?;
+        let key = Key::new(path, text, width);
+        if let Some(entry) = self.cache.get(&key) {
+            return Some(entry.lines.clone());
+        }
+        if self.job.is_none() {
+            self.start(command, root.join(path), text.to_string(), key.clone());
+        }
+        self.cache
+            .iter()
+            .find(|(cached, _)| cached.same_note(&key))
+            .map(|(_, entry)| entry.lines.clone())
+    }
+
+    /// Starts a run of the program in another thread.
+    ///
+    /// The interface does not wait for the thread when it quits. The
+    /// thread stops the program after [`RUN_LIMIT`], so no run lasts long.
+    fn start(&mut self, command: String, file: PathBuf, text: String, key: Key) {
+        let (sender, result) = mpsc::channel();
+        let (width, limit) = (key.width, self.limit);
+        thread::spawn(move || {
+            let lines = run(&command, &file, width, limit).unwrap_or_else(|reason| {
                 let mut lines = vec![
                     Line::from(format!("preview_command: {reason}")),
                     Line::default(),
@@ -201,14 +349,10 @@ impl Previewer {
                 lines.extend(text.lines().map(|line| Line::from(line.to_string())));
                 lines
             });
-            self.cached = Some(Cached {
-                path: path.to_string(),
-                text: text.to_string(),
-                width,
-                lines,
-            });
-        }
-        self.cached.as_ref().map(|cached| cached.lines.clone())
+            // The interface may have quit, and then nobody reads this.
+            let _ = sender.send(lines);
+        });
+        self.job = Some(Job { key, result });
     }
 }
 
@@ -262,20 +406,53 @@ mod tests {
             .contains(Modifier::BOLD));
     }
 
+    /// Asks for the preview of a note, waits until the program ended, and
+    /// asks again. The second answer comes from the cache.
+    fn settled(
+        previewer: &mut Previewer,
+        root: &Path,
+        path: &str,
+        text: &str,
+        width: u16,
+    ) -> Option<Vec<Line<'static>>> {
+        previewer.lines(root, path, text, width);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while previewer.busy() {
+            assert!(Instant::now() < deadline, "the program did not end");
+            thread::sleep(WAIT_STEP);
+            previewer.poll();
+        }
+        previewer.lines(root, path, text, width)
+    }
+
+    fn joined(lines: &[Line<'_>]) -> String {
+        lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     #[test]
     fn without_a_command_the_interface_uses_its_own_preview() {
         let mut previewer = Previewer::new(None);
         assert!(previewer
             .lines(Path::new("/vault"), "notes/a.md", "text", 40)
             .is_none());
+        assert!(!previewer.busy());
     }
 
     #[test]
     fn a_command_that_cannot_run_shows_the_reason_and_the_text() {
         let mut previewer = Previewer::new(Some("cairn-no-such-program --flag".to_string()));
-        let lines = previewer
-            .lines(Path::new("/vault"), "notes/a.md", "one\ntwo", 40)
-            .unwrap();
+        let lines = settled(
+            &mut previewer,
+            Path::new("/vault"),
+            "notes/a.md",
+            "one\ntwo",
+            40,
+        )
+        .unwrap();
         let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
         assert!(text[0].starts_with("preview_command: cannot run cairn-no-such-program"));
         assert_eq!(text[1..], ["", "one", "two"]);
@@ -290,27 +467,85 @@ mod tests {
         std::fs::write(&file, "first\n").unwrap();
         // `cat` prints the file, so the result shows which run it is from.
         let mut previewer = Previewer::new(Some("cat".to_string()));
-        let shown = |previewer: &mut Previewer, text: &str, width: u16| -> String {
-            let lines = previewer
-                .lines(vault.path(), "notes/a.md", text, width)
-                .unwrap();
-            lines
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
+        let mut shown = |text: &str, width: u16| -> String {
+            joined(&settled(&mut previewer, vault.path(), "notes/a.md", text, width).unwrap())
         };
-        assert_eq!(shown(&mut previewer, "first\n", 40), "first");
+        assert_eq!(shown("first\n", 40), "first");
         // The file changes, and the interface does not know it yet. The
         // result of the last run stays.
         std::fs::write(&file, "second\n").unwrap();
-        assert_eq!(shown(&mut previewer, "first\n", 40), "first");
+        assert_eq!(shown("first\n", 40), "first");
         // The text of the note changes after a reload, so the program runs
         // again.
-        assert_eq!(shown(&mut previewer, "second\n", 40), "second");
+        assert_eq!(shown("second\n", 40), "second");
         // Another width runs the program again too.
         std::fs::write(&file, "third\n").unwrap();
-        assert_eq!(shown(&mut previewer, "second\n", 60), "third");
+        assert_eq!(shown("second\n", 60), "third");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_interface_does_not_wait_for_a_slow_program() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("a.md"), "slow\n").unwrap();
+        // The shell gets the path of the note as `$0`.
+        let command = "sh -c 'sleep 1; cat \"$0\"'";
+        let mut previewer = Previewer::new(Some(command.to_string()));
+        let root = vault.path();
+
+        // The first look returns at once, without lines, so the interface
+        // shows its built-in preview while the program runs.
+        let started = Instant::now();
+        assert!(previewer.lines(root, "a.md", "slow\n", 40).is_none());
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(previewer.busy());
+        assert!(!previewer.poll());
+        let lines = settled(&mut previewer, root, "a.md", "slow\n", 40).unwrap();
+        assert_eq!(joined(&lines), "slow");
+
+        // At a new width, the preview at the old width shows until the
+        // program ends.
+        let started = Instant::now();
+        let lines = previewer.lines(root, "a.md", "slow\n", 60).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(joined(&lines), "slow");
+        assert!(previewer.busy());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_has_a_limit_of_entries_and_of_bytes() {
+        let vault = tempfile::tempdir().unwrap();
+        for name in ["a.md", "b.md", "c.md"] {
+            std::fs::write(vault.path().join(name), "0123456789\n").unwrap();
+        }
+        let root = vault.path();
+        let note = "0123456789\n";
+        // Returns true if the preview of a note is in the cache: a look at
+        // it then starts no run.
+        let cached = |previewer: &mut Previewer, path: &str| {
+            let hit = previewer.lines(root, path, note, 40).is_some() && !previewer.busy();
+            settled(previewer, root, path, note, 40);
+            hit
+        };
+
+        // Two entries: the third note pushes out the oldest one.
+        let mut previewer = Previewer::with_cache(Some("cat".to_string()), 2, CACHE_BYTES);
+        for path in ["a.md", "b.md", "c.md"] {
+            settled(&mut previewer, root, path, note, 40);
+        }
+        assert!(cached(&mut previewer, "c.md"));
+        assert!(cached(&mut previewer, "b.md"));
+        assert!(!cached(&mut previewer, "a.md"));
+
+        // Room for the bytes of one preview: each new note pushes out the
+        // last one. The newest preview always stays.
+        let mut previewer = Previewer::with_cache(Some("cat".to_string()), 64, 15);
+        settled(&mut previewer, root, "a.md", note, 40);
+        settled(&mut previewer, root, "b.md", note, 40);
+        assert!(cached(&mut previewer, "b.md"));
+        assert!(!cached(&mut previewer, "a.md"));
+        assert!(previewer.bytes <= 15);
     }
 
     #[cfg(unix)]
@@ -320,9 +555,14 @@ mod tests {
         let mut previewer = Previewer::new(Some("sh -c 'sleep 30'".to_string()));
         previewer.limit = Duration::from_millis(100);
         let started = Instant::now();
-        let lines = previewer
-            .lines(Path::new("/vault"), "notes/a.md", "one\ntwo", 40)
-            .unwrap();
+        let lines = settled(
+            &mut previewer,
+            Path::new("/vault"),
+            "notes/a.md",
+            "one\ntwo",
+            40,
+        )
+        .unwrap();
         // The interface gets its answer soon after the limit, and not after
         // the 30 seconds of the program.
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -343,9 +583,14 @@ mod tests {
         // if the interface reads the output while it waits.
         let command = "sh -c 'head -c 300000 /dev/zero | tr \"\\0\" a'";
         let mut previewer = Previewer::new(Some(command.to_string()));
-        let lines = previewer
-            .lines(Path::new("/vault"), "notes/a.md", "text", 40)
-            .unwrap();
+        let lines = settled(
+            &mut previewer,
+            Path::new("/vault"),
+            "notes/a.md",
+            "text",
+            40,
+        )
+        .unwrap();
         let length: usize = lines.iter().map(|line| line.to_string().len()).sum();
         assert_eq!(length, 300_000);
     }

@@ -18,6 +18,9 @@ dirs = "7"
 # The command reads the clock in the local time zone, so it needs the default
 # features of jiff. cairn-core itself does not.
 jiff = "1"
+# The cache of the previews of notes from the preview program, with a limit.
+# ratatui already brings this crate.
+lru = "0.18"
 # The file watcher of the full-screen interface.
 notify = "9"
 # The full-screen interface. ratatui brings crossterm, which reads the keys

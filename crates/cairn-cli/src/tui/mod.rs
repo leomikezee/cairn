@@ -50,6 +50,12 @@ use self::watch::Watch;
 /// files, the clock, and the pomodoro timer, and draws the screen again if
 /// one of them changed.
 const TICK: Duration = Duration::from_millis(500);
+/// The longest wait for an event while the program for the preview of a
+/// note runs, so that its lines show soon after it ends.
+const PREVIEW_WAIT: Duration = Duration::from_millis(50);
+/// The most events that the interface handles before it draws the screen
+/// again. A long stream of events still shows on the screen as it comes.
+const MAX_BATCH: usize = 256;
 /// The number of rows that one step of the mouse wheel moves the selection.
 const WHEEL_ROWS: isize = 3;
 /// The message when a person asks for the editor and no editor is set.
@@ -170,13 +176,15 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             timer = now_timer;
             dirty = true;
         }
+        // The program for the preview of a note runs in another thread.
+        // When it ends, the screen shows its lines, or the drawing starts a
+        // run for the note that is selected now.
+        if previewer.poll() {
+            dirty = true;
+        }
 
         let size = terminal.size()?;
         let screen = Rect::new(0, 0, size.width, size.height);
-        // A screen below the smallest size shows only a message. A key that
-        // changes something would act on rows that the person cannot see,
-        // so only the keys that quit work, and the mouse does nothing.
-        let too_small = view::too_small(screen);
         // A narrow screen shows only the list, so no other pane can have
         // the focus.
         app.set_narrow(view::narrow(screen));
@@ -186,8 +194,9 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             let areas = Areas::for_app(screen, app);
             // If the config file names a program for the preview of a
             // note, the preview is what the program prints for the
-            // selected note. The program runs only when the note or the
-            // width changes.
+            // selected note. The program runs in another thread, only when
+            // the note or the width changes, and the built-in preview shows
+            // until it ends.
             let external = match (app.preview_note(), areas.preview) {
                 (Some(note), Some(pane)) => {
                     previewer.lines(ctx.storage.root(), &note.path, &note.text, pane.width)
@@ -200,63 +209,98 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
             dirty = false;
         }
         // Wait for an event. After a TICK without one, the loop checks
-        // the files, the clock, and the timer again.
-        if !event::poll(TICK)? {
+        // the files, the clock, and the timer again. While the preview
+        // program runs, the loop looks for its end more often.
+        let wait = if previewer.busy() { PREVIEW_WAIT } else { TICK };
+        if !event::poll(wait)? {
             continue;
         }
         // Every event can change the screen, also a resize of the
-        // terminal, which the match below ignores.
+        // terminal, which `on_event` ignores.
         dirty = true;
-        match event::read()? {
-            // A terminal can report the release of a key too. Act only on
-            // the press.
-            Event::Key(key) if key.kind == KeyEventKind::Press && too_small => {
-                if keys::quits(app, key) {
-                    app.quit = true;
-                }
+        // Handle every event that already waits, and then draw once. The
+        // mouse wheel and a drag send many events, faster than the screen
+        // can be drawn for each one. Without this, the events would wait in
+        // a queue, and the keys after them would come late. A click ends
+        // the batch, so that the events after it find the screen that the
+        // click made.
+        for _ in 0..MAX_BATCH {
+            let event = event::read()?;
+            let click = matches!(event, Event::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Down(_)));
+            on_event(event, app, ctx, terminal, list_state.offset())?;
+            if click || app.quit || !event::poll(Duration::ZERO)? {
+                break;
             }
-            Event::Mouse(_) | Event::Paste(_) if too_small => {}
-            Event::Paste(text) => paste(app, &text),
-            // A click closes the help screen, as a key does.
-            Event::Mouse(mouse) if app.help_open() => {
-                if matches!(mouse.kind, MouseEventKind::Down(_)) {
-                    app.set_help(false);
-                }
+        }
+    }
+    Ok(())
+}
+
+/// Does what one event of the terminal asks for. `drawn_offset` is the
+/// first row of the list on the screen that was drawn last.
+fn on_event(
+    event: Event,
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    terminal: &mut DefaultTerminal,
+    drawn_offset: usize,
+) -> CliResult<()> {
+    let size = terminal.size()?;
+    let screen = Rect::new(0, 0, size.width, size.height);
+    // A screen below the smallest size shows only a message. A key that
+    // changes something would act on rows that the person cannot see, so
+    // only the keys that quit work, and the mouse does nothing.
+    let too_small = view::too_small(screen);
+    // In a batch of events, the wheel can have scrolled the list since the
+    // last drawing. The list shows that row first at the next drawing.
+    let offset = app.list_scroll().unwrap_or(drawn_offset);
+    match event {
+        // A terminal can report the release of a key too. Act only on the
+        // press.
+        Event::Key(key) if key.kind == KeyEventKind::Press && too_small => {
+            if keys::quits(app, key) {
+                app.quit = true;
             }
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
+        }
+        Event::Mouse(_) | Event::Paste(_) if too_small => {}
+        Event::Paste(text) => paste(app, &text),
+        // A click closes the help screen, as a key does.
+        Event::Mouse(mouse) if app.help_open() => {
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                app.set_help(false);
+            }
+        }
+        Event::Key(key) if key.kind == KeyEventKind::Press => {
+            let result = on_key(key, app, ctx, terminal);
+            report(app, result);
+        }
+        Event::Mouse(mouse) => {
+            let areas = Areas::for_app(screen, app);
+            // A click on a key of the bottom rows does what the key does.
+            // The click works while the input line or a question is open
+            // too.
+            let key = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                .then(|| view::key_at(app, &areas, mouse.column, mouse.row))
+                .flatten();
+            if let Some(code) = key {
+                let key = KeyEvent::new(code, KeyModifiers::NONE);
                 let result = on_key(key, app, ctx, terminal);
                 report(app, result);
-            }
-            Event::Mouse(mouse) => {
-                let size = terminal.size()?;
-                let screen = Rect::new(0, 0, size.width, size.height);
-                let areas = Areas::for_app(screen, app);
-                // A click on a key of the bottom rows does what the key
-                // does. The click works while the input line or a question
-                // is open too.
-                let key = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
-                    .then(|| view::key_at(app, &areas, mouse.column, mouse.row))
-                    .flatten();
-                if let Some(code) = key {
-                    let key = KeyEvent::new(code, KeyModifiers::NONE);
-                    let result = on_key(key, app, ctx, terminal);
-                    report(app, result);
-                } else if matches!(app.mode(), Mode::Normal) {
-                    // The other uses of the mouse do nothing while the
-                    // input line or a question is open. When the button
-                    // goes up after a drag of a task, the task moves to the
-                    // row under the mouse.
-                    if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
-                        if let Some((from, to)) = app.end_row_drag() {
-                            let result = app.move_row(&mut ctx.storage, from, to);
-                            report(app, result);
-                        }
+            } else if matches!(app.mode(), Mode::Normal) {
+                // The other uses of the mouse do nothing while the input
+                // line or a question is open. When the button goes up after
+                // a drag of a task, the task moves to the row under the
+                // mouse.
+                if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
+                    if let Some((from, to)) = app.end_row_drag() {
+                        let result = app.move_row(&mut ctx.storage, from, to);
+                        report(app, result);
                     }
-                    on_mouse(mouse, &areas, list_state.offset(), app);
                 }
+                on_mouse(mouse, &areas, offset, app);
             }
-            _ => {}
         }
+        _ => {}
     }
     Ok(())
 }
@@ -636,8 +680,10 @@ fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &
     let (column, row) = (mouse.column, mouse.row);
     if areas.in_preview(column, row) {
         // The preview scrolls only if it has more rows than its pane. It
-        // has a scrollbar in that case.
-        if view::preview_overflow(app, areas) > 0 {
+        // has a scrollbar in that case. The last drawing counted the rows.
+        // Counting them again here would wrap every line of the note for
+        // each step of the wheel.
+        if app.preview_limit() > 0 {
             app.scroll_preview(step * WHEEL_ROWS);
         }
     } else if !areas.in_list(column, row) || app.grid_day().is_some() {
@@ -958,11 +1004,13 @@ mod tests {
         assert_eq!(app.preview_scroll(), 0);
 
         // The short note fits in the pane. It has no scrollbar, and the
-        // wheel does nothing.
+        // wheel does nothing. The drawing of the screen sets its limit, as
+        // the event loop does before each batch of events.
         app.set_focus(Focus::List);
         app.move_by(1);
         let areas = Areas::for_app(screen, &app);
         assert_eq!(view::preview_overflow(&app, &areas), 0);
+        app.set_preview_limit(view::preview_overflow(&app, &areas));
         on_mouse(mouse(down, column, row), &areas, 0, &mut app);
         assert_eq!(app.preview_scroll(), 0);
     }
