@@ -515,6 +515,7 @@ The review shows the tasks that the next actions hide.
 | `r` | Reads the vault again. The interface also does this by itself. |
 | Esc | Removes the filter. Quits if no filter is set. It does the same in every pane. |
 | `q` | Quits |
+| Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |
 
 ### The folders of the Notes tab
 

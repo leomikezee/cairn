@@ -168,13 +168,23 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
 /// A key that the table does not have in this state has the default of the
 /// mode. The input line takes the key as text, the question before a delete
 /// takes it as a no, and the tab ignores it.
+///
+/// Ctrl+C quits in every mode. Another key with Ctrl or Alt is not in the
+/// table, so it goes only to the input line, for its shell keys.
 fn on_key(
     key: KeyEvent,
     app: &mut App,
     ctx: &mut Ctx<'_>,
     terminal: &mut DefaultTerminal,
 ) -> CliResult<()> {
-    if let Some(action) = keys::action_for(app, key.code) {
+    if keys::is_quit_chord(key) {
+        app.quit = true;
+        return Ok(());
+    }
+    let action = keys::is_plain(key)
+        .then(|| keys::action_for(app, key.code))
+        .flatten();
+    if let Some(action) = action {
         return apply(action, app, ctx, terminal);
     }
     if matches!(app.mode(), Mode::ConfirmDelete(..) | Mode::MoveTo(..)) {

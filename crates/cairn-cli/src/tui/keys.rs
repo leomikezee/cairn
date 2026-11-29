@@ -7,13 +7,17 @@
 //! A key therefore cannot act in one way and show in another.
 
 use cairn_core::ListKind;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::state::{AgendaView, App, Focus, Mode, Prompt, RowKind, Tab};
 
 /// The character between the two keys of one entry of the bottom rows, as
 /// in `t/T`.
 const KEY_SEPARATOR: char = '/';
+/// The letter that quits the interface with Ctrl, in every mode, as in other
+/// terminal programs. The terminal is in raw mode, so Ctrl+C is a key and
+/// not a signal.
+const QUIT_CHORD: char = 'c';
 /// The number of days that `j` and `k` move the selected day in a grid of
 /// days.
 const DAYS_IN_WEEK: i64 = 7;
@@ -673,6 +677,23 @@ pub fn action_for(app: &App, code: KeyCode) -> Option<Action> {
         .map(|key| key.action)
 }
 
+/// Returns true for Ctrl+C, which quits in every mode.
+pub fn is_quit_chord(key: KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(QUIT_CHORD)
+}
+
+/// Returns true if the table can act on a key. The table has only plain
+/// keys and Shift, so Ctrl+X does not complete a task and Alt+D does not
+/// delete one.
+///
+/// Ctrl and Alt together are AltGr on some keyboards, which types
+/// characters such as `[` and `/`. That key is a plain key.
+pub fn is_plain(key: KeyEvent) -> bool {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    control == alt
+}
+
 /// One key of an entry of the bottom rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HintKey {
@@ -769,6 +790,24 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use cairn_core::{Date, MemoryStorage};
+
+    #[test]
+    fn only_plain_keys_and_shift_reach_the_table() {
+        let with = |code, modifiers| KeyEvent::new(code, modifiers);
+        let control = KeyModifiers::CONTROL;
+        let alt = KeyModifiers::ALT;
+        assert!(is_plain(with(KeyCode::Char('x'), KeyModifiers::NONE)));
+        assert!(is_plain(with(KeyCode::Char('X'), KeyModifiers::SHIFT)));
+        assert!(is_plain(with(KeyCode::BackTab, KeyModifiers::SHIFT)));
+        assert!(!is_plain(with(KeyCode::Char('x'), control)));
+        assert!(!is_plain(with(KeyCode::Char('d'), alt)));
+        // AltGr types a character, so it is a plain key.
+        assert!(is_plain(with(KeyCode::Char('['), control | alt)));
+
+        assert!(is_quit_chord(with(KeyCode::Char('c'), control)));
+        assert!(!is_quit_chord(with(KeyCode::Char('c'), KeyModifiers::NONE)));
+        assert!(!is_quit_chord(with(KeyCode::Char('x'), control)));
+    }
 
     fn app() -> App {
         let storage = MemoryStorage::with_files(&[
