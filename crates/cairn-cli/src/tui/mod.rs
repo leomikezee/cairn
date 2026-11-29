@@ -45,8 +45,9 @@ use self::state::{App, Focus, Mode};
 use self::view::Areas;
 use self::watch::Watch;
 
-/// The longest time without a new drawing of the screen. The pomodoro timer
-/// in the status line counts down at this pace.
+/// The longest wait for an event. After it, the interface checks the
+/// files, the clock, and the pomodoro timer, and draws the screen again if
+/// one of them changed.
 const TICK: Duration = Duration::from_millis(500);
 /// The number of rows that one step of the mouse wheel moves the selection.
 const WHEEL_ROWS: isize = 3;
@@ -104,6 +105,11 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
     let mut watch = Watch::start(ctx.storage.root());
     let mut previewer = Previewer::new(ctx.preview_command.clone());
     let mut messages = MessageTimer::new(Instant::now());
+    // The screen is drawn again only when something on it can have
+    // changed: after an event, after a change of the files, or when the
+    // date, the timer, or the message changes. The first pass draws it.
+    let mut dirty = true;
+    let mut timer: Option<String> = None;
     while !app.quit {
         // Read the files that another program changed. While the input
         // line or a question is open, the change waits, so that the task
@@ -113,16 +119,32 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
                 let pending = watch.take();
                 let result = app.reload_changed(&ctx.storage, pending.lists, pending.notes);
                 report(app, result);
+                dirty = true;
             }
         }
-        // The interface stays open, so it reads the clock for each drawing.
+        // The interface stays open, so it reads the clock at each tick.
         // The date can change, and the timer needs the current time.
         if let Some(clock) = Clock::read() {
             ctx.set_clock(clock);
-            app.set_today(clock.today);
+            if app.today() != clock.today {
+                app.set_today(clock.today);
+                dirty = true;
+            }
         }
-        // The preview of a note scrolls only as far as its last row, and
-        // that depends on the size of its pane.
+        // An old message goes away at most one TICK late.
+        let had_message = !app.message.is_empty();
+        messages.tick(app, Instant::now());
+        if had_message && app.message.is_empty() {
+            dirty = true;
+        }
+        // The line of the timer changes as it counts down, and when
+        // another program starts or stops the timer.
+        let now_timer = pomo::summary(&ctx.state_dir, ctx.now);
+        if now_timer != timer {
+            timer = now_timer;
+            dirty = true;
+        }
+
         let size = terminal.size()?;
         let screen = Rect::new(0, 0, size.width, size.height);
         // A screen below the smallest size shows only a message. A key that
@@ -132,28 +154,33 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ctx: &mut Ctx<'_>) 
         // A narrow screen shows only the list, so no other pane can have
         // the focus.
         app.set_narrow(view::narrow(screen));
-        let areas = Areas::for_app(screen, app);
-        // If the config file names a program for the preview of a note,
-        // the preview is what the program prints for the selected note.
-        // The program runs only when the note or the width changes.
-        let external = match (app.preview_note(), areas.preview) {
-            (Some(note), Some(pane)) => {
-                previewer.lines(ctx.storage.root(), &note.path, &note.text, pane.width)
-            }
-            _ => None,
-        };
-        app.set_external_preview(external);
-        app.set_preview_limit(view::preview_overflow(app, &areas));
-        // The tick draws the screen again at least each TICK, so an old
-        // message goes away at most one TICK late.
-        messages.tick(app, Instant::now());
-        let timer = pomo::summary(&ctx.state_dir, ctx.now);
-        terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
-        // Wait for an event, and draw again after a tick so that the timer
-        // counts down.
+        if dirty {
+            // The preview of a note scrolls only as far as its last row,
+            // and that depends on the size of its pane.
+            let areas = Areas::for_app(screen, app);
+            // If the config file names a program for the preview of a
+            // note, the preview is what the program prints for the
+            // selected note. The program runs only when the note or the
+            // width changes.
+            let external = match (app.preview_note(), areas.preview) {
+                (Some(note), Some(pane)) => {
+                    previewer.lines(ctx.storage.root(), &note.path, &note.text, pane.width)
+                }
+                _ => None,
+            };
+            app.set_external_preview(external);
+            app.set_preview_limit(view::preview_overflow(app, &areas));
+            terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
+            dirty = false;
+        }
+        // Wait for an event. After a TICK without one, the loop checks
+        // the files, the clock, and the timer again.
         if !event::poll(TICK)? {
             continue;
         }
+        // Every event can change the screen, also a resize of the
+        // terminal, which the match below ignores.
+        dirty = true;
         match event::read()? {
             // A terminal can report the release of a key too. Act only on
             // the press.
