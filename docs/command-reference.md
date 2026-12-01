@@ -21,6 +21,9 @@ platform. On Linux, the path is `~/.config/cairn/config.toml`.
 ```toml
 vault = "/home/you/vault"
 
+[calendar]
+ganzhi = false
+
 [tags]
 due = ["due"]
 rec = ["rec"]
@@ -640,10 +643,48 @@ the border, the grid shows the contents of the day:
   not fit.
 
 The year grid draws a border around each month, with the name of the month
-in the top border. The border of the month of the selected day stands out.
+(its month pillar in the 干支 calendar) in the top border. The border of
+the month of the selected day stands out.
 The grid shows up to 4 months in a row, and a month is 30 columns wide. If
 the 12 months do not fit, the grid scrolls to the month of the selected
 day.
+
+### The 干支 calendar
+
+Set `ganzhi = true` in the `[calendar]` table of the config file to show
+the 干支 calendar in the Agenda tab. The default is `false`.
+
+```toml
+[calendar]
+ganzhi = true
+```
+
+With the 干支 calendar:
+
+- The month view shows one 干支 month. A 干支 month runs from the day of
+  a 节 to the day before the next 节. The 12 节 are 立春, 惊蛰, 清明,
+  立夏, 芒种, 小暑, 立秋, 白露, 寒露, 立冬, 大雪, and 小寒. The title
+  names the year pillar and the month pillar, such as `丙午年 己亥月`,
+  and the Gregorian dates.
+- The year view shows the 12 干支 months of one 干支 year. A 干支 year
+  starts at 立春 and ends on the day before the next 立春. The border of
+  each month names its month pillar, and the frame names the year pillar.
+- The day view, the week view, and the schedule show the day pillar. The
+  details pane of a day shows all three pillars and the lunar date, such
+  as `Friday 27 November 2026 (today) · 丙午年 己亥月 乙巳日 · 农历十月十九`.
+- The month grid shows the day pillar after the number of the day, such
+  as `27 乙巳`. The year grid keeps the number and the mark, because 12
+  month blocks need the width.
+- `[` and `]` go one 干支 month in the month view and one 干支 year in
+  the year view. The selected day keeps its place in the month. A day that
+  the new month does not have becomes its last day.
+- The solar terms use China Standard Time, as the 干支 calendar usually
+  does. A day changes at midnight.
+- The 干支 calendar covers the 干支 years 1583 through 3000. For another
+  date, the Agenda tab shows the Gregorian calendar.
+
+The calculation uses the `tyme4rs` crate, which is based on the Shou Xing
+astronomical calendar (寿星天文历).
 
 While the bottom row asks for text, Enter accepts the text and Esc cancels.
 The arrow keys, Home, End, Backspace, and Delete edit the text.
@@ -681,6 +722,9 @@ The `[tui]` table of the config file has these settings.
 | `mouse` | The interface reads the mouse | `true` |
 | `color` | The interface uses colors | `true` |
 | `preview_command` | The command that prints the preview of a note. See [the preview of a note](#the-preview-of-a-note). | Empty, for the built-in preview |
+
+The `[calendar]` table has the `ganzhi` setting. See
+[the 干支 calendar](#the-干支-calendar).
 
 ### The colors
 

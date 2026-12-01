@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use cairn_core::agenda::day_summaries;
+use cairn_core::ganzhi::GanZhi;
 
 use super::rows::{pomodoro_count, session_count, task_count};
 use super::*;
-use crate::tui::calendar::long_date;
+use crate::tui::calendar::{self, long_date};
 
 /// The number of days after today that the schedule of the Agenda tab
 /// shows.
@@ -122,15 +123,58 @@ impl App {
         }
     }
 
+    /// Returns true if the Agenda tab shows the 干支 calendar.
+    pub fn ganzhi(&self) -> bool {
+        self.ganzhi
+    }
+
+    /// Turns the 干支 calendar on or off. The rows of the day view and the
+    /// week view name the 干支 of each day.
+    pub fn set_ganzhi(&mut self, on: bool) {
+        self.ganzhi = on;
+        self.refresh();
+    }
+
+    /// Returns the 干支 of a day, if the calendar is on and the day is in
+    /// the years of the 干支 calendar.
+    pub(crate) fn ganzhi_of(&self, day: Date) -> Option<GanZhi> {
+        if self.ganzhi {
+            GanZhi::of(day)
+        } else {
+            None
+        }
+    }
+
     /// Moves the selected day by the unit of the view: a day in the day
     /// view, a week in the week view, a month in the month view, and a year
-    /// in the year view.
+    /// in the year view. With the 干支 calendar, a month is a 干支 month
+    /// and a year is a 干支 year.
     pub fn move_period(&mut self, steps: i64) {
         match self.agenda_view() {
             Some(AgendaView::Day) => self.move_day(steps),
             Some(AgendaView::Week) => self.move_day(steps.saturating_mul(DAYS_IN_WEEK)),
-            Some(AgendaView::Month) => self.move_month(steps),
-            Some(AgendaView::Year) => self.move_month(steps.saturating_mul(MONTHS_IN_YEAR)),
+            Some(AgendaView::Month) => {
+                if self.ganzhi {
+                    match calendar::move_month(self.day, steps) {
+                        Some(day) => self.select_day(day),
+                        // A date outside the 干支 years moves by a
+                        // Gregorian month.
+                        None => self.move_month(steps),
+                    }
+                } else {
+                    self.move_month(steps);
+                }
+            }
+            Some(AgendaView::Year) => {
+                if self.ganzhi {
+                    match calendar::move_year(self.day, steps) {
+                        Some(day) => self.select_day(day),
+                        None => self.move_month(steps.saturating_mul(MONTHS_IN_YEAR)),
+                    }
+                } else {
+                    self.move_month(steps.saturating_mul(MONTHS_IN_YEAR));
+                }
+            }
             Some(AgendaView::Schedule) | None => {}
         }
     }
@@ -168,10 +212,15 @@ impl App {
     }
 
     /// Returns the title of a day, such as
-    /// `Friday 27 November 2026 (today)`.
+    /// `Friday 27 November 2026 (today)`. With the 干支 calendar, the title
+    /// also names the three pillars and the lunar date.
     pub(super) fn day_title(&self, day: Date) -> String {
         let relative = relative_day(self.today.days_until(day));
-        format!("{} ({relative})", long_date(day))
+        let mut title = format!("{} ({relative})", long_date(day));
+        if let Some(ganzhi) = self.ganzhi_of(day) {
+            title.push_str(&format!(" · {ganzhi} · {}", ganzhi.lunar.label()));
+        }
+        title
     }
 
     /// Returns the rows of the day view: the title of the day, the tasks
@@ -293,13 +342,19 @@ impl App {
         self.vault
             .agenda(self.today, until)
             .into_iter()
-            .map(|(date, entry)| Row {
-                text: format!(
-                    "{date}  {}  {}",
-                    relative_day(self.today.days_until(date)),
-                    entry.task.body()
-                ),
-                kind: RowKind::Task(*entry.list, entry.index),
+            .map(|(date, entry)| {
+                let ganzhi = self
+                    .ganzhi_of(date)
+                    .map(|ganzhi| format!(" {}", ganzhi.day_label()))
+                    .unwrap_or_default();
+                Row {
+                    text: format!(
+                        "{date}{ganzhi}  {}  {}",
+                        relative_day(self.today.days_until(date)),
+                        entry.task.body()
+                    ),
+                    kind: RowKind::Task(*entry.list, entry.index),
+                }
             })
             .collect()
     }

@@ -240,6 +240,16 @@ impl Pomo {
     }
 }
 
+/// The settings of the calendar in the full-screen interface. A setting
+/// that the config file leaves out takes its default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Calendar {
+    /// True if the Agenda tab shows the 干支 calendar in place of the
+    /// Gregorian month and year. The default is false.
+    pub ganzhi: bool,
+}
+
 /// The settings of the full-screen interface. A setting that the config
 /// file leaves out takes its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +293,9 @@ impl Default for Tui {
 pub struct Config {
     /// The default vault folder.
     pub vault: Option<PathBuf>,
+    /// The settings of the calendar.
+    #[serde(default)]
+    pub calendar: Calendar,
     /// The settings of the full-screen interface.
     #[serde(default)]
     pub tui: Tui,
@@ -317,6 +330,11 @@ impl Config {
     /// Returns true if the full-screen interface reads the mouse.
     pub fn mouse(&self) -> bool {
         self.tui.mouse
+    }
+
+    /// Returns true if the calendar shows the 干支 calendar.
+    pub fn ganzhi(&self) -> bool {
+        self.calendar.ganzhi
     }
 
     /// Returns the command that prints the preview of a note in the
@@ -524,6 +542,8 @@ mod tests {
         assert!(text.starts_with("vault = \"/home/you/vault\"\n"), "{text}");
         // The written file shows every setting of every view.
         for part in [
+            "[calendar]",
+            "ganzhi = false",
             "[tags]",
             "due = [\"due\"]",
             "rec = [\"rec\"]",
@@ -676,6 +696,20 @@ mod tests {
         assert!(Config::parse("[tui]\n").unwrap().mouse());
         assert!(Config::parse("[tui]\nmouse = true\n").unwrap().mouse());
         assert!(!Config::parse("[tui]\nmouse = false\n").unwrap().mouse());
+    }
+
+    #[test]
+    fn the_ganzhi_calendar_is_off_unless_the_config_turns_it_on() {
+        assert!(!Config::parse("").unwrap().ganzhi());
+        assert!(!Config::parse("[calendar]\n").unwrap().ganzhi());
+        assert!(!Config::parse("[calendar]\nganzhi = false\n")
+            .unwrap()
+            .ganzhi());
+        assert!(Config::parse("[calendar]\nganzhi = true\n")
+            .unwrap()
+            .ganzhi());
+        // The calendar table has only the setting that Cairn knows.
+        assert!(Config::parse("[calendar]\nlunar = true\n").is_err());
     }
 
     #[test]

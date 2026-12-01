@@ -68,6 +68,9 @@ pri = ["pri"]
 note = ["note"]
 defer = ["t"]
 
+[calendar]
+ganzhi = false
+
 [next]
 hide_contexts = ["waiting", "someday"]
 hide_tags = ["t"]
@@ -91,6 +94,9 @@ hide_tags = []
   not hide a task. `hide_tags` of a view does.
 - The rest of this skill writes the default keys: `due:`, `rec:`, `pri:`,
   `note:`, and `t:`.
+- `[calendar] ganzhi = true` turns on the 干支 calendar in the terminal
+  Agenda tab. It changes only the display there. It does not change the
+  vault or the output of a command.
 
 ## Hidden tasks
 

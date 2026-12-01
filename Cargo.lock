@@ -196,6 +196,7 @@ dependencies = [
  "serde_yaml_ng",
  "tempfile",
  "thiserror 2.0.21",
+ "tyme4rs",
 ]
 
 [[package]]
@@ -1971,6 +1972,16 @@ dependencies = [
  "ratatui",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "tyme4rs"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a32c38e8ea6464a418f6c89dad69f2fdb505173c2f015e3d7d44a2122ea2191"
+dependencies = [
+ "lazy_static",
+ "regex",
 ]
 
 [[package]]

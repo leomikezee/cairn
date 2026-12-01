@@ -17,13 +17,15 @@ use ratatui::Frame;
 
 use std::collections::BTreeMap;
 
+use cairn_core::ganzhi::GanZhi;
 use cairn_core::storage::SEPARATOR;
 use cairn_core::Date;
 
 use crate::app::task_ref;
 
 use super::calendar::{
-    Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER, WEEKDAY_LABELS,
+    self as calendar, Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER,
+    WEEKDAY_LABELS,
 };
 use super::keys::{help, hints, Hint};
 use super::state::{AgendaView, App, Bar, Divider, Focus, Mode, Splits, Tab};
@@ -31,9 +33,6 @@ use super::theme::Theme;
 
 /// The details pane appears from this width of the terminal.
 const WIDE: u16 = 80;
-/// The text in the small month grid at a place without a day. It has the
-/// width of a day.
-const EMPTY_CELL: &str = "    ";
 /// The space after a day of the small month grid.
 const CELL_GAP: &str = " ";
 /// The text before the names of the weekdays of the large month grid. The
@@ -385,24 +384,40 @@ impl Areas {
     /// Returns the day of a grid of days at a place of the screen. The
     /// grid starts at the top left corner of the list, and it has the size
     /// that the drawing gives it. `selected` is the selected day, which
-    /// tells the month or the year that the grid shows.
-    pub fn day_at(&self, column: u16, row: u16, view: AgendaView, selected: Date) -> Option<Date> {
+    /// tells the month or the year that the grid shows. `ganzhi` is true
+    /// when the calendar follows the 干支 months and years.
+    pub fn day_at(
+        &self,
+        column: u16,
+        row: u16,
+        view: AgendaView,
+        selected: Date,
+        ganzhi: bool,
+    ) -> Option<Date> {
         if !contains(self.list, column, row) {
             return None;
         }
         let (across, down) = (column - self.list.x, row - self.list.y);
         match view {
             AgendaView::Month => {
-                let month = Month::of(selected)?;
-                let grid = Grid::fit(self.list.width, self.list.height, month.weeks().len());
+                let month = calendar::month(ganzhi, selected)?;
+                let grid = if month.is_ganzhi() {
+                    Grid::fit_ganzhi(self.list.width, self.list.height, month.weeks().len())
+                } else {
+                    Grid::fit(self.list.width, self.list.height, month.weeks().len())
+                };
                 // A place at the right of the grid is no day.
                 if across >= grid.width() {
                     return None;
                 }
                 month.date_at(across, down, grid)
             }
-            AgendaView::Year => YearGrid::fit(self.list.width, self.list.height, selected.month())
-                .date_at(selected.year(), across, down),
+            AgendaView::Year => {
+                let year = calendar::year(ganzhi, selected)?;
+                let layout =
+                    YearGrid::fit(self.list.width, self.list.height, year.selected_number());
+                year.date_at(layout, across, down)
+            }
             _ => None,
         }
     }
@@ -994,7 +1009,7 @@ fn draw_calendar(
     below: Option<Vec<Line<'static>>>,
 ) {
     let theme = app.theme();
-    let Some(month) = Month::of(day) else {
+    let Some(month) = calendar::month(app.ganzhi(), day) else {
         return;
     };
     let days = month.days();
@@ -1003,10 +1018,21 @@ fn draw_calendar(
         _ => BTreeMap::new(),
     };
     let weeks = month.weeks();
-    let grid = Grid::fit(area.width, area.height, weeks.len());
+    let grid = if month.is_ganzhi() {
+        Grid::fit_ganzhi(area.width, area.height, weeks.len())
+    } else {
+        Grid::fit(area.width, area.height, weeks.len())
+    };
     if grid.is_compact() {
-        let mut lines = vec![Line::styled(month.title(), Theme::bold())];
-        lines.extend(month_lines(app, day, &month, &items));
+        let mut lines = vec![Line::styled(month.title().to_string(), Theme::bold())];
+        lines.extend(month_lines(
+            app,
+            day,
+            &month,
+            &items,
+            grid.cell_width,
+            month.is_ganzhi(),
+        ));
         if let Some(below) = below {
             lines.push(Line::default());
             lines.extend(below);
@@ -1015,7 +1041,10 @@ fn draw_calendar(
         return;
     }
 
-    frame.render_widget(Paragraph::new(month.title()).style(Theme::bold()), area);
+    frame.render_widget(
+        Paragraph::new(month.title().to_string()).style(Theme::bold()),
+        area,
+    );
     let label_row = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
     let labels = weekday_line(theme, usize::from(grid.cell_width), WEEKDAY_INDENT);
     frame.render_widget(Paragraph::new(labels), area.intersection(label_row));
@@ -1054,7 +1083,11 @@ fn draw_calendar(
         if date == day {
             number_style = number_style.add_modifier(Modifier::REVERSED);
         }
-        let number = Span::styled(format!(" {} ", date.day()), number_style);
+        let label = match (month.is_ganzhi(), GanZhi::of(date)) {
+            (true, Some(ganzhi)) => format!(" {} {} ", date.day(), ganzhi.day),
+            _ => format!(" {} ", date.day()),
+        };
+        let number = Span::styled(label, number_style);
         let border = Block::bordered()
             .title(Line::from(number))
             .border_style(theme.border(date == day))
@@ -1107,14 +1140,16 @@ fn month_lines(
     day: Date,
     month: &Month,
     items: &BTreeMap<Date, Vec<String>>,
+    cell_width: u16,
+    show_ganzhi: bool,
 ) -> Vec<Line<'static>> {
-    let cell_width = usize::from(Grid::COMPACT.cell_width);
+    let cell_width = usize::from(cell_width);
     let mut lines = vec![weekday_line(app.theme(), cell_width, "")];
     for week in month.weeks() {
         let mut spans = Vec::new();
         for cell in week {
             let Some(date) = cell else {
-                spans.push(Span::raw(EMPTY_CELL));
+                spans.push(Span::raw(" ".repeat(cell_width)));
                 continue;
             };
             let mut style = Style::new();
@@ -1131,7 +1166,14 @@ fn month_lines(
                 NO_MARK
             };
             spans.push(Span::raw(mark));
-            spans.push(Span::raw(CELL_GAP));
+            if show_ganzhi {
+                match GanZhi::of(date) {
+                    Some(ganzhi) => spans.push(Span::styled(ganzhi.day.to_string(), style)),
+                    None => spans.push(Span::raw("    ")),
+                }
+            } else {
+                spans.push(Span::raw(CELL_GAP));
+            }
         }
         lines.push(Line::from(spans));
     }
@@ -1144,16 +1186,16 @@ fn month_lines(
 /// the screen do not show.
 fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
     let theme = app.theme();
-    let year = day.year();
-    let (Some(first), Some(last)) = (Date::new(year, 1, 1), Date::new(year, 12, 31)) else {
+    let Some(year) = calendar::year(app.ganzhi(), day) else {
+        return;
+    };
+    let (Some(first), Some(last)) = (year.first(), year.last()) else {
         return;
     };
     let items = app.month_items(first, last);
-    let layout = YearGrid::fit(area.width, area.height, day.month());
-    for number in 1..=12 {
-        let Some(month) = Date::new(year, number, 1).and_then(Month::of) else {
-            continue;
-        };
+    let layout = YearGrid::fit(area.width, area.height, year.selected_number());
+    for (index, month) in year.months().iter().enumerate() {
+        let number = u32::try_from(index + 1).unwrap_or(1);
         let Some((across, down)) = layout.origin(number) else {
             continue;
         };
@@ -1164,9 +1206,9 @@ fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
             MONTH_HEIGHT,
         );
         let place = area.intersection(place);
-        let selected = number == day.month();
+        let selected = index == year.selected_index();
         let border = Block::bordered()
-            .title(format!(" {} ", month.title()))
+            .title(format!(" {} ", month.short_title()))
             .title_style(if selected {
                 Theme::bold()
             } else {
@@ -1175,7 +1217,7 @@ fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
             .border_style(theme.border(selected));
         let inside = border.inner(place);
         frame.render_widget(border, place);
-        let lines = month_lines(app, day, &month, &items);
+        let lines = month_lines(app, day, month, &items, Grid::COMPACT.cell_width, false);
         frame.render_widget(Paragraph::new(lines), inside);
     }
 }
@@ -1197,7 +1239,10 @@ fn list_title(app: &App) -> String {
     if app.browser() {
         return format!(" {}{SEPARATOR} ", app.folder());
     }
-    if app.grid_day().is_some() {
+    if let Some(day) = app.grid_day() {
+        if let Some(ganzhi) = app.ganzhi_of(day) {
+            return format!(" {} · {} ", app.tab().title(), ganzhi.year_label());
+        }
         return format!(" {} ", app.tab().title());
     }
     let count = app.rows().iter().filter(|row| !row.kind.is_text()).count();
@@ -1996,12 +2041,102 @@ mod tests {
         assert_eq!(areas.view_at(60, 2), None);
         assert_eq!(areas.view_at(1, 3), None);
         let month = AgendaView::Month;
-        assert_eq!(areas.day_at(1 + 16, 9, month, today), Some(today));
-        assert_eq!(areas.day_at(1 + 28, 9, month, today), None);
-        assert_eq!(areas.day_at(1 + 16, 2, month, today), None);
+        assert_eq!(areas.day_at(1 + 16, 9, month, today, false), Some(today));
+        assert_eq!(areas.day_at(1 + 28, 9, month, today, false), None);
+        assert_eq!(areas.day_at(1 + 16, 2, month, today, false), None);
         // Another tab has no bar.
         app.set_tab(Tab::Next);
         assert_eq!(Areas::for_app(screen(120, 20), &app).views, None);
+    }
+
+    #[test]
+    fn the_agenda_tab_draws_the_ganzhi_month_grid() {
+        let storage = MemoryStorage::with_files(&[(
+            "todo.txt",
+            "Call Bob due:2026-11-27\nPay rent due:2026-12-10\n",
+        )]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.set_tab(Tab::Agenda);
+        app.set_ganzhi(true);
+        app.set_view(AgendaView::Month);
+        let text = drawn_at(&app, 120, 20);
+        for part in [
+            "Agenda · 丙午年",
+            "丙午年 己亥月 · 2026-11-07 – 2026-12-06",
+            "Fri",
+            " 7 乙酉",
+            "27•乙巳",
+            "Friday 27 November 2026 (today) · 丙午年",
+        ] {
+            assert!(text.contains(part), "{part:?} is missing from:\n{text}");
+        }
+        // The day pillar sits in the day, and the details pane has the
+        // whole title with the lunar date.
+        assert_eq!(
+            app.detail()[0],
+            "Friday 27 November 2026 (today) · 丙午年 己亥月 乙巳日 · 农历十月十九"
+        );
+
+        // A day of the grid is found by the place that the 干支 grid gives
+        // it. The month starts on Saturday 2026-11-07, so the 27th is in
+        // the fourth week of the grid, on Friday.
+        let areas = Areas::for_app(screen(120, 20), &app);
+        assert_eq!(
+            areas.day_at(
+                areas.list.x + 4 * calendar::GANZHI_CELL_WIDTH,
+                areas.list.y + 2 + 3,
+                AgendaView::Month,
+                today,
+                true
+            ),
+            Some(today)
+        );
+        // The Gregorian grid is narrower, so that place is outside it.
+        assert_eq!(
+            areas.day_at(
+                areas.list.x + 4 * calendar::GANZHI_CELL_WIDTH,
+                areas.list.y + 2 + 3,
+                AgendaView::Month,
+                today,
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_year_view_draws_the_ganzhi_months() {
+        let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob due:2026-11-27\n")]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.set_tab(Tab::Agenda);
+        app.set_ganzhi(true);
+        app.set_view(AgendaView::Year);
+        let text = drawn_at(&app, 200, 50);
+        for part in [
+            "Agenda · 丙午年",
+            " 庚寅月 ",
+            " 己亥月 ",
+            " 辛丑月 ",
+            "Friday 27 November 2026 (today) · 丙午年",
+        ] {
+            assert!(text.contains(part), "{part:?} is missing from:\n{text}");
+        }
+
+        // The 10th 干支 month starts at column 30 of the year grid, and
+        // its first day is 2026-11-07. The 27th is in the fourth week.
+        let areas = Areas::for_app(screen(200, 50), &app);
+        assert_eq!(
+            areas.day_at(
+                areas.list.x + 30 + 1 + 4 * 4,
+                areas.list.y + 18 + 1 + 4,
+                AgendaView::Year,
+                today,
+                true
+            ),
+            Some(today)
+        );
     }
 
     #[test]
@@ -2037,16 +2172,16 @@ mod tests {
         assert_eq!((areas.list.x, areas.list.y), (1, 3));
         let year = AgendaView::Year;
         assert_eq!(
-            areas.day_at(1 + 60 + 1 + 16, 3 + 18 + 1 + 1 + 4, year, today),
+            areas.day_at(1 + 60 + 1 + 16, 3 + 18 + 1 + 1 + 4, year, today, false),
             Some(today)
         );
         // The first of January 2026 is a Thursday.
         assert_eq!(
-            areas.day_at(1 + 1 + 12, 3 + 1 + 1, year, today),
+            areas.day_at(1 + 1 + 12, 3 + 1 + 1, year, today, false),
             Date::new(2026, 1, 1)
         );
         // The border of a month is no day.
-        assert_eq!(areas.day_at(1, 3 + 2, year, today), None);
+        assert_eq!(areas.day_at(1, 3 + 2, year, today, false), None);
     }
 
     #[test]
@@ -2092,17 +2227,23 @@ mod tests {
         assert!(!grid.is_compact());
         let (left, top) = (1 + 4 * 14, 3 + 2 + 4 * grid.cell_height);
         let below = top + grid.cell_height - 1;
-        assert_eq!(areas.day_at(left + 1, top + 1, month, today), Some(today));
-        assert_eq!(areas.day_at(left + 13, below, month, today), Some(today));
         assert_eq!(
-            areas.day_at(left + 14, top + 1, month, today),
+            areas.day_at(left + 1, top + 1, month, today, false),
+            Some(today)
+        );
+        assert_eq!(
+            areas.day_at(left + 13, below, month, today, false),
+            Some(today)
+        );
+        assert_eq!(
+            areas.day_at(left + 14, top + 1, month, today, false),
             Date::new(2026, 11, 28)
         );
         assert_eq!(
-            areas.day_at(left + 1, top - 1, month, today),
+            areas.day_at(left + 1, top - 1, month, today, false),
             Date::new(2026, 11, 20)
         );
-        assert_eq!(areas.day_at(1 + 7 * 14, top + 1, month, today), None);
+        assert_eq!(areas.day_at(1 + 7 * 14, top + 1, month, today, false), None);
         // The boxes of the days share their borders, so the corner between
         // four days is one character.
         assert!(text.contains("┼"), "{text}");

@@ -10,6 +10,7 @@
 //!   order of its lines.
 //! - [`recur`]: repeating tasks.
 //! - [`date`]: the `YYYY-MM-DD` dates that the todo.txt format uses.
+//! - [`ganzhi`]: the 干支 calendar, the solar terms, and the lunar date.
 //! - [`vault`]: the todo lists of a vault and the operations on them.
 //! - [`query`]: the task filter that all front ends share.
 //! - [`review`]: the lists of a weekly review.
@@ -21,6 +22,7 @@
 pub mod agenda;
 pub mod date;
 pub mod error;
+pub mod ganzhi;
 pub mod note;
 pub mod pomodoro;
 pub mod query;
@@ -33,6 +35,7 @@ pub mod vault;
 
 pub use date::Date;
 pub use error::{Error, Result};
+pub use ganzhi::{GanZhi, GanZhiMonth, GanZhiYear, LunarDate, StemBranch};
 pub use note::{Link, NewNote, Note, NoteIndex, Related};
 pub use query::{Filter, Show};
 pub use review::{Review, Section, SectionKind};

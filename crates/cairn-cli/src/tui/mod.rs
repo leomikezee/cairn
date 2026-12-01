@@ -80,6 +80,7 @@ const PASTE_NEEDS_INPUT: &str = "paste into the input line, for example after a 
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut app = App::load(&ctx.storage, ctx.rules.clone(), ctx.today)?;
     app.set_theme(ctx.theme);
+    app.set_ganzhi(ctx.ganzhi);
     let mut terminal = ratatui::init();
     release_modes_on_panic(ctx.mouse);
     if let Err(error) = enter_modes(ctx.mouse) {
@@ -638,7 +639,7 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
                 .zip(app.agenda_view())
                 .and_then(|(day, view)| {
                     areas
-                        .day_at(column, row, view, day)
+                        .day_at(column, row, view, day, app.ganzhi())
                         .map(|clicked| (clicked, day))
                 });
             if let Some(tab) = areas.tab_at(column, row) {

@@ -70,6 +70,7 @@ fn run(cli: Cli) -> CliResult<()> {
                 lengths: config.lengths(),
                 on_finish: config.on_finish(),
                 mouse: config.mouse(),
+                ganzhi: config.ganzhi(),
                 theme: config.theme(no_color()),
                 preview_command: config.preview_command(),
                 out: &mut out,

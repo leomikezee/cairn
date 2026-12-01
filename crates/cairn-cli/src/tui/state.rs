@@ -261,6 +261,8 @@ pub struct App {
     view: AgendaView,
     /// The selected day of the views of the Agenda tab.
     day: Date,
+    /// True if the Agenda tab shows the 干支 calendar.
+    ganzhi: bool,
     /// The pomodoro log, for the day view, the week view, and the grids of
     /// days.
     sessions: Vec<Session>,
@@ -328,6 +330,7 @@ impl App {
             folder: browse::HOME.to_string(),
             view: AgendaView::Schedule,
             day: today,
+            ganzhi: false,
             sessions: read_log(storage)?,
             theme: Theme::default(),
             focus: Focus::List,
@@ -1965,6 +1968,46 @@ mod tests {
         app.reload_changed(&storage, false, true).unwrap();
         assert_eq!(app.folder, "notes/projects");
         assert_eq!(texts(&app), vec!["plan  Plan"]);
+    }
+
+    #[test]
+    fn the_ganzhi_calendar_moves_by_ganzhi_months_and_years() {
+        let mut app = app();
+        app.set_tab(Tab::Agenda);
+        app.set_ganzhi(true);
+        app.set_view(AgendaView::Month);
+        assert_eq!(app.grid_day(), Some(today()));
+        assert_eq!(
+            app.detail()[0],
+            "Friday 27 November 2026 (today) · 丙午年 己亥月 乙巳日 · 农历十月十九"
+        );
+
+        // The 10th 干支 month starts on 2026-11-07. The 27th is 20 days
+        // after its first day. The next month starts on 2026-12-07, so the
+        // same place in it is 2026-12-27.
+        app.move_period(1);
+        assert_eq!(app.grid_day(), Some(Date::new(2026, 12, 27).unwrap()));
+        app.move_period(-1);
+        assert_eq!(app.grid_day(), Some(today()));
+
+        // A step in the year view moves to the same month and the same
+        // place in the next 干支 year.
+        app.set_view(AgendaView::Year);
+        app.move_period(1);
+        assert_eq!(app.grid_day(), Some(Date::new(2027, 11, 27).unwrap()));
+        assert_eq!(
+            app.detail()[0],
+            "Saturday 27 November 2027 (in 365 days) · 丁未年 辛亥月 庚戌日 · 农历十月三十"
+        );
+        // A date outside the 干支 years still moves by a Gregorian month
+        // and year.
+        app.select_day(Date::new(1582, 1, 15).unwrap());
+        app.set_view(AgendaView::Month);
+        app.move_period(1);
+        assert_eq!(app.grid_day(), Some(Date::new(1582, 2, 15).unwrap()));
+        app.set_view(AgendaView::Year);
+        app.move_period(1);
+        assert_eq!(app.grid_day(), Some(Date::new(1583, 2, 15).unwrap()));
     }
 
     #[test]

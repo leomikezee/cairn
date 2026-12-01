@@ -100,6 +100,7 @@ Cairn uses an existing, well-maintained crate where one fits:
 | Need | Crate |
 |---|---|
 | Dates | `jiff` |
+| 干支 calendar and solar terms | `tyme4rs` |
 | Markdown and wikilinks | `pulldown-cmark` |
 | Front matter | `serde_yaml_ng` |
 | Error types | `thiserror` |

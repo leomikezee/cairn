@@ -40,6 +40,9 @@ pub struct Ctx<'a> {
     /// True if the full-screen interface reads the mouse, from the `[tui]`
     /// table of the config file.
     pub mouse: bool,
+    /// True if the calendar of the full-screen interface shows 干支, from
+    /// the `[calendar]` table of the config file.
+    pub ganzhi: bool,
     /// The colors and the styles of the full-screen interface, from the
     /// `[tui]` table of the config file and the environment.
     pub theme: Theme,
@@ -261,6 +264,7 @@ pub mod testing {
             lengths: Lengths::default(),
             on_finish: None,
             mouse: false,
+            ganzhi: false,
             theme: Theme::default(),
             preview_command: None,
             out: &mut out,
