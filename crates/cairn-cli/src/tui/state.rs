@@ -11,7 +11,7 @@
 //! - [`notes`] has the folders, the preview, and the details of a note.
 //! - [`rows`] has the rows and the functions that build them.
 
-use cairn_core::pomodoro::{read_log, Session};
+use cairn_core::pomodoro::{self, read_log, Session};
 use cairn_core::storage::SEPARATOR;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
@@ -1048,11 +1048,12 @@ impl App {
         }
     }
 
-    /// Returns the text of the selected task for the pomodoro timer: the
-    /// body, without the priority and the dates at the start of the line.
+    /// Returns the text of the selected task for the pomodoro timer, as
+    /// [`pomodoro::task_text`] makes it for every front end.
     pub fn current_task_text(&self) -> Option<String> {
         let (kind, index) = self.current_task()?;
-        self.task_text(&kind, index)
+        let task = self.vault.list(&kind).file().get(index)?;
+        Some(pomodoro::task_text(task))
     }
 
     /// Returns the text of a task without its markers, such as the

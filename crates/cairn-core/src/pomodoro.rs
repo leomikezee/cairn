@@ -14,6 +14,7 @@
 use crate::date::Date;
 use crate::error::{Error, Result};
 use crate::storage::Storage;
+use crate::task::Task;
 
 /// The file in the vault root that holds the log of work sessions.
 pub const LOG_FILE: &str = "pomodoro.txt";
@@ -372,6 +373,64 @@ pub fn sessions_on(sessions: &[Session], date: Date) -> usize {
         .count()
 }
 
+/// Returns the session that goes to the log before a new phase starts.
+///
+/// - Without a stored timer, nothing goes to the log.
+/// - A timer that still runs blocks a new phase, so the call returns
+///   [`Error::TimerRuns`].
+/// - A phase that ran to its end goes to the log, so a person who starts
+///   the next phase without a stop does not lose the session.
+///
+/// The caller removes the stored timer after it logged the session.
+pub fn settle(stored: Option<&Timer>, now: i64) -> Result<Option<Session>> {
+    match stored {
+        None => Ok(None),
+        Some(timer) if !timer.is_finished(now) => {
+            Err(Error::TimerRuns(timer.phase, timer.remaining(now)))
+        }
+        Some(timer) => Ok(Some(timer.session())),
+    }
+}
+
+/// What a stop of the timer does with the phase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    /// The phase ran to its end, and its session goes to the log.
+    Finished(Session),
+    /// The person stopped the phase before its end. The log does not get
+    /// it. The values are the phase and the seconds that passed.
+    Early(Phase, i64),
+}
+
+impl Timer {
+    /// Returns what a stop at the time `now` does. The caller logs a
+    /// finished session and removes the stored timer.
+    pub fn stop(&self, now: i64) -> Stopped {
+        if self.is_finished(now) {
+            Stopped::Finished(self.session())
+        } else {
+            Stopped::Early(self.phase, self.elapsed(now))
+        }
+    }
+}
+
+/// Returns the phase of a break that starts on the date `today`. With
+/// `long`, the break is long. Otherwise the work sessions of the day in the
+/// log choose a short break or a long break.
+pub fn next_break(lengths: &Lengths, sessions: &[Session], today: Date, long: bool) -> Phase {
+    if long {
+        Phase::LongBreak
+    } else {
+        lengths.next_break(sessions_on(sessions, today))
+    }
+}
+
+/// Returns the text of a task for a timer and for the log: the body,
+/// without the priority and the dates at the start of the line.
+pub fn task_text(task: &Task) -> String {
+    task.body().trim().to_string()
+}
+
 /// Returns a number of seconds as `MM:SS`. A negative number gives the same
 /// text as the positive number.
 pub fn format_clock(seconds: i64) -> String {
@@ -390,6 +449,69 @@ mod tests {
 
     /// 2026-11-27 10:30 in a time zone, as seconds after 1970.
     const START: i64 = 1_795_775_400;
+
+    #[test]
+    fn a_running_timer_blocks_a_new_phase_and_a_finished_one_goes_to_the_log() {
+        let local = LocalTime {
+            date: Date::new(2026, 11, 27).unwrap(),
+            hour: 10,
+            minute: 30,
+        };
+        let timer = Timer::start(Phase::Work, 25, START, local, Some("Order tiles")).unwrap();
+        let minute = 60;
+        assert_eq!(settle(None, START), Ok(None));
+        let running = Error::TimerRuns(Phase::Work, 24 * minute);
+        assert_eq!(settle(Some(&timer), START + minute), Err(running.clone()));
+        assert_eq!(
+            running.to_string(),
+            "a work timer runs, with 24:00 left. Stop it first."
+        );
+        assert_eq!(
+            settle(Some(&timer), START + 25 * minute),
+            Ok(Some(timer.session()))
+        );
+        // A stop before the end leaves the log as it is.
+        assert_eq!(
+            timer.stop(START + minute),
+            Stopped::Early(Phase::Work, minute)
+        );
+        assert_eq!(
+            timer.stop(START + 25 * minute),
+            Stopped::Finished(timer.session())
+        );
+    }
+
+    #[test]
+    fn a_break_is_long_after_the_work_sessions_of_the_day() {
+        let lengths = Lengths::default();
+        let today = Date::new(2026, 11, 27).unwrap();
+        let work = |minute| Session {
+            phase: Phase::Work,
+            start: LocalTime {
+                date: today,
+                hour: 9,
+                minute,
+            },
+            minutes: 25,
+            task: String::new(),
+        };
+        let sessions: Vec<Session> = (0..4).map(work).collect();
+        assert_eq!(
+            next_break(&lengths, &sessions[..3], today, false),
+            Phase::ShortBreak
+        );
+        assert_eq!(
+            next_break(&lengths, &sessions, today, false),
+            Phase::LongBreak
+        );
+        assert_eq!(next_break(&lengths, &[], today, true), Phase::LongBreak);
+    }
+
+    #[test]
+    fn the_text_of_a_task_for_a_timer_has_no_priority_and_no_dates() {
+        let task = Task::parse("(A) 2026-11-27 Order tiles +kitchen ");
+        assert_eq!(task_text(&task), "Order tiles +kitchen");
+    }
 
     fn local(hour: u32, minute: u32) -> LocalTime {
         LocalTime {

@@ -1,3 +1,4 @@
+use crate::pomodoro::{format_clock, Phase};
 use crate::vault::TaskRef;
 
 /// The errors that `cairn-core` returns.
@@ -44,6 +45,10 @@ pub enum Error {
          word +{0} to the task."
     )]
     NoList(String),
+    /// A timer runs, so a new phase cannot start. The values are the phase
+    /// and the seconds that remain.
+    #[error("a {} timer runs, with {} left. Stop it first.", .0.name(), format_clock(*.1))]
+    TimerRuns(Phase, i64),
     /// The value is not a task reference in the form `LIST:LINE`.
     #[error("{0:?} is not a task. Write LIST:LINE, such as todo:3. The line number starts at 1.")]
     BadTaskRef(String),

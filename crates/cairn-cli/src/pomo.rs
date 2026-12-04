@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use cairn_core::pomodoro::{
-    append_session, format_clock, read_log, sessions_on, LocalTime, Phase, Session, Timer,
+    self, append_session, format_clock, read_log, LocalTime, Phase, Session, Stopped, Timer,
 };
 use cairn_core::{CheckedRef, DirStorage, Storage, Vault};
 
@@ -75,12 +75,8 @@ pub fn start_work(
 /// person what happened.
 pub fn start_break(ctx: &mut Ctx<'_>, long: bool, minutes: Option<u32>) -> CliResult<Vec<String>> {
     let mut lines = settle(ctx)?;
-    let phase = if long {
-        Phase::LongBreak
-    } else {
-        let done = sessions_on(&read_log(&ctx.storage)?, ctx.today);
-        ctx.lengths.next_break(done)
-    };
+    let sessions = read_log(&ctx.storage)?;
+    let phase = pomodoro::next_break(&ctx.lengths, &sessions, ctx.today, long);
     let minutes = minutes.unwrap_or(ctx.lengths.minutes(phase));
     lines.push(start(ctx, phase, minutes, None)?);
     Ok(lines)
@@ -154,37 +150,30 @@ fn clear(ctx: &Ctx<'_>) -> CliResult<()> {
     Ok(())
 }
 
-/// Removes the stored timer before a new timer starts. A timer that still
-/// runs is an error. A phase that is over goes to the log, so a person who
-/// starts the next phase without `stop` does not lose the session. Returns
-/// the line about the logged session, if there is one.
+/// Removes the stored timer before a new timer starts. [`settle`] of
+/// `cairn-core` has the rules: a timer that still runs is an error, and a
+/// phase that is over goes to the log. Returns the line about the logged
+/// session, if there is one.
 fn settle(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
-    let Some(timer) = load(ctx)? else {
+    let timer = load(ctx)?;
+    let Some(session) = pomodoro::settle(timer.as_ref(), ctx.now)? else {
         return Ok(Vec::new());
     };
-    if !timer.is_finished(ctx.now) {
-        return fail(format!(
-            "a {} timer runs, with {} left. Run `cairn pomo stop` first.",
-            timer.phase.name(),
-            format_clock(timer.remaining(ctx.now))
-        ));
-    }
-    let line = record(ctx, &timer)?;
+    let line = record(ctx, &session)?;
     clear(ctx)?;
     Ok(vec![line])
 }
 
-/// Adds the session of a timer that is over to the log, and returns the
-/// line for the person. A break goes to the log too, so the log shows the
-/// whole time of the pomodoro cycle.
+/// Adds a finished session to the log, and returns the line for the
+/// person. A break goes to the log too, so the log shows the whole time of
+/// the pomodoro cycle.
 ///
 /// The session goes to the vault that the timer started in, also when this
 /// command runs with another vault.
-fn record(ctx: &mut Ctx<'_>, timer: &Timer) -> CliResult<String> {
-    let session = timer.session();
+fn record(ctx: &mut Ctx<'_>, session: &Session) -> CliResult<String> {
     match timer_vault(&ctx.state_dir)? {
         Some(vault) if vault != canonical(ctx.storage.root()) => {
-            append_session(&mut DirStorage::new(&vault), &session)?;
+            append_session(&mut DirStorage::new(&vault), session)?;
             Ok(format!(
                 "logged  {}  (in {})",
                 session.to_line(),
@@ -192,7 +181,7 @@ fn record(ctx: &mut Ctx<'_>, timer: &Timer) -> CliResult<String> {
             ))
         }
         _ => {
-            append_session(&mut ctx.storage, &session)?;
+            append_session(&mut ctx.storage, session)?;
             Ok(format!("logged  {}", session.to_line()))
         }
     }
@@ -204,7 +193,7 @@ fn task_text(ctx: &Ctx<'_>, reference: CheckedRef) -> CliResult<String> {
     let vault = Vault::load(&ctx.storage)?;
     let reference = vault.check(&reference)?;
     match vault.list(&reference.list).file().get(reference.index) {
-        Some(task) if !task.is_blank() => Ok(task.body().trim().to_string()),
+        Some(task) if !task.is_blank() => Ok(pomodoro::task_text(task)),
         _ => Err(cairn_core::Error::NoTask(reference).into()),
     }
 }
@@ -264,15 +253,13 @@ pub fn stop(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
     let Some(timer) = load(ctx)? else {
         return Ok(vec![NO_TIMER.to_string()]);
     };
-    let line = if timer.is_finished(ctx.now) {
-        record(ctx, &timer)?
-    } else {
-        // A phase that a person stops early is not in the log.
-        format!(
+    let line = match timer.stop(ctx.now) {
+        Stopped::Finished(session) => record(ctx, &session)?,
+        Stopped::Early(phase, elapsed) => format!(
             "stopped the {} timer after {}. The log does not get a session.",
-            timer.phase.name(),
-            format_clock(timer.elapsed(ctx.now))
-        )
+            phase.name(),
+            format_clock(elapsed)
+        ),
     };
     clear(ctx)?;
     Ok(vec![line])
