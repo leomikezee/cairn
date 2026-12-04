@@ -124,18 +124,8 @@ pub enum TaskCommand {
         /// Words such as @home, +kitchen, or tiles
         query: Vec<String>,
     },
-    /// Complete tasks
-    Done {
-        /// Tasks in the form LIST:LINE, such as todo:3
-        #[arg(required = true, value_name = "TASK")]
-        tasks: Vec<TaskRef>,
-    },
-    /// Reopen a completed task
-    Reopen {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
-    },
-    /// Move a task to another list
+    /// Move a task to another list. A move to done completes the task, and a
+    /// move out of done reopens it.
     Move {
         /// The task in the form LIST:LINE
         task: TaskRef,

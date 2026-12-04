@@ -173,14 +173,14 @@ pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
 }
 
 /// Returns the list for a new task: `inbox` or `todo`. The archive takes
-/// only completed tasks, and `cairn task archive` moves them there. The
-/// command-line grammar calls this function for the `--list` option of the
-/// commands that add tasks.
+/// only completed tasks, and `cairn task move` completes a task that it
+/// moves there. The command-line grammar calls this function for the
+/// `--list` option of the commands that add tasks.
 pub fn parse_open_list(name: &str) -> CliResult<ListKind> {
     match name.parse::<ListKind>()? {
         ListKind::Done => fail(format!(
             "a new task goes to {INBOX_NAME} or {TODO_NAME}, not to {DONE_NAME}. \
-             `cairn task archive` moves the completed tasks to {DONE_NAME}."
+             `cairn task move TASK {DONE_NAME}` completes a task."
         )),
         kind => Ok(kind),
     }
@@ -302,8 +302,8 @@ mod tests {
         for arguments in [
             vec!["task", "list", "-l", "kitchen"],
             vec!["task", "move", "todo:1", "kitchen"],
-            vec!["task", "done", "todo"],
-            vec!["task", "done", "todo:0"],
+            vec!["task", "move", "todo", "done"],
+            vec!["task", "move", "todo:0", "done"],
             vec!["task", "rm", "kitchen:1"],
             vec!["task", "edit", "todo:0"],
             vec!["pomo", "start", "todo:x"],

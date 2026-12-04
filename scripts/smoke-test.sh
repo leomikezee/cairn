@@ -259,14 +259,26 @@ has "review has a section for a hidden context" "$out" "@waiting: 0"
 has "review has a section for a hidden tag" "$out" "t: 1"
 
 echo
-echo "== done, repeat, and archive =="
-out="$("$cairn" task done todo:1)"
-has "done completes the task" "$out" "done  todo:1  x "
+echo "== complete, repeat, reopen, and archive =="
+out="$("$cairn" task move todo:1 done)"
+has "a move to done completes the task" "$out" "done:1  x "
 "$cairn" task add -l todo Water plants due:2026-01-01 rec:1w >/dev/null
-out="$("$cairn" task done todo:4)"
-has "done adds the next task of a repeating task" "$out" "next  todo:5"
+out="$("$cairn" task move todo:3 done)"
+has "a move to done adds the next task of a repeating task" "$out" "next  todo:3  "
+# The creation date of the next task is today, so check only its text.
+next_line="$(grep '^next' <<<"$out")"
+has "the next task has the text of the task" "$next_line" "Water plants due:"
+lacks "the next task is open" "$next_line" "x 20"
+out="$("$cairn" task move done:1 todo)"
+has "a move out of done reopens the task" "$out" "todo:4  "
+lacks "the reopened task has no completion mark" "$out" "x 20"
+lines "done.txt has the completed task" "$(cat "$vault/done.txt")" 1
+
+# A task that a person completes in an editor stays in todo.txt until
+# archive moves it.
+printf 'x 2026-01-02 Paid the bill\n' >>"$vault/todo.txt"
 out="$("$cairn" task archive)"
-has "archive moves the completed tasks" "$out" "archived 2 completed tasks"
+has "archive moves the task completed by hand" "$out" "archived 1 completed tasks"
 lines "done.txt has the completed tasks" "$(cat "$vault/done.txt")" 2
 has "todo.txt keeps the next repeating task" "$(cat "$vault/todo.txt")" "Water plants"
 lacks "todo.txt has no completed task" "$(cat "$vault/todo.txt")" "x 20"

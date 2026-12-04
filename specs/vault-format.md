@@ -97,10 +97,21 @@ The order of lines in a todo list belongs to you.
 - A line changes position only when you move the line.
 - A new task goes to the end of its list. On request, Cairn puts the new
   task at the top.
-- When you complete a task, or add or remove a word, Cairn changes the
-  line in place.
-- When you archive, Cairn moves each completed task to the end of
-  `done.txt`.
+- When you add or remove a word, Cairn changes the line in place.
+- A task that moves goes to the end of its new list. On request, Cairn
+  puts it at the top.
+- `done.txt` holds completed tasks. When you complete a task, or move an
+  open task to `done.txt`, Cairn completes the task and moves its line to
+  `done.txt`. The next task of a repeating task takes the place of the
+  line.
+- When you reopen a task of `done.txt`, or move a completed task out of
+  `done.txt`, Cairn reopens the task and moves its line out of `done.txt`.
+  A reopened task goes to the todo list.
+- A move between `inbox.txt` and `todo.txt` does not complete or reopen a
+  task.
+- A task that a person or another program completed stays on its line.
+  When you archive, Cairn moves each completed task of `inbox.txt` and
+  `todo.txt` to the end of `done.txt`.
 
 ## Pomodoro log
 

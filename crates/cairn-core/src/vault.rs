@@ -204,6 +204,17 @@ pub struct Entry<'a> {
     pub task: &'a Task,
 }
 
+/// Where a task is after [`Vault::move_to`] or [`Vault::complete`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moved {
+    /// The index of the task in the list that it moved to.
+    pub index: usize,
+    /// The index of the next task of a repeating task that was completed.
+    /// The next task is in the list that the completed task left, on the
+    /// line of the completed task.
+    pub next: Option<usize>,
+}
+
 /// The position in a list for a task that the caller adds or moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
@@ -479,38 +490,23 @@ impl Vault {
         Ok(index)
     }
 
-    /// Completes a task. For a repeating task, adds the next task on the
-    /// line after the completed task, and returns the index of the next
-    /// task. The completed task keeps its position until [`Vault::archive`]
-    /// moves it to the archive.
-    pub fn complete(
-        &mut self,
-        kind: &ListKind,
-        index: usize,
-        today: Date,
-    ) -> Result<Option<usize>> {
-        let keys = self.rules.tags.clone();
-        let list = self.list_mut(kind);
-        let task = task_mut(list, index)?;
-        if task.is_completed() {
+    /// Completes a task and moves it to the end of the archive, as
+    /// [`Vault::move_to`] does. For a repeating task, the next task takes
+    /// the line of the completed task. Returns an error for a completed
+    /// task. [`Vault::archive`] moves the tasks that a person or another
+    /// program completed in place.
+    pub fn complete(&mut self, kind: &ListKind, index: usize, today: Date) -> Result<Moved> {
+        if task_mut(self.list_mut(kind), index)?.is_completed() {
             return Err(Error::AlreadyCompleted);
         }
-        // Build the next task from the open task. A completed task keeps its
-        // priority only in the priority tag, and the settings can turn that
-        // tag off.
-        let next = next_occurrence(task, today, &keys);
-        task.complete(today, &keys);
-        let next_index = next.map(|next| {
-            list.file.insert(index + 1, next);
-            index + 1
-        });
-        list.dirty = true;
-        Ok(next_index)
+        self.move_to(kind, index, &ListKind::Done, Position::Bottom, today)
     }
 
-    /// Reopens a completed task. Returns an error for an open task, as
-    /// [`Vault::complete`] does for a completed task.
-    pub fn uncomplete(&mut self, kind: &ListKind, index: usize) -> Result<()> {
+    /// Reopens a completed task and returns where the task is. A task in the
+    /// archive moves to the end of the todo list, as [`Vault::move_to`]
+    /// does. A task in another list stays on its line. Returns an error for
+    /// an open task, as [`Vault::complete`] does for a completed task.
+    pub fn uncomplete(&mut self, kind: &ListKind, index: usize) -> Result<TaskRef> {
         let keys = self.rules.tags.clone();
         let list = self.list_mut(kind);
         let task = task_mut(list, index)?;
@@ -519,7 +515,15 @@ impl Vault {
         }
         task.uncomplete(&keys);
         list.dirty = true;
-        Ok(())
+        if *kind != ListKind::Done {
+            return Ok(TaskRef { list: *kind, index });
+        }
+        let to = ListKind::Todo;
+        let placed = self.relocate(kind, index, &to, Position::Bottom)?;
+        Ok(TaskRef {
+            list: to,
+            index: placed,
+        })
     }
 
     /// Applies `edit` to a task. Keeps the change only if `edit` succeeds.
@@ -570,18 +574,60 @@ impl Vault {
     }
 
     /// Moves a task to another list. To process the inbox, a front end
-    /// moves each capture to the todo list. Returns the index of the task
-    /// in its new list.
+    /// moves each capture to the todo list.
+    ///
+    /// The archive holds completed tasks, so a move into it or out of it
+    /// changes the completion mark:
+    ///
+    /// - An open task that moves to the archive is completed on the date
+    ///   `today`. For a repeating task, the next task takes the line of the
+    ///   completed task in the list that it leaves.
+    /// - A completed task that leaves the archive is open again.
+    /// - A move between the inbox and the todo list keeps the mark.
     pub fn move_to(
         &mut self,
         from: &ListKind,
         index: usize,
         to: &ListKind,
         position: Position,
-    ) -> Result<usize> {
+        today: Date,
+    ) -> Result<Moved> {
         if from == to {
             return Err(Error::SameList);
         }
+        let keys = self.rules.tags.clone();
+        let task = task_mut(self.list_mut(from), index)?;
+        let mut next = None;
+        if *to == ListKind::Done && !task.is_completed() {
+            // Build the next task from the open task. A completed task keeps
+            // its priority only in the priority tag, and the settings can
+            // turn that tag off.
+            next = next_occurrence(task, today, &keys);
+            task.complete(today, &keys);
+        } else if *from == ListKind::Done && task.is_completed() {
+            task.uncomplete(&keys);
+        }
+        let placed = self.relocate(from, index, to, position)?;
+        let next = next.map(|next| {
+            let list = self.list_mut(from);
+            list.file.insert(index, next);
+            index
+        });
+        Ok(Moved {
+            index: placed,
+            next,
+        })
+    }
+
+    /// Moves a line to another list without a change to the line. Returns
+    /// the index of the line in its new list.
+    fn relocate(
+        &mut self,
+        from: &ListKind,
+        index: usize,
+        to: &ListKind,
+        position: Position,
+    ) -> Result<usize> {
         let task = self.remove(from, index)?;
         let list = self.list_mut(to);
         let placed = place(&mut list.file, task, position);
@@ -823,9 +869,10 @@ mod tests {
             ]
         );
         // An index counts blank lines, so a caller can pass the index to an
-        // operation that changes the task.
+        // operation that changes the task. The completed task left the
+        // todo list.
         assert_eq!(today[0].index, 0);
-        assert_eq!(today[1].index, 4);
+        assert_eq!(today[1].index, 3);
 
         let later = vault.next_actions(d("2026-12-15"));
         assert!(bodies(&later).contains(&"Renew passport t:2026-12-15 due:2027-01-10".to_string()));
@@ -869,7 +916,7 @@ mod tests {
         let next_task = |rules: Rules| {
             let mut vault = Vault::load(&storage).unwrap().with_rules(rules);
             vault.complete(&ListKind::Todo, 0, d("2026-04-10")).unwrap();
-            vault.list(&ListKind::Todo).file().tasks()[1].to_string()
+            vault.list(&ListKind::Todo).file().tasks()[0].to_string()
         };
 
         // The default defer tag is `t`. The settings of a view do not
@@ -1115,7 +1162,13 @@ mod tests {
         };
         let mut vault = Vault::load(&storage).unwrap();
         vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
+            .move_to(
+                &ListKind::Inbox,
+                0,
+                &ListKind::Todo,
+                Position::Bottom,
+                d("2026-11-27"),
+            )
             .unwrap();
         assert!(vault.save(&mut storage).is_err());
         assert_eq!(
@@ -1142,8 +1195,15 @@ mod tests {
         ]);
         let mut vault = Vault::load(&storage).unwrap();
         storage.write("todo.txt", "Call Bob\nBuy milk\n").unwrap();
+        let today = d("2026-11-27");
         vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
+            .move_to(
+                &ListKind::Inbox,
+                0,
+                &ListKind::Todo,
+                Position::Bottom,
+                today,
+            )
             .unwrap();
         assert_eq!(
             vault.save(&mut storage),
@@ -1162,7 +1222,13 @@ mod tests {
         let mut vault = Vault::load(&storage).unwrap();
         storage.write("done.txt", "x 2026-11-26 Old\n").unwrap();
         vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
+            .move_to(
+                &ListKind::Inbox,
+                0,
+                &ListKind::Todo,
+                Position::Bottom,
+                today,
+            )
             .unwrap();
         assert_eq!(vault.save(&mut storage), Ok(2));
         assert_eq!(
@@ -1191,27 +1257,90 @@ mod tests {
     }
 
     #[test]
-    fn completing_a_repeating_task_leaves_the_next_one_after_it() {
+    fn completing_moves_the_task_to_the_archive_and_leaves_the_next_one_in_its_place() {
         let mut storage = MemoryStorage::with_files(&[(
             "todo.txt",
             "first\n(A) Water plants due:2026-11-27 rec:1w\nlast\n",
         )]);
         let mut vault = Vault::load(&storage).unwrap();
-        // The call returns the index of the next task. A task that does not
-        // repeat has no next task.
+        let today = d("2026-11-27");
+        // The call returns the line of the task in the archive, and the line
+        // of the next task. A task that does not repeat has no next task.
         assert_eq!(
-            vault.complete(&ListKind::Todo, 1, d("2026-11-27")),
-            Ok(Some(2))
+            vault.complete(&ListKind::Todo, 1, today),
+            Ok(Moved {
+                index: 0,
+                next: Some(1)
+            })
         );
         assert_eq!(
-            vault.complete(&ListKind::Todo, 0, d("2026-11-27")),
-            Ok(None)
+            vault.complete(&ListKind::Todo, 0, today),
+            Ok(Moved {
+                index: 1,
+                next: None
+            })
         );
-        assert!(vault.complete(&ListKind::Todo, 1, d("2026-11-27")).is_err());
+        assert_eq!(
+            vault.complete(&ListKind::Done, 0, today),
+            Err(Error::AlreadyCompleted)
+        );
         vault.save(&mut storage).unwrap();
         assert_eq!(
             storage.read("todo.txt").unwrap().unwrap(),
-            "x 2026-11-27 first\nx 2026-11-27 Water plants due:2026-11-27 rec:1w pri:A\n(A) Water plants due:2026-12-04 rec:1w\nlast\n"
+            "(A) Water plants due:2026-12-04 rec:1w\nlast\n"
+        );
+        assert_eq!(
+            storage.read("done.txt").unwrap().unwrap(),
+            "x 2026-11-27 Water plants due:2026-11-27 rec:1w pri:A\nx 2026-11-27 first\n"
+        );
+    }
+
+    #[test]
+    fn a_move_to_the_archive_completes_and_a_move_out_reopens() {
+        let mut storage = MemoryStorage::with_files(&[
+            ("inbox.txt", "(B) Call Ann\n"),
+            ("todo.txt", "Water plants due:2026-11-27 rec:1w\nlast\n"),
+            ("done.txt", "x 2026-11-20 Old task pri:C\n"),
+        ]);
+        let mut vault = Vault::load(&storage).unwrap();
+        let today = d("2026-11-27");
+        let (inbox, todo, done) = (ListKind::Inbox, ListKind::Todo, ListKind::Done);
+        // An open task that moves to the archive is completed.
+        assert_eq!(
+            vault.move_to(&inbox, 0, &done, Position::Bottom, today),
+            Ok(Moved {
+                index: 1,
+                next: None
+            })
+        );
+        // A repeating task leaves its next task on its line.
+        assert_eq!(
+            vault.move_to(&todo, 0, &done, Position::Top, today),
+            Ok(Moved {
+                index: 0,
+                next: Some(0)
+            })
+        );
+        // A task that leaves the archive is open again, with its priority.
+        assert_eq!(
+            vault.move_to(&done, 1, &inbox, Position::Bottom, today),
+            Ok(Moved {
+                index: 0,
+                next: None
+            })
+        );
+        vault.save(&mut storage).unwrap();
+        assert_eq!(
+            storage.read("inbox.txt").unwrap().unwrap(),
+            "(C) Old task\n"
+        );
+        assert_eq!(
+            storage.read("todo.txt").unwrap().unwrap(),
+            "Water plants due:2026-12-04 rec:1w\nlast\n"
+        );
+        assert_eq!(
+            storage.read("done.txt").unwrap().unwrap(),
+            "x 2026-11-27 Water plants due:2026-11-27 rec:1w\nx 2026-11-27 Call Ann pri:B\n"
         );
     }
 
@@ -1231,8 +1360,11 @@ mod tests {
         vault.save(&mut storage).unwrap();
         assert_eq!(
             storage.read("todo.txt").unwrap().unwrap(),
-            "x 2026-11-27 Water plants due:2026-11-27 rec:1w\n\
-             (A) Water plants due:2026-12-04 rec:1w\n"
+            "(A) Water plants due:2026-12-04 rec:1w\n"
+        );
+        assert_eq!(
+            storage.read("done.txt").unwrap().unwrap(),
+            "x 2026-11-27 Water plants due:2026-11-27 rec:1w\n"
         );
     }
 
@@ -1278,13 +1410,37 @@ mod tests {
         let todo = ListKind::Todo;
         assert_eq!(vault.uncomplete(&todo, 0), Err(Error::NotCompleted));
         assert!(!vault.list(&todo).is_dirty());
+    }
 
-        vault.complete(&todo, 0, d("2026-11-27")).unwrap();
-        vault.uncomplete(&todo, 0).unwrap();
+    #[test]
+    fn reopening_moves_a_task_out_of_the_archive_and_keeps_another_in_place() {
+        let mut vault = Vault::load(&sample()).unwrap();
+        let (todo, done) = (ListKind::Todo, ListKind::Done);
+        // A task that a person completed in the todo list stays on its line.
+        vault.replace(&todo, 2, "x 2026-11-26 Buy milk").unwrap();
         assert_eq!(
-            vault.list(&todo).file().tasks()[0].to_string(),
+            vault.uncomplete(&todo, 2),
+            Ok(TaskRef {
+                list: todo,
+                index: 2
+            })
+        );
+        assert_eq!(vault.list(&todo).file().tasks()[2].to_string(), "Buy milk");
+
+        // A task of the archive goes to the end of the todo list.
+        vault.complete(&todo, 0, d("2026-11-27")).unwrap();
+        assert_eq!(
+            vault.uncomplete(&done, 0),
+            Ok(TaskRef {
+                list: todo,
+                index: 7
+            })
+        );
+        assert_eq!(
+            vault.list(&todo).file().tasks()[7].to_string(),
             "(A) Call Bob @phone due:2026-11-28"
         );
+        assert!(vault.list(&done).file().is_empty());
     }
 
     #[test]
@@ -1321,19 +1477,21 @@ mod tests {
             ("todo.txt", "Call Bob\n"),
         ]);
         let mut vault = Vault::load(&storage).unwrap();
+        let today = d("2026-11-27");
+        let (inbox, todo) = (ListKind::Inbox, ListKind::Todo);
         let top = vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Top)
+            .move_to(&inbox, 0, &todo, Position::Top, today)
             .unwrap();
         let bottom = vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
+            .move_to(&inbox, 0, &todo, Position::Bottom, today)
             .unwrap();
         // Each call returns the index of the task in the todo list.
-        assert_eq!((top, bottom), (0, 2));
+        assert_eq!((top.index, bottom.index), (0, 2));
         assert!(vault
-            .move_to(&ListKind::Inbox, 0, &ListKind::Todo, Position::Bottom)
+            .move_to(&inbox, 0, &todo, Position::Bottom, today)
             .is_err());
         assert!(vault
-            .move_to(&ListKind::Todo, 0, &ListKind::Todo, Position::Bottom)
+            .move_to(&todo, 0, &todo, Position::Bottom, today)
             .is_err());
         vault.save(&mut storage).unwrap();
 
@@ -1346,13 +1504,22 @@ mod tests {
 
     #[test]
     fn archiving_moves_completed_tasks_to_done_in_order() {
-        let mut storage = sample();
+        // Another program, or a person in an editor, completed these tasks
+        // on their lines.
+        let mut storage = MemoryStorage::with_files(&[
+            (
+                "inbox.txt",
+                "idea about tiles\nx 2026-11-27 read that article\n",
+            ),
+            (
+                "todo.txt",
+                "x 2026-11-26 Call Bob @phone due:2026-11-28 pri:A\n\
+                 \n\
+                 Buy milk @errands\n\
+                 x 2026-11-27 Order tiles +kitchen @computer due:2026-11-25\n",
+            ),
+        ]);
         let mut vault = Vault::load(&storage).unwrap();
-        vault.complete(&ListKind::Todo, 5, d("2026-11-27")).unwrap();
-        vault.complete(&ListKind::Todo, 0, d("2026-11-26")).unwrap();
-        vault
-            .complete(&ListKind::Inbox, 1, d("2026-11-27"))
-            .unwrap();
         assert_eq!(vault.archive(), 3);
         assert_eq!(vault.archive(), 0);
         vault.save(&mut storage).unwrap();
@@ -1369,12 +1536,7 @@ mod tests {
         );
         assert_eq!(
             storage.read("todo.txt").unwrap().unwrap(),
-            "\n\
-             Buy milk @errands\n\
-             Renew passport t:2026-12-15 due:2027-01-10\n\
-             Measure the wall +kitchen @home\n\
-             Quote from Ann +kitchen @waiting due:2026-11-30\n\
-             Learn to sail @someday\n"
+            "\nBuy milk @errands\n"
         );
     }
 }

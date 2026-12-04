@@ -1,8 +1,6 @@
 //! The `cairn task` commands.
 
-use cairn_core::{
-    Entry, Error, Filter, ListKind, Position, Section, Show, Task, TaskRef, TodoFile, Vault,
-};
+use cairn_core::{Entry, Error, Filter, ListKind, Position, Section, Show, Task, TodoFile, Vault};
 
 use crate::app::{fail, join_words, print_entries, task_ref, CliResult, Ctx};
 use crate::cli::TaskCommand;
@@ -10,6 +8,8 @@ use crate::note::open_in_editor_at;
 
 /// The label for an overdue task in the agenda.
 const OVERDUE_LABEL: &str = "overdue";
+/// The label for the next task of a repeating task after a move to done.
+const NEXT_LABEL: &str = "next";
 
 pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
@@ -47,25 +47,17 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 .collect();
             print_entries(ctx.out, &entries)?;
         }
-        TaskCommand::Done { mut tasks } => {
-            // Complete the later lines first. A repeating task adds a line
-            // after itself, and that new line would shift the lines below.
-            tasks.sort_by_key(|task| std::cmp::Reverse(task.index));
-            for TaskRef { list, index } in tasks {
-                let next = vault.complete(&list, index, ctx.today)?;
-                let done = task_line(&vault, &list, index);
-                report.extend(done.map(|line| format!("done  {line}")));
-                let next = next.and_then(|next| task_line(&vault, &list, next));
-                report.extend(next.map(|line| format!("next  {line}")));
-            }
-        }
-        TaskCommand::Reopen { task } => {
-            vault.uncomplete(&task.list, task.index)?;
-            report.extend(task_line(&vault, &task.list, task.index));
-        }
         TaskCommand::Move { task, list, top } => {
-            let placed = vault.move_to(&task.list, task.index, &list, position(top))?;
-            report.extend(task_line(&vault, &list, placed));
+            // A move to done completes the task, and a move out of done
+            // reopens it.
+            let moved = vault.move_to(&task.list, task.index, &list, position(top), ctx.today)?;
+            report.extend(task_line(&vault, &list, moved.index));
+            // The next task of a repeating task is on the line that the
+            // completed task left.
+            let next = moved
+                .next
+                .and_then(|next| task_line(&vault, &task.list, next));
+            report.extend(next.map(|line| format!("{NEXT_LABEL}  {line}")));
         }
         TaskCommand::Edit { task } => {
             // The editor changes the file, so this command writes nothing.
@@ -241,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn completes_repeating_tasks_and_archives() {
+    fn a_move_to_done_completes_and_a_move_out_of_done_reopens() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
         std::fs::write(
@@ -249,23 +241,43 @@ mod tests {
             "Call Bob\nWater plants due:2026-11-27 rec:1w\nBuy milk\n",
         )
         .unwrap();
+        // The next task of a repeating task takes the line of the task.
         assert_eq!(
-            cairn(dir, &["task", "done", "todo:1", "todo:2"]).unwrap(),
-            "done  todo:2  x 2026-11-27 Water plants due:2026-11-27 rec:1w\n\
-             next  todo:3  Water plants due:2026-12-04 rec:1w\n\
-             done  todo:1  x 2026-11-27 Call Bob\n"
+            cairn(dir, &["task", "move", "todo:2", "done"]).unwrap(),
+            "done:1  x 2026-11-27 Water plants due:2026-11-27 rec:1w\n\
+             next  todo:2  Water plants due:2026-12-04 rec:1w\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "archive"]).unwrap(),
-            "archived 2 completed tasks\n"
+            cairn(dir, &["task", "move", "todo:1", "done"]).unwrap(),
+            "done:2  x 2026-11-27 Call Bob\n"
         );
         assert_eq!(
             file(dir, "todo.txt"),
             "Water plants due:2026-12-04 rec:1w\nBuy milk\n"
         );
         assert_eq!(
+            cairn(dir, &["task", "move", "done:2", "todo", "--top"]).unwrap(),
+            "todo:1  Call Bob\n"
+        );
+        assert_eq!(
+            file(dir, "todo.txt"),
+            "Call Bob\nWater plants due:2026-12-04 rec:1w\nBuy milk\n"
+        );
+        assert_eq!(
             file(dir, "done.txt"),
-            "x 2026-11-27 Call Bob\nx 2026-11-27 Water plants due:2026-11-27 rec:1w\n"
+            "x 2026-11-27 Water plants due:2026-11-27 rec:1w\n"
+        );
+
+        // Archive moves a task that a person completed on its line.
+        std::fs::write(dir.join("todo.txt"), "x 2026-11-26 By hand\nBuy milk\n").unwrap();
+        assert_eq!(
+            cairn(dir, &["task", "archive"]).unwrap(),
+            "archived 1 completed tasks\n"
+        );
+        assert_eq!(file(dir, "todo.txt"), "Buy milk\n");
+        assert_eq!(
+            file(dir, "done.txt"),
+            "x 2026-11-27 Water plants due:2026-11-27 rec:1w\nx 2026-11-26 By hand\n"
         );
     }
 
@@ -439,7 +451,7 @@ mod tests {
         assert!(
             message.contains(
                 "a new task goes to inbox or todo, not to done. \
-                 `cairn task archive` moves the completed tasks to done."
+                 `cairn task move TASK done` completes a task."
             ),
             "{message}"
         );

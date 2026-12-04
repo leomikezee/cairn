@@ -130,9 +130,10 @@ The value of `rec:` is a whole number of 1 or more and a unit. An optional
 | `rec:2w` | The date of completion |
 | `rec:+2w` | The previous due date. If the task has no due date, the previous defer date. |
 
-When you complete a repeating task, Cairn adds the next task on the line
-after the completed task. The next task is open and has the same text and
-the same priority.
+When you complete a repeating task, Cairn moves the completed task to
+`done.txt` and puts the next task on its line.
+[Order of lines](vault-format.md#order-of-lines) has the rules of the move.
+The next task is open and has the same text and the same priority.
 
 A defer date is a date in a defer tag. A task can have more than one. Only
 the defer tags move. A date in any other tag stays as it is, and that

@@ -42,4 +42,6 @@ pub use review::{Review, Section, SectionKind};
 pub use storage::{DirStorage, MemoryStorage, Storage};
 pub use task::{TagKeys, Task, Word};
 pub use todo_file::TodoFile;
-pub use vault::{Entry, Hide, ListKind, Position, ProjectSummary, Rules, TaskRef, TodoList, Vault};
+pub use vault::{
+    Entry, Hide, ListKind, Moved, Position, ProjectSummary, Rules, TaskRef, TodoList, Vault,
+};

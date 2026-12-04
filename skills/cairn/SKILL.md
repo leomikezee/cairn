@@ -12,9 +12,10 @@ Read the files directly when a command does not show what you need.
 ## Rules
 
 - Use `cairn` commands to add, complete, reopen, move, and delete tasks.
-  The commands keep the format valid. Completing a repeating task with
-  `cairn task done` also adds its next task, and typing `x` by hand does
-  not.
+  The commands keep the format valid. To complete a task, move it to
+  `done`: `cairn task move todo:3 done`. To reopen it, move it out of
+  `done`. The move of a repeating task also adds its next task, and typing
+  `x` by hand does not.
 - To change the words of a task, such as a project, a context, a due date,
   or the text, edit its line in the todo file directly. `cairn task edit`
   opens the user's editor, so do not run it yourself.
@@ -43,7 +44,7 @@ and writes the path of the vault to the config file.
 |---|---|---|
 | `inbox.txt` | `inbox` | Captures that the user has not processed |
 | `todo.txt` | `todo` | Every task that the user has processed |
-| `done.txt` | `done` | Completed tasks, moved here by `cairn task archive` |
+| `done.txt` | `done` | Completed tasks. A move to `done` completes a task. |
 | `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
 | `notes/` | | Notes. Subfolders are allowed. |
 | `journal/` | | One note for each day, named `YYYY-MM-DD.md` |
@@ -172,12 +173,10 @@ the start of each line.
 | `cairn task add [-l LIST] [--top] TEXT...` | Adds a task. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
 | `cairn task list [-l LIST]... [--all \| --done] [QUERY...]` | Shows open tasks |
 | `cairn task next [QUERY...]` | Shows what the user can do today |
-| `cairn task done TASK...` | Completes tasks. A repeating task gets its next task. |
-| `cairn task reopen TASK` | Reopens a completed task |
-| `cairn task move TASK LIST [--top]` | Moves a task to another list |
+| `cairn task move TASK LIST [--top]` | Moves a task to another list. A move to `done` completes the task, and a repeating task gets its next task on the line that it left. A move out of `done` reopens the task. |
 | `cairn task edit TASK` | Opens the file of the list in the user's editor, at the line of the task. For the user to run. |
 | `cairn task rm TASK` | Deletes a task |
-| `cairn task archive` | Moves completed tasks to `done.txt` |
+| `cairn task archive` | Moves the tasks that were completed by hand in `inbox.txt` and `todo.txt` to `done.txt` |
 | `cairn task agenda [--days N]` | Shows tasks that are due within `N` days, and overdue tasks |
 | `cairn task review` | Shows the counts for a weekly review |
 | `cairn task import FILE [-l LIST]` | Adds the tasks of a todo.txt file. `LIST` is `inbox` or `todo`. |

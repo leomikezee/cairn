@@ -151,7 +151,8 @@ impl App {
         false
     }
 
-    /// Completes the selected task and writes the change.
+    /// Completes the selected task, which moves it to the archive, and
+    /// writes the change.
     pub fn complete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
         let Some((kind, index)) = self.current_task() else {
             self.message = NEEDS_TASK.to_string();
@@ -165,15 +166,16 @@ impl App {
         Ok(())
     }
 
-    /// Opens the selected completed task again and writes the change.
+    /// Opens the selected completed task again and writes the change. A
+    /// task of the archive moves to the end of the todo list.
     pub fn reopen<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
         let Some((kind, index)) = self.current_task() else {
             self.message = NEEDS_TASK.to_string();
             return Ok(());
         };
         self.change(storage, |vault| {
-            vault.uncomplete(&kind, index)?;
-            Ok(format!("reopened {}", task_ref(&kind, index)))
+            let reopened = vault.uncomplete(&kind, index)?;
+            Ok(format!("reopened {reopened}"))
         })?;
         Ok(())
     }
@@ -308,9 +310,11 @@ impl App {
         let Mode::MoveTo(kind, index) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return Ok(());
         };
+        // A move to the archive completes the task on this date.
+        let today = self.today;
         self.change(storage, |vault| {
-            let placed = vault.move_to(&kind, index, &to, Position::Bottom)?;
-            Ok(format!("moved to {}", task_ref(&to, placed)))
+            let moved = vault.move_to(&kind, index, &to, Position::Bottom, today)?;
+            Ok(format!("moved to {}", task_ref(&to, moved.index)))
         })?;
         Ok(())
     }

@@ -1454,14 +1454,17 @@ mod tests {
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:1");
+        // The completed task moved to the archive, so the next task is on
+        // the first line now.
         assert_eq!(
             texts(&app),
-            vec!["todo:2  Order tiles +kitchen note:202611271030"]
+            vec!["todo:1  Order tiles +kitchen note:202611271030"]
         );
-        let text = storage.read("todo.txt").unwrap().unwrap();
-        assert!(
-            text.starts_with("x 2026-11-27 Call Bob @phone due:2026-11-28 pri:A\n"),
-            "{text}"
+        let text = todo(&storage);
+        assert!(text.starts_with("Order tiles"), "{text}");
+        assert_eq!(
+            storage.read("done.txt").unwrap().unwrap(),
+            "x 2026-11-27 Call Bob @phone due:2026-11-28 pri:A\n"
         );
 
         // A row that is not a task changes nothing.
@@ -1534,8 +1537,13 @@ mod tests {
     #[test]
     fn archiving_moves_the_completed_tasks_to_the_archive() {
         let mut storage = storage();
+        // A person completed this task in an editor, so it is still in the
+        // todo list.
+        let text = format!("x 2026-11-26 Paid the bill\n{}", todo(&storage));
+        storage.write("todo.txt", &text).unwrap();
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
-        assert_eq!(app.unarchived(), 0);
+        assert_eq!(app.unarchived(), 1);
+        // A task that the interface completes goes to the archive at once.
         app.complete(&mut storage).unwrap();
         assert_eq!(app.unarchived(), 1);
 
@@ -1544,9 +1552,10 @@ mod tests {
         assert_eq!(app.unarchived(), 0);
         assert_eq!(
             storage.read("done.txt").unwrap().unwrap(),
-            "x 2026-11-27 Call Bob @phone due:2026-11-28 pri:A\n"
+            "x 2026-11-27 Call Bob @phone due:2026-11-28 pri:A\n\
+             x 2026-11-26 Paid the bill\n"
         );
-        assert!(!todo(&storage).contains("Call Bob"));
+        assert!(!todo(&storage).contains("Paid the bill"));
 
         // With nothing to archive, the files stay as they are.
         let before = storage.clone();
@@ -1821,7 +1830,11 @@ mod tests {
         // The second try works on the lists as they are now.
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:1");
-        assert_eq!(todo(&storage), "x 2026-11-27 Task from a phone\n");
+        assert_eq!(todo(&storage), "");
+        assert_eq!(
+            storage.read("done.txt").unwrap().unwrap(),
+            "x 2026-11-27 Task from a phone\n"
+        );
     }
 
     #[test]
@@ -1862,30 +1875,28 @@ mod tests {
         app.select(1);
         assert_eq!(app.current_task(), Some((ListKind::Inbox, 0)));
 
-        // The actions work on a task of the review. A completed task goes
-        // to the group to archive and to the group of the last week.
+        // The actions work on a task of the review. A completed task moves
+        // to the archive, so it is in the group of the last week and not in
+        // the group to archive.
         app.select(5);
         assert_eq!(app.current_task(), Some((ListKind::Todo, 2)));
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:3");
         let rows = texts(&app);
-        assert_eq!(rows[3], "Completed, not archived: 1");
-        assert!(
-            rows[4].starts_with("  todo:3  x 2026-11-27 Quote"),
-            "{rows:?}"
-        );
-        assert_eq!(rows[5], "Overdue: 0");
+        assert_eq!(rows[3], "Completed, not archived: 0");
+        assert_eq!(rows[4], "Overdue: 0");
         assert_eq!(rows[rows.len() - 2], "Done in the last 7 days: 1");
         assert!(
-            rows[rows.len() - 1].starts_with("  todo:3  x 2026-11-27 Quote"),
+            rows[rows.len() - 1].starts_with("  done:1  x 2026-11-27 Quote"),
             "{rows:?}"
         );
 
-        // The titles stay when a filter is set.
+        // The titles stay when a filter is set. The passport task is one
+        // line up, because the completed task left the todo list.
         answer(&mut app, &mut storage, Prompt::Filter, "passport");
         let rows = texts(&app);
         assert!(rows.contains(&"Overdue: 0"), "{rows:?}");
-        assert!(rows.contains(&"  todo:4  Renew passport +travel t:2026-12-15"));
+        assert!(rows.contains(&"  todo:3  Renew passport +travel t:2026-12-15"));
         assert!(!rows.iter().any(|row| row.contains("Call Bob")), "{rows:?}");
     }
 
@@ -2195,12 +2206,12 @@ mod tests {
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:1");
         // The task moves from the tasks that are due to the tasks that
-        // were completed on the day.
+        // were completed on the day, and from the todo list to the archive.
         assert_eq!(app.rows()[1].text, "Due: 0");
         assert_eq!(app.rows()[2].text, "Done: 1");
         assert_eq!(
             app.rows()[3].text,
-            "  todo:1  x 2026-11-27 Call Bob due:2026-11-27"
+            "  done:1  x 2026-11-27 Call Bob due:2026-11-27"
         );
         // The journal note is a row, and the preview shows the note.
         app.select(5);
@@ -2215,12 +2226,12 @@ mod tests {
             vec![
                 "Tuesday 1 December 2026 (in 4 days)",
                 "Due: 1",
-                "  todo:2  Pay rent due:2026-12-01",
+                "  todo:1  Pay rent due:2026-12-01",
                 "Done: 0",
                 "Pomodoro: 0 work sessions, 0 minutes",
             ]
         );
-        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 0)));
 
         // The week view has each day from Monday to Sunday.
         app.set_view(AgendaView::Week);
@@ -2229,7 +2240,7 @@ mod tests {
             vec![
                 "Monday 30 November 2026 (in 3 days)",
                 "Tuesday 1 December 2026 (in 4 days)",
-                "  todo:2  Pay rent due:2026-12-01",
+                "  todo:1  Pay rent due:2026-12-01",
                 "Wednesday 2 December 2026 (in 5 days)",
                 "Thursday 3 December 2026 (in 6 days)",
                 "Friday 4 December 2026 (in 7 days)",
@@ -2237,7 +2248,7 @@ mod tests {
                 "Sunday 6 December 2026 (in 9 days)",
             ]
         );
-        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 0)));
         // A step is one week in the week view. The task of the 27th is
         // completed, so the day has the completed task, its journal note,
         // and its sessions.
@@ -2249,7 +2260,7 @@ mod tests {
             rows[4..8],
             [
                 "Friday 27 November 2026 (today)",
-                "  todo:1  x 2026-11-27 Call Bob due:2026-11-27",
+                "  done:1  x 2026-11-27 Call Bob due:2026-11-27",
                 "  # Friday",
                 "  1 work sessions, 30 minutes",
             ]
@@ -2287,7 +2298,11 @@ mod tests {
         // above it.
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:3");
-        assert!(todo(&storage).contains("x 2026-11-27 Quote from Ann +kitchen"));
+        assert!(storage
+            .read("done.txt")
+            .unwrap()
+            .unwrap()
+            .contains("x 2026-11-27 Quote from Ann +kitchen"));
         assert_eq!(app.focus(), Focus::Detail);
         assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
 
@@ -2358,11 +2373,11 @@ mod tests {
         assert_eq!(app.current_task(), Some((ListKind::Todo, 0)));
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:1");
-        // The completed task is a row of the day too.
+        // The completed task is a row of the day too, from the archive.
         assert_eq!(app.focus(), Focus::Detail);
         assert_eq!(
             app.current().map(|row| row.text),
-            Some("  todo:1  x 2026-11-27 Call Bob due:2026-11-27".to_string())
+            Some("  done:1  x 2026-11-27 Call Bob due:2026-11-27".to_string())
         );
         // Another day gives the focus back to the grid.
         app.move_day(1);
@@ -2522,11 +2537,17 @@ mod tests {
         app.set_view(AgendaView::Day);
         assert_eq!(
             app.current().map(|row| row.text),
-            Some("  todo:1  x 2026-11-27 Call Bob due:2026-11-27".to_string())
+            Some("  done:1  x 2026-11-27 Call Bob due:2026-11-27".to_string())
         );
+        // The reopened task leaves the archive for the end of the todo
+        // list.
         app.reopen(&mut storage).unwrap();
-        assert_eq!(app.message, "reopened todo:1");
-        assert_eq!(todo(&storage), before);
+        assert_eq!(app.message, "reopened todo:2");
+        assert_eq!(
+            todo(&storage),
+            "Pay rent due:2026-12-01\nCall Bob due:2026-11-27\n"
+        );
+        assert_eq!(storage.read("done.txt").unwrap().unwrap(), "");
         assert_eq!(app.rows()[1].text, "Due: 1");
         assert_eq!(app.rows()[3].text, "Done: 0");
 
