@@ -1143,7 +1143,7 @@ pub fn help(app: &App) -> Vec<HelpEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use cairn_core::Rules;
     use cairn_core::{Date, MemoryStorage};
 
     #[test]
@@ -1154,7 +1154,7 @@ mod tests {
             ("notes/b.md", "# B\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let press = |app: &mut App, character| match action_for(app, KeyCode::Char(character)) {
             Some(Action::FocusSide(step)) => app.focus_side(step),
             other => panic!("{character} does {other:?}"),
@@ -1265,7 +1265,7 @@ mod tests {
             ("notes/projects/b.md", "# B\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
-        App::load(&storage, Config::default().rules(), today).unwrap()
+        App::load(&storage, Rules::standard(), today).unwrap()
     }
 
     #[test]
@@ -1316,7 +1316,7 @@ mod tests {
         let mut app = {
             let storage = MemoryStorage::with_files(&[("todo.txt", "x Done\nOpen\n")]);
             let today = Date::new(2026, 11, 27).unwrap();
-            App::load(&storage, Config::default().rules(), today).unwrap()
+            App::load(&storage, Rules::standard(), today).unwrap()
         };
         app.set_tab(Tab::Next);
         assert!(shown(&app).contains(&"archive"));
@@ -1536,7 +1536,7 @@ mod tests {
             MemoryStorage::with_files(&[("notes/templates/a.md", "# {{title}}\n")]);
         let mut picker_app = App::load(
             &with_templates,
-            Config::default().rules(),
+            Rules::standard(),
             Date::new(2026, 11, 27).unwrap(),
         )
         .unwrap();

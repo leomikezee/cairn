@@ -37,8 +37,8 @@ Cairn uses the first of these: the `--vault <DIR>` option, the
 `CAIRN_VAULT` variable, and the `vault` field of the config file. The
 config file is `cairn/config.toml` in the config directory of the platform.
 On Linux, the path is `~/.config/cairn/config.toml`. `cairn init [DIR]`
-creates the lists and the folders of a vault, keeps the files that exist,
-and writes the path of the vault to the config file.
+creates the lists, the folders, and the settings file of a vault, keeps the
+files that exist, and writes the path of the vault to the config file.
 
 ## Files in a vault
 
@@ -48,6 +48,7 @@ and writes the path of the vault to the config file.
 | `todo.txt` | `todo` | Every task that the user has processed |
 | `done.txt` | `done` | Completed tasks. A move to `done` completes a task. |
 | `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
+| `cairn.toml` | | The settings that every device shares: the views, the pomodoro lengths, and the calendar |
 | `notes/` | | Notes. Subfolders are allowed. |
 | `journal/` | | One note for each day, named `YYYY-MM-DD.md`. Subfolders such as `journal/2026/` are allowed. |
 | `notes/templates/` | | Handlebars Markdown templates for new notes. Subfolders are allowed. Not indexed as notes. |
@@ -74,13 +75,20 @@ of a repeating task), `pri:` (the priority of a completed task), `note:`
 as `截止:`, has no meaning. When a repeating task gets its next task, the
 `t:` date moves with the due date. `t:` does not hide a task on its own.
 
-No context has a fixed meaning. The user's config file names the contexts
-and the tags that hide a task from each view. Read the file before you
-assume a name. The values below are the defaults.
+No context has a fixed meaning. `cairn.toml` in the vault root names the
+contexts and the tags that hide a task from each view. Read the file before
+you assume a name. A missing file or setting means the default. The values
+below are the defaults.
 
 ```toml
 [calendar]
 ganzhi = false
+
+[pomo]
+work = 25
+short_break = 5
+long_break = 15
+long_break_every = 4
 
 [next]
 hide_contexts = ["waiting", "someday"]
@@ -97,11 +105,15 @@ hide_tags = []
 
 - `[calendar] ganzhi = true` turns on the 干支 calendar in the terminal
   Agenda tab. It changes only the display there. It does not change the
-  vault or the output of a command.
+  todo files or the output of a command.
+- `[pomo]` holds the lengths of the pomodoro phases in minutes.
+- The user's config file, `~/.config/cairn/config.toml` on Linux, holds
+  only the settings of one device: the vault folder, the terminal
+  interface, the editor, and `on_finish` in `[pomo]`.
 
 ## Hidden tasks
 
-Each view of the tasks has a table in the config file with two settings.
+Each view of the tasks has a table in `cairn.toml` with two settings.
 
 - `[next]` is for `cairn task next`, `[list]` for `cairn task list`, and
   `[agenda]` for `cairn task agenda`. The values above are the defaults.
@@ -109,7 +121,7 @@ Each view of the tasks has a table in the config file with two settings.
 - A task with a tag in `hide_tags` is hidden until the date in the value of
   the tag. If the value is not a date, the task is hidden always.
 
-With the default config, use these words:
+With the default settings, use these words:
 
 | Word | Use it when |
 |---|---|
@@ -147,7 +159,7 @@ x 2026-11-28 2026-11-27 Call Bob about the tiles +kitchen @phone pri:A
 | `+name` | The task belongs to the project `name` |
 | `@name` | The context, such as `@phone` or `@home` |
 | `due:YYYY-MM-DD` | The due date |
-| `t:YYYY-MM-DD` | With the default config, the defer date. See "Hidden tasks". |
+| `t:YYYY-MM-DD` | The defer date. With the default settings, it hides the task from the next actions. See "Hidden tasks". |
 | `rec:2w` | The task repeats 2 weeks after completion. The number is 1 or more, and the units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, or from the defer date if there is no due date, and skips ahead to the first date after the completion. The next task keeps the text and the priority, and its defer date moves with the new date. |
 | `pri:A` | The priority that a completed task had. Reopening the task makes it the priority again. |
 | `note:<id>` | The task refers to the note with this id. A file name, a title, or an alias without spaces also works, but write the id. |

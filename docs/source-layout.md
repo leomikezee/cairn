@@ -17,6 +17,7 @@ The repository has two crates. `cairn-core` is the core library, and
 | `vault.rs` | The todo lists of a vault and the operations on them, the default rules of the views (`Rules::standard`), and the task references that check the text of a line (`CheckedRef`) |
 | `query.rs` | The task filter |
 | `review.rs` | The lists of a weekly review |
+| `settings.rs` | The settings file of a vault, `cairn.toml`: the views, the pomodoro lengths, and the calendar |
 | `note.rs` | Notes, wikilinks, backlinks, search, journal notes, the things that belong to a note, and the Handlebars templates |
 | `pomodoro.rs` | The pomodoro timer, the log of work sessions, the totals of a group of sessions, and the rules of the cycle: which break comes next, and what a stop or a new phase does with the running timer |
 | `storage.rs` | The `Storage` trait, with storage in memory and in a directory |
@@ -55,7 +56,7 @@ ls crates/cairn-core/src
 | `tui/view.rs` | The layout and the drawing of the interface |
 | `tui/view/tests.rs` | The tests of the layout and the drawing |
 | `tui/watch.rs` | The file watcher of the interface |
-| `config.rs` | The config file and the choice of the vault folder |
+| `config.rs` | The config file of a device, the choice of the vault folder, and `cairn init` |
 
 To list the files, run this command from the repository root:
 

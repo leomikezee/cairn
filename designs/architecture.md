@@ -132,6 +132,7 @@ Cairn uses an existing, well-maintained crate where one fits:
 | 干支 calendar and solar terms | `tyme4rs` |
 | Markdown and wikilinks | `pulldown-cmark` |
 | Front matter | `serde_yaml_ng` |
+| The settings file of a vault | `toml` |
 | Note templates | `handlebars` |
 | Error types | `thiserror` |
 | Atomic file writes | `tempfile` |
@@ -201,16 +202,28 @@ interface keeps its index in memory and watches the vault for changes.
 `cairn serve` will do the same when phase 4 of the [roadmap](roadmap.md)
 adds the web app. The other commands do not need either of them.
 
+## Settings in the vault and settings of one device
+
+Settings that change what Cairn shows belong to the vault. `cairn.toml` in
+the vault root holds the views, the pomodoro lengths, and the calendar. The
+file syncs with the vault, so the terminal, the web app, and the phone apps
+hide the same tasks and run the same pomodoro cycle. `cairn-core` reads the
+file, so no front end parses it on its own.
+
 ## State that belongs to one device
 
-Some state belongs to a device and not to the vault:
+Some state and some settings belong to a device and not to the vault:
 
-- The path of the vault to open.
+- The path of the vault to open. It differs on each device.
+- Programs on the device: the editor, the program that previews a note,
+  and the command at the end of a timer. A phone has none of them.
+- The look of one front end, such as the colors and the mouse of the
+  terminal.
 - A pomodoro timer that is in progress.
 
 Cairn stores device state outside the vault, in the directory that the
-platform provides for application state. If you lose device state, you do
-not lose any of your data.
+platform provides for application state and settings. If you lose device
+state, you do not lose any of your data.
 
 ## Pomodoro timer
 

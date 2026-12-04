@@ -300,7 +300,7 @@ pub mod testing {
             line_arg: config.line_arg(),
             config_path: None,
             no_color: false,
-            rules: config.rules(),
+            rules: Rules::standard(),
             now,
             state_dir: dir.join(STATE_DIR),
             lengths: Lengths::default(),

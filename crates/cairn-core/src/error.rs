@@ -70,6 +70,9 @@ pub enum Error {
     /// No template with this name exists in `notes/templates/`.
     #[error("no template named {0:?} in notes/templates/")]
     NoTemplate(String),
+    /// The settings file of the vault is not valid. The value says why.
+    #[error("{} is not valid: {}", crate::settings::SETTINGS_FILE, .0)]
+    BadSettings(String),
     /// The caller passed another value that the vault format does not
     /// allow. The value of the variant is the whole message. These cases
     /// are rare, and a front end has no reason to tell them apart.

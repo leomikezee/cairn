@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
 use cairn_core::note::NOTE_EXTENSION;
+use cairn_core::settings::SETTINGS_FILE;
 use cairn_core::storage::HIDDEN_PREFIX;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -19,6 +20,8 @@ pub enum Change {
     Lists,
     /// A note.
     Notes,
+    /// The settings file of the vault.
+    Settings,
 }
 
 /// The changes that the watcher reported since the last call of
@@ -27,17 +30,19 @@ pub enum Change {
 pub struct Pending {
     pub lists: bool,
     pub notes: bool,
+    pub settings: bool,
 }
 
 impl Pending {
     pub fn is_empty(self) -> bool {
-        !self.lists && !self.notes
+        !self.lists && !self.notes && !self.settings
     }
 
     fn add(&mut self, change: Change) {
         match change {
             Change::Lists => self.lists = true,
             Change::Notes => self.notes = true,
+            Change::Settings => self.settings = true,
         }
     }
 }
@@ -121,7 +126,9 @@ fn classify(roots: &[PathBuf], path: &Path) -> Option<Change> {
         return None;
     }
     let name = relative.file_name()?.to_string_lossy();
-    if name.ends_with(NOTE_EXTENSION) {
+    if relative == Path::new(SETTINGS_FILE) {
+        Some(Change::Settings)
+    } else if name.ends_with(NOTE_EXTENSION) {
         Some(Change::Notes)
     } else if name.ends_with(LIST_EXTENSION) {
         Some(Change::Lists)
@@ -150,6 +157,9 @@ mod tests {
             kind("/home/you/vault/journal/2026-11-27.md"),
             Some(Change::Notes)
         );
+        assert_eq!(kind("/home/you/vault/cairn.toml"), Some(Change::Settings));
+        // Only the settings file in the vault root is the settings file.
+        assert_eq!(kind("/home/you/vault/notes/cairn.toml"), None);
         // Cairn does not read these files.
         for path in [
             "/home/you/vault/.git/index",
@@ -184,7 +194,8 @@ mod tests {
             pending,
             Pending {
                 lists: false,
-                notes: true
+                notes: true,
+                settings: false,
             }
         );
         pending.add(Change::Lists);

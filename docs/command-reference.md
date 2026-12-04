@@ -7,40 +7,40 @@ commands.
 To print the same information in a terminal, run `cairn --help`,
 `cairn task --help`, `cairn note --help`, or `cairn pomo --help`.
 
-## Vault selection
+## Settings
 
-Cairn uses the first vault folder that it finds in this order:
+Cairn has two settings files.
 
-1. The `--vault <DIR>` option.
-2. The `CAIRN_VAULT` environment variable.
-3. The `vault` field of the config file.
+- The settings file of the vault, `cairn.toml` in the vault root, holds
+  the settings that every device shares: the views, the pomodoro lengths,
+  and the calendar. It syncs with the vault, so the terminal, the web app,
+  and the phone apps show the same views.
+- The config file of a device holds the settings of that device: the vault
+  folder, the full-screen interface, the editor, and the command at the
+  end of a timer.
 
-The config file is `cairn/config.toml` in the config directory of the
-platform. On Linux, the path is `~/.config/cairn/config.toml`.
+`cairn init` writes both files with every setting. If a file exists,
+`cairn init` adds the settings that the file does not have. Your values,
+your comments, and the order of the file stay. A missing settings file in
+the vault means the defaults.
+
+A setting or a table that Cairn does not know is an error. A misspelled
+name, for example `[pomodoro]`, therefore stops every command with a
+message, and Cairn does not ignore it. A setting of the vault in the config
+file is an error too, and the message names the settings to move to
+`cairn.toml`.
+
+### The settings file of the vault
 
 ```toml
-vault = "/home/you/vault"
-
 [calendar]
 ganzhi = false
-
-[tui]
-mouse = true
-color = true
-preview_command = ""
-
-[tui.theme]
-# preset = "catppuccin-mocha"
 
 [pomo]
 work = 25
 short_break = 5
 long_break = 15
 long_break_every = 4
-on_finish = ""
-
-[editor]
-line_arg = "+{line}"
 
 [next]
 hide_contexts = ["waiting", "someday"]
@@ -55,24 +55,50 @@ hide_contexts = ["someday"]
 hide_tags = []
 ```
 
-`vault` is the vault folder. `cairn init` writes the file with every
-setting. If the file exists, `cairn init` sets `vault` and adds the
-settings that the file does not have. Your values, your comments, and the
-order of the file stay.
+[Hidden tasks](#hidden-tasks), [Pomodoro settings](#pomodoro-settings),
+and [The 干支 calendar](#the-干支-calendar) describe the settings.
 
-A setting or a table that Cairn does not know is an error. A misspelled
-name, for example `[pomodoro]`, therefore stops every command with a
-message, and Cairn does not ignore it.
+### The config file of a device
 
-Contexts have no meaning in the format. The settings of the views below
-give some of them a meaning. The keys of the five tags that have a meaning
-are fixed:
-[Tags that have a meaning in Cairn](../specs/todo-format.md#tags-that-have-a-meaning-in-cairn)
-lists them.
+The config file is `cairn/config.toml` in the config directory of the
+platform. On Linux, the path is `~/.config/cairn/config.toml`.
+
+```toml
+vault = "/home/you/vault"
+
+[tui]
+mouse = true
+color = true
+preview_command = ""
+
+[tui.theme]
+# preset = "catppuccin-mocha"
+
+[pomo]
+on_finish = ""
+
+[editor]
+line_arg = "+{line}"
+```
+
+## Vault selection
+
+Cairn uses the first vault folder that it finds in this order:
+
+1. The `--vault <DIR>` option.
+2. The `CAIRN_VAULT` environment variable.
+3. The `vault` field of the config file.
 
 ## Hidden tasks
 
-Each view has a table with the same two settings.
+Contexts have no meaning in the format. The settings of the views give
+some of them a meaning. The keys of the five tags that have a meaning are
+fixed:
+[Tags that have a meaning in Cairn](../specs/todo-format.md#tags-that-have-a-meaning-in-cairn)
+lists them.
+
+Each view has a table in the settings file of the vault, with the same two
+settings.
 
 | Setting | A task is hidden from the view when |
 |---|---|
@@ -106,20 +132,24 @@ for the dates of a repeating task.
 
 ## Pomodoro settings
 
-The `[pomo]` table sets the timer.
+The `[pomo]` table sets the timer. The lengths are in the settings file of
+the vault, so every device uses the same cycle. The command at the end of
+a timer is in the config file of a device, because each device has its own
+programs.
 
-| Setting | Meaning | Default |
-|---|---|---|
-| `work` | The length of a work session in minutes | 25 |
-| `short_break` | The length of a short break in minutes | 5 |
-| `long_break` | The length of a long break in minutes | 15 |
-| `long_break_every` | A long break follows this number of work sessions in one day. With 0, every break is short. | 4 |
-| `on_finish` | The command that `cairn pomo wait` runs at the end of a timer. The message is the last argument of the command. An empty text runs no command. | Empty |
+| Setting | File | Meaning | Default |
+|---|---|---|---|
+| `work` | `cairn.toml` | The length of a work session in minutes | 25 |
+| `short_break` | `cairn.toml` | The length of a short break in minutes | 5 |
+| `long_break` | `cairn.toml` | The length of a long break in minutes | 15 |
+| `long_break_every` | `cairn.toml` | A long break follows this number of work sessions in one day. With 0, every break is short. | 4 |
+| `on_finish` | `config.toml` | The command that `cairn pomo wait` runs at the end of a timer. The message is the last argument of the command. An empty text runs no command. | Empty |
 
-A length is 1 minute or more. Cairn refuses a config file or a `--minutes`
-option with a length of 0.
+A length is 1 minute or more. Cairn refuses a settings file or a
+`--minutes` option with a length of 0.
 
-For example, this setting shows a desktop notification on Linux:
+For example, this setting in the config file shows a desktop notification
+on Linux:
 
 ```toml
 [pomo]
@@ -152,12 +182,12 @@ config file.
 
 | Command | Effect |
 |---|---|
-| `cairn init [DIR]` | Creates the vault in the folder and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
+| `cairn init [DIR]` | Creates the vault in the folder, writes the settings file of the vault, and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
 
-`cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `notes/`,
-`notes/templates/`, and `journal/`. It keeps every file and folder that already exists, so you can
+`cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
+`notes/`, `notes/templates/`, and `journal/`. It keeps every file and folder that already exists, so you can
 run it on a vault that has data.
 
 ## The skill
@@ -520,12 +550,12 @@ The review shows the tasks that the next actions hide.
 | `t` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
 | `T` | Asks for a template name and opens the template `notes/templates/NAME.md` in the editor. If the template does not exist, creates it first with a starter Handlebars text, as `cairn note template edit` does. |
 | Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |
-| Ctrl+, | Opens Cairn's config file in the editor and reloads settings when the editor exits. Needs a terminal that reports Ctrl+, (such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2). |
+| Ctrl+, | Opens the config file of this device in the editor and reloads its settings when the editor exits. The interface reads the settings file of the vault by itself when it changes. Needs a terminal that reports Ctrl+, (such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2). |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
 | `b` | Starts a break |
 | `P` | Stops the timer |
-| `r` | Reads the vault again. The interface also does this by itself. |
+| `r` | Reads the vault and its settings file again. The interface also does this by itself. |
 | `?` | Opens the help in a panel in the middle of the screen. It lists every key that works now, also the keys that the bottom rows leave out, such as the arrow keys and Shift+Tab. If the keys do not fit on the screen, `j`, `k`, the arrow keys, and the mouse wheel scroll the panel. Esc, Enter, `q`, `?`, or a click closes it. Other keys do nothing while it is open. |
 | Esc | Goes back one level: it removes the filter, then gives the focus back to the list, then goes to the folder above in the Notes tab. Esc never quits. With nothing to go back from, the status line says that `q` quits. |
 | `q` | Quits |
@@ -663,8 +693,9 @@ day.
 
 ### The 干支 calendar
 
-Set `ganzhi = true` in the `[calendar]` table of the config file to show
-the 干支 calendar in the Agenda tab. The default is `false`.
+Set `ganzhi = true` in the `[calendar]` table of the settings file of the
+vault, `cairn.toml`, to show the 干支 calendar in the Agenda tab. The
+default is `false`.
 
 ```toml
 [calendar]
@@ -703,7 +734,8 @@ The arrow keys, Home, End, Backspace, and Delete edit the text.
 
 The interface watches the vault folder. When another program changes a
 todo file or a note, the interface reads the file again and shows a
-message. The selection stays on the same task, also when the task is on
+message. When the settings file of the vault changes, the interface reads
+it and the whole vault again. The selection stays on the same task, also when the task is on
 another line after the change. If the operating system cannot watch the
 folder, press `r`.
 
@@ -735,8 +767,8 @@ The `[tui]` table of the config file has these settings.
 | `color` | The interface uses colors | `true` |
 | `preview_command` | The command that prints the preview of a note. See [the preview of a note](#the-preview-of-a-note). | Empty, for the built-in preview |
 
-The `[calendar]` table has the `ganzhi` setting. See
-[the 干支 calendar](#the-干支-calendar).
+The `[calendar]` table of the settings file of the vault has the `ganzhi`
+setting. See [the 干支 calendar](#the-干支-calendar).
 
 ### The colors
 

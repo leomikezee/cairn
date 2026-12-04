@@ -30,6 +30,7 @@ use std::io;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use cairn_core::Settings;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -217,7 +218,12 @@ fn event_loop(
         if let Some(watch) = &mut watch {
             if matches!(app.mode(), Mode::Normal) && watch.poll() {
                 let pending = watch.take();
-                let result = app.reload_changed(&ctx.storage, pending.lists, pending.notes);
+                // New settings change the views, so read everything again.
+                let result = if pending.settings {
+                    reload_settings(app, ctx)
+                } else {
+                    app.reload_changed(&ctx.storage, pending.lists, pending.notes)
+                };
                 report(app, result);
                 dirty = true;
             }
@@ -530,16 +536,11 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
     edited?;
     match reloaded {
         Ok(config) => {
-            ctx.rules = config.rules();
-            ctx.lengths = config.lengths();
             ctx.on_finish = config.on_finish();
             ctx.mouse = config.mouse();
-            ctx.ganzhi = config.ganzhi();
             ctx.theme = config.theme(ctx.no_color);
             ctx.preview_command = config.preview_command();
             app.set_theme(ctx.theme);
-            app.set_ganzhi(ctx.ganzhi);
-            app.reload_with_rules(&ctx.storage, ctx.rules.clone())?;
             app.message = "config reloaded".to_string();
         }
         Err(error) => {
@@ -547,6 +548,19 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
         }
     }
     Ok(())
+}
+
+/// Reads the settings file of the vault and the whole vault again. The
+/// watcher calls it when the settings file changes, and the reload key
+/// calls it too. If the settings file is not valid, keeps the previous
+/// settings and returns the error.
+fn reload_settings(app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
+    let settings = Settings::load(&ctx.storage)?;
+    ctx.rules = settings.rules();
+    ctx.lengths = settings.lengths();
+    ctx.ganzhi = settings.ganzhi();
+    app.set_ganzhi(ctx.ganzhi);
+    app.reload_with_rules(&ctx.storage, ctx.rules.clone())
 }
 
 /// Applies an action of a key to the state. The terminal is here for the
@@ -613,7 +627,7 @@ fn apply(
             show_timer_result(app, result);
         }
         Action::Help => app.set_help(true),
-        Action::Reload => app.reload(&ctx.storage)?,
+        Action::Reload => reload_settings(app, ctx)?,
         Action::Submit => {
             if let Some(path) = app.submit_at(&mut ctx.storage, ctx.hour, ctx.minute)? {
                 if ctx.editor.is_some() {
@@ -899,7 +913,7 @@ fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &
 mod tests {
     use super::state::{AgendaView, Tab};
     use super::*;
-    use crate::config::Config;
+    use cairn_core::Rules;
     use cairn_core::{Date, MemoryStorage};
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
@@ -909,7 +923,7 @@ mod tests {
             ("todo.txt", "one\ntwo\nthree\nfour\nfive\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
-        App::load(&storage, Config::default().rules(), today).unwrap()
+        App::load(&storage, Rules::standard(), today).unwrap()
     }
 
     fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
@@ -1031,7 +1045,7 @@ mod tests {
             ("notes/idea.md", "# Idea\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let screen = Rect::new(0, 0, 100, 30);
         let click = MouseEventKind::Down(MouseButton::Left);
 
@@ -1124,7 +1138,7 @@ mod tests {
         let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
         let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         // The pane of the list has 26 rows for the 60 tasks.
         let areas = Areas::new(Rect::new(0, 0, 100, 30));
         assert_eq!(areas.list.height, 26);
@@ -1158,7 +1172,7 @@ mod tests {
         let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
         let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
         let frame = areas.list_frame;
@@ -1205,7 +1219,7 @@ mod tests {
 
         // A list that fits has no scrollbar, so its border is the line.
         let storage = MemoryStorage::with_files(&[("todo.txt", "one\ntwo\n")]);
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let areas = Areas::for_app(screen, &app);
         assert_eq!(areas.bar_at(column, top + 1, &app), None);
         on_mouse(mouse(down, column, top + 1), &areas, 0, &mut app);
@@ -1221,7 +1235,7 @@ mod tests {
         }
         let storage = MemoryStorage::with_files(&[("notes/plan.md", long.as_str())]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         app.set_tab(Tab::Notes);
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
@@ -1263,7 +1277,7 @@ mod tests {
             ("notes/short.md", "# Short\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         app.set_tab(Tab::Notes);
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
@@ -1319,7 +1333,7 @@ mod tests {
             ("notes/projects/plan.md", "# Plan\n"),
         ]);
         let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let screen = Rect::new(0, 0, 100, 30);
         let down = MouseEventKind::Down(MouseButton::Left);
         let drag = MouseEventKind::Drag(MouseButton::Left);

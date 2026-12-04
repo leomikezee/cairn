@@ -130,13 +130,19 @@ echo
 echo "== init =="
 out="$("$cairn" init "$vault")"
 has "init reports the vault" "$out" "vault:"
-for name in inbox.txt todo.txt done.txt notes journal notes/templates; do
+for name in inbox.txt todo.txt done.txt cairn.toml notes journal notes/templates; do
     exists "$vault/$name"
 done
+has "init reports the settings file" "$out" "created: cairn.toml"
 exists "$config"
 settings="$(cat "$config")"
-for part in "[calendar]" "ganzhi = false" "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[pomo]" "work = 25" "[editor]" 'line_arg = "+{line}"' "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[pomo]" 'on_finish = ""' "[editor]" 'line_arg = "+{line}"'; do
     has "the config file has $part" "$settings" "$part"
+done
+lacks "the config file has no setting of the vault" "$settings" "[next]"
+shared="$(cat "$vault/cairn.toml")"
+for part in "[calendar]" "ganzhi = false" "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+    has "the settings file of the vault has $part" "$shared" "$part"
 done
 
 # A second init keeps the files and creates nothing.
@@ -251,9 +257,16 @@ lines "next shows the task again" "$out" 2
 
 echo
 echo "== settings change what next hides =="
-cat >"$config" <<EOF
-vault = "$vault"
+# A setting of the vault in the config file is an error that names the
+# settings file.
+cp "$config" "$work/config.toml.saved"
+printf '\n[next]\nhide_tags = []\n' >>"$config"
+out="$("$cairn" task next 2>&1 || true)"
+has "the error names the settings file" "$out" "cairn.toml"
+cp "$work/config.toml.saved" "$config"
 
+cp "$vault/cairn.toml" "$work/cairn.toml.saved"
+cat >"$vault/cairn.toml" <<EOF
 [next]
 hide_contexts = ["phone"]
 hide_tags = []
@@ -271,9 +284,7 @@ has "the agenda reads the due: key" "$out" "Order the tiles"
 "$cairn" task move todo:4 inbox >/dev/null
 
 # Go back to the default settings.
-cat >"$config" <<EOF
-vault = "$vault"
-EOF
+cp "$work/cairn.toml.saved" "$vault/cairn.toml"
 
 echo
 echo "== projects, agenda, and review =="

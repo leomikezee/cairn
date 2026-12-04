@@ -15,6 +15,7 @@ vault/
   todo.txt
   done.txt
   pomodoro.txt
+  cairn.toml
   notes/
     templates/
   journal/
@@ -36,8 +37,8 @@ vault root.
 
 - The three lists always exist. A missing file is an empty list. Cairn
   creates the file on the first write to the list.
-- Besides the three lists and `pomodoro.txt`, Cairn does not read or
-  change any file in the vault root.
+- Besides the three lists, `pomodoro.txt`, and `cairn.toml`, Cairn does
+  not read or change any file in the vault root.
 
 Words in a task say what the task belongs to. `+name` is a project and
 `@name` is a context.
@@ -65,9 +66,10 @@ or `@someday`.
 
 ### Hidden tasks
 
-The format gives no meaning to any context, and no tag hides a task. A
-front end can hide tasks from a view, such as the next actions or the
-agenda. For each view, the front end has two settings:
+The format gives no meaning to any context, and no tag hides a task on
+its own. The [settings file](#settings) of the vault can hide tasks from a
+view, such as the next actions or the agenda. For each view, the file has
+two settings:
 
 - The contexts that hide a task. A task with one of these contexts is
   hidden.
@@ -75,15 +77,14 @@ agenda. For each view, the front end has two settings:
   hides the task until that date. On that date and after it, the tag hides
   nothing. If the value is not a date, the tag hides the task always.
 
-These settings belong to the front end and are not part of the vault. The
-[command reference](../docs/command-reference.md#hidden-tasks) lists the
-settings of the `cairn` command and their defaults.
+The settings are in the vault, so every front end on every device hides
+the same tasks. [Settings](#settings) lists them and their defaults.
 
 A defer date is the date in a `t:` tag. The
 [todo file format](todo-format.md#tags-that-have-a-meaning-in-cairn)
 specifies the tag. A `t:` tag hides a task only if the settings of a view
-name it. With the default settings of the `cairn` command, the next actions
-hide a task until its `t:` date.
+name it. With the default settings, the next actions hide a task until its
+`t:` date.
 
 ### Next actions
 
@@ -161,6 +162,54 @@ line is one work session or one break that ran to its end.
   log.
 - The timer that runs is device state, and is not in the vault.
 
+## Settings
+
+`cairn.toml` in the vault root holds the settings that every device and
+every front end shares. The file is [TOML](https://toml.io).
+
+```toml
+[calendar]
+ganzhi = false
+
+[pomo]
+work = 25
+short_break = 5
+long_break = 15
+long_break_every = 4
+
+[next]
+hide_contexts = ["waiting", "someday"]
+hide_tags = ["t"]
+
+[list]
+hide_contexts = []
+hide_tags = []
+
+[agenda]
+hide_contexts = ["someday"]
+hide_tags = []
+```
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `ganzhi` in `[calendar]` | A calendar shows the 干支 calendar in place of the Gregorian month and year | `false` |
+| `work` in `[pomo]` | The length of a work session in minutes, 1 or more | 25 |
+| `short_break` in `[pomo]` | The length of a short break in minutes, 1 or more | 5 |
+| `long_break` in `[pomo]` | The length of a long break in minutes, 1 or more | 15 |
+| `long_break_every` in `[pomo]` | A long break follows this number of work sessions in one day. With 0, every break is short. | 4 |
+| `hide_contexts` in a view | The contexts that hide a task from the view, with or without the `@` | See the example |
+| `hide_tags` in a view | The keys of the tags that hide a task from the view, with or without the `:` | See the example |
+
+- `[next]` is the next actions, `[list]` is a plain list of tasks, and
+  `[agenda]` is the agenda. [Hidden tasks](#hidden-tasks) has the rules.
+- A missing file means the defaults. A setting or a table that the file
+  leaves out takes its default. An empty list hides nothing.
+- A setting or a table that this list does not name is an error. A front
+  end then reports the error and does not guess.
+- The settings of one device, such as the editor or the colors of a
+  terminal, are not in this file. Each front end keeps them outside the
+  vault.
+
 ## Notes
 
 - `notes/` contains notes. `notes/` can contain subfolders.
@@ -205,6 +254,7 @@ behind. You can delete it.
 ## State outside the vault
 
 Cairn keeps device state outside the vault, and device state is not part
-of this format. An example is a pomodoro timer that is in progress.
+of this format. Examples are a pomodoro timer that is in progress and the
+editor of one computer.
 [State that belongs to one device](../designs/architecture.md#state-that-belongs-to-one-device)
 lists the device state.

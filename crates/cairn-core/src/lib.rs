@@ -17,6 +17,7 @@
 //! - [`agenda`]: what a calendar shows for each day.
 //! - [`note`]: Markdown notes, wikilinks, and backlinks.
 //! - [`pomodoro`]: the pomodoro timer and the log of work sessions.
+//! - [`settings`]: the settings file of a vault, `cairn.toml`.
 //! - [`storage`]: access to the files of a vault.
 
 pub mod agenda;
@@ -28,6 +29,7 @@ pub mod pomodoro;
 pub mod query;
 pub mod recur;
 pub mod review;
+pub mod settings;
 pub mod storage;
 pub mod task;
 pub mod todo_file;
@@ -39,6 +41,7 @@ pub use ganzhi::{GanZhi, GanZhiMonth, GanZhiYear, LunarDate, StemBranch};
 pub use note::{Link, NewNote, Note, NoteIndex, Related};
 pub use query::{Filter, Show};
 pub use review::{Review, Section, SectionKind};
+pub use settings::Settings;
 pub use storage::{DirStorage, MemoryStorage, Storage};
 pub use task::{Part, PartKind, Task, Word};
 pub use todo_file::TodoFile;

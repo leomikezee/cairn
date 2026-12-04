@@ -3,25 +3,24 @@
 //! The config file is `cairn/config.toml` in the config directory of the
 //! platform. On Linux, that directory is `~/.config`.
 //!
-//! `docs/command-reference.md` shows the file with every setting and its
-//! default.
+//! The config file holds only the settings of this device: the vault
+//! folder, the full-screen interface, the editor, and the command at the end
+//! of a timer. The settings that every device shares are in the settings
+//! file of the vault, which `cairn_core::settings` reads.
 //!
-//! Each view of the tasks has the same two settings. No context and no tag
-//! hides a task on its own. A context or a tag hides a task only when one
-//! of these settings names it.
+//! `docs/command-reference.md` shows both files with every setting and its
+//! default.
 
 use std::fs;
 use std::io::Write;
-use std::num::NonZeroU32;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
 
 use cairn_core::note::{NOTES_DIR, NOTE_DIRS, TEMPLATES_SUBDIR};
-use cairn_core::pomodoro::Lengths;
-use cairn_core::task::{CONTEXT_PREFIX, TAG_SEPARATOR};
-use cairn_core::{Hide, ListKind, Rules};
+use cairn_core::settings::SETTINGS_FILE;
+use cairn_core::{ListKind, Settings};
 
 use crate::app::{fail, CliError, CliResult};
 use crate::tui::theme::{Theme, ThemeSettings};
@@ -49,57 +48,6 @@ pub fn state_dir() -> Option<PathBuf> {
         .map(|dir| dir.join(CONFIG_DIR))
 }
 
-/// The two settings of one view. A field that the config file does not set
-/// is `None` and takes the default of the view from [`Rules::standard`],
-/// which every front end shares.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct View {
-    /// The contexts that hide a task from the view, with or without the
-    /// `@`.
-    pub hide_contexts: Option<Vec<String>>,
-    /// The keys of the tags that hide a task from the view, with or without
-    /// the `:`. A tag with a date as its value hides the task until that
-    /// date. A tag with any other value hides the task always.
-    pub hide_tags: Option<Vec<String>>,
-}
-
-impl View {
-    /// Returns the rules of the view for `cairn-core`. `defaults` holds the
-    /// rules of the view when the config file does not set them.
-    fn hide(&self, defaults: &Hide) -> Hide {
-        Hide {
-            contexts: names(&self.hide_contexts, &defaults.contexts)
-                .iter()
-                .map(|name| name.trim_start_matches(CONTEXT_PREFIX).to_string())
-                .filter(|name| !name.is_empty())
-                .collect(),
-            tags: names(&self.hide_tags, &defaults.tags)
-                .iter()
-                .map(|key| key.trim_end_matches(TAG_SEPARATOR).to_string())
-                .filter(|key| !key.is_empty())
-                .collect(),
-        }
-    }
-
-    /// Returns the view with the default in every field that is not set.
-    fn with_defaults(&self, defaults: &Hide) -> View {
-        View {
-            hide_contexts: Some(names(&self.hide_contexts, &defaults.contexts)),
-            hide_tags: Some(names(&self.hide_tags, &defaults.tags)),
-        }
-    }
-}
-
-/// Returns the names that a field sets, trimmed. Returns the defaults if the
-/// field is not set.
-fn names(field: &Option<Vec<String>>, defaults: &[String]) -> Vec<String> {
-    match field {
-        Some(names) => names.iter().map(|name| name.trim().to_string()).collect(),
-        None => defaults.to_vec(),
-    }
-}
-
 /// Returns a text without the spaces around it. Returns `None` if nothing
 /// is left, because an empty setting means that the setting is off.
 fn non_empty(text: &str) -> Option<String> {
@@ -107,63 +55,15 @@ fn non_empty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// The settings of the pomodoro timer. A setting that the config file
-/// leaves out takes the value of the pomodoro technique.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The settings of the pomodoro timer on this device. The lengths of the
+/// phases are in the settings file of the vault.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Pomo {
-    /// The length of a work session in minutes. The default is 25. A
-    /// length of 0 is not valid, so the type of each length refuses it when
-    /// Cairn reads the file.
-    pub work: NonZeroU32,
-    /// The length of a short break in minutes. The default is 5.
-    pub short_break: NonZeroU32,
-    /// The length of a long break in minutes. The default is 15.
-    pub long_break: NonZeroU32,
-    /// A long break follows this number of work sessions. The default is 4.
-    /// With 0, every break is short.
-    pub long_break_every: u32,
     /// The command that `cairn pomo wait` runs at the end of a timer, for
     /// example `notify-send Cairn`. The message is its last argument. The
     /// default is an empty text, which runs no command.
     pub on_finish: String,
-}
-
-impl Default for Pomo {
-    fn default() -> Pomo {
-        let lengths = Lengths::default();
-        // No default length is 0, so the other value is never used.
-        let minutes = |length| NonZeroU32::new(length).unwrap_or(NonZeroU32::MIN);
-        Pomo {
-            work: minutes(lengths.work),
-            short_break: minutes(lengths.short_break),
-            long_break: minutes(lengths.long_break),
-            long_break_every: lengths.long_break_every,
-            on_finish: String::new(),
-        }
-    }
-}
-
-impl Pomo {
-    /// Returns the length of each phase for `cairn-core`.
-    fn lengths(&self) -> Lengths {
-        Lengths {
-            work: self.work.get(),
-            short_break: self.short_break.get(),
-            long_break: self.long_break.get(),
-            long_break_every: self.long_break_every,
-        }
-    }
-}
-
-/// The settings of the calendar in the full-screen interface. A setting
-/// that the config file leaves out takes its default.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Calendar {
-    /// True if the Agenda tab shows the 干支 calendar in place of the
-    /// Gregorian month and year. The default is false.
-    pub ganzhi: bool,
 }
 
 /// The settings of the full-screen interface. A setting that the config
@@ -267,48 +167,21 @@ impl Editor {
 pub struct Config {
     /// The default vault folder.
     pub vault: Option<PathBuf>,
-    /// The settings of the calendar.
-    #[serde(default)]
-    pub calendar: Calendar,
     /// The settings of the full-screen interface.
     #[serde(default)]
     pub tui: Tui,
-    /// The settings of the pomodoro timer.
+    /// The settings of the pomodoro timer on this device.
     #[serde(default)]
     pub pomo: Pomo,
     /// The settings of the editor.
     #[serde(default)]
     pub editor: Editor,
-    /// What `cairn task next` hides.
-    #[serde(default)]
-    pub next: View,
-    /// What `cairn task list` hides.
-    #[serde(default)]
-    pub list: View,
-    /// What `cairn task agenda` hides.
-    #[serde(default)]
-    pub agenda: View,
 }
 
 impl Config {
-    /// Returns the rules that `cairn-core` applies to each view.
-    pub fn rules(&self) -> Rules {
-        let standard = Rules::standard();
-        Rules {
-            next: self.next.hide(&standard.next),
-            list: self.list.hide(&standard.list),
-            agenda: self.agenda.hide(&standard.agenda),
-        }
-    }
-
     /// Returns true if the full-screen interface reads the mouse.
     pub fn mouse(&self) -> bool {
         self.tui.mouse
-    }
-
-    /// Returns true if the calendar shows the 干支 calendar.
-    pub fn ganzhi(&self) -> bool {
-        self.calendar.ganzhi
     }
 
     /// Returns the command that prints the preview of a note in the
@@ -323,11 +196,6 @@ impl Config {
         Theme::new(self.tui.color && !no_color, self.tui.theme.palette())
     }
 
-    /// Returns the length of each pomodoro phase.
-    pub fn lengths(&self) -> Lengths {
-        self.pomo.lengths()
-    }
-
     /// Returns the command that `cairn pomo wait` runs at the end of a
     /// timer.
     pub fn on_finish(&self) -> Option<String> {
@@ -339,21 +207,15 @@ impl Config {
         self.editor.line_arg.trim().to_string()
     }
 
-    /// Returns the config with the default in every setting that is not
-    /// set. `cairn init` writes this config, so the file shows every setting
-    /// that a person can change. Only the views can have a setting that is
-    /// not set, because each view has its own defaults.
-    pub fn with_defaults(self) -> Config {
-        let standard = Rules::standard();
-        Config {
-            next: self.next.with_defaults(&standard.next),
-            list: self.list.with_defaults(&standard.list),
-            agenda: self.agenda.with_defaults(&standard.agenda),
-            ..self
-        }
-    }
-
     pub fn parse(text: &str) -> CliResult<Config> {
+        let moved = moved_settings(text);
+        if !moved.is_empty() {
+            return fail(format!(
+                "the config file is not valid: {} belong in {SETTINGS_FILE} in the vault folder \
+                 now, so that every device shares them. Move them there.",
+                moved.join(", ")
+            ));
+        }
         let config: Config = toml::from_str(text)
             .map_err(|error| CliError::Message(format!("the config file is not valid: {error}")))?;
         config.editor.check()?;
@@ -366,6 +228,41 @@ impl Config {
     }
 }
 
+/// Returns the settings in the text of a config file that belong in the
+/// settings file of the vault, such as `[next]` or `work in [pomo]`. The
+/// names come from the two types of settings, so this list cannot go out of
+/// date. Returns an empty list for a text that is not TOML, because the
+/// parser of the config file then reports the error.
+fn moved_settings(text: &str) -> Vec<String> {
+    let table = |value: Option<toml::Value>| value.and_then(|value| value.as_table().cloned());
+    let (Ok(found), Some(vault), Some(device)) = (
+        text.parse::<toml::Table>(),
+        table(toml::Value::try_from(Settings::default().with_defaults()).ok()),
+        table(toml::Value::try_from(Config::default()).ok()),
+    ) else {
+        return Vec::new();
+    };
+    let mut moved = Vec::new();
+    for (name, value) in &vault {
+        let Some(here) = found.get(name) else {
+            continue;
+        };
+        match (device.get(name), value.as_table(), here.as_table()) {
+            // The whole table moved.
+            (None, _, _) => moved.push(format!("[{name}]")),
+            // The table is in both files, and some of its settings moved.
+            (Some(_), Some(settings), Some(here)) => {
+                for setting in settings.keys().filter(|key| here.contains_key(*key)) {
+                    moved.push(format!("{setting} in [{name}]"));
+                }
+            }
+            _ => {}
+        }
+    }
+    moved.sort();
+    moved
+}
+
 /// Returns the path of the config file. Returns `None` if the platform has
 /// no config directory.
 pub fn config_path() -> Option<PathBuf> {
@@ -375,9 +272,14 @@ pub fn config_path() -> Option<PathBuf> {
 /// Reads a config file from `path`. Returns the default config if the file
 /// does not exist.
 pub fn load(path: &Path) -> CliResult<Config> {
+    Config::parse(&read_or_empty(path)?)
+}
+
+/// Returns the text of a file, or an empty text if the file does not exist.
+fn read_or_empty(path: &Path) -> CliResult<String> {
     match fs::read_to_string(path) {
-        Ok(text) => Config::parse(&text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(error.into()),
     }
 }
@@ -448,12 +350,21 @@ fn add_missing(target: &mut Table, defaults: &Table) {
     }
 }
 
+/// Returns `text` with each setting of `complete` that `text` does not
+/// have. The function edits `text` and does not write a new file from the
+/// parsed settings, so the comments, the order, and the values in `text`
+/// stay. `name` names the file in an error message.
+fn completed(text: &str, complete: &str, name: &str) -> CliResult<DocumentMut> {
+    let invalid = |error| CliError::Message(format!("{name} is not valid: {error}"));
+    let complete: DocumentMut = complete.parse().map_err(invalid)?;
+    let mut document: DocumentMut = text.parse().map_err(invalid)?;
+    add_missing(document.as_table_mut(), complete.as_table());
+    Ok(document)
+}
+
 /// Returns the text of the config file for the vault in `folder`. `text` is
-/// the config file as it is now, or an empty text if there is none.
-///
-/// The result has the path of the folder and every setting with its value.
-/// The function edits `text` and does not write a new file from the parsed
-/// settings, so the comments, the order, and the values in `text` stay.
+/// the config file as it is now, or an empty text if there is none. The
+/// result has the path of the folder and every setting with its value.
 fn config_text(text: &str, folder: &Path) -> CliResult<String> {
     let Some(folder_text) = folder.to_str() else {
         return fail(format!(
@@ -461,36 +372,38 @@ fn config_text(text: &str, folder: &Path) -> CliResult<String> {
             folder.display()
         ));
     };
-    let complete = Config::parse(text)?.with_defaults().to_text()?;
-    let invalid = |error| CliError::Message(format!("the config file is not valid: {error}"));
-    let complete: DocumentMut = complete.parse().map_err(invalid)?;
-    let mut document: DocumentMut = text.parse().map_err(invalid)?;
-    add_missing(document.as_table_mut(), complete.as_table());
+    let complete = Config::parse(text)?.to_text()?;
+    let mut document = completed(text, &complete, "the config file")?;
     document[VAULT_SETTING] = toml_edit::value(folder_text);
     Ok(document.to_string())
 }
 
+/// Returns the text of the settings file of a vault. `text` is the file as
+/// it is now, or an empty text if there is none. The result has every
+/// setting with its value.
+fn settings_text(text: &str) -> CliResult<String> {
+    let complete = Settings::parse(text)?.with_defaults().to_text()?;
+    Ok(completed(text, &complete, SETTINGS_FILE)?.to_string())
+}
+
 /// Creates the vault in a folder and writes the config file. The config
-/// file gets the path of the folder and every setting with its value. A
-/// setting that the file already has keeps its value and its comments.
+/// file gets the path of the folder and every setting with its value, and
+/// so does the settings file of the vault. A setting that a file already
+/// has keeps its value and its comments.
 pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
     let folder = match path {
         Some(path) => path,
         None => std::env::current_dir()?,
     };
-    // Do every check before the first change, so that a typo in the config
-    // file or a folder name that the file cannot hold does not leave a
-    // vault behind without a config file that names it.
+    // Do every check before the first change, so that a typo in a settings
+    // file or a folder name that the config file cannot hold does not leave
+    // a vault behind without a config file that names it.
     let Some(config_file) = config_path() else {
         return fail(format!(
             "this platform has no config directory. Set {VAULT_VARIABLE}."
         ));
     };
-    let text = match fs::read_to_string(&config_file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
-    };
+    let text = read_or_empty(&config_file)?;
     Config::parse(&text)?;
     if folder.to_str().is_none() {
         return fail(format!(
@@ -498,14 +411,26 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
             folder.display()
         ));
     }
+    let settings_file = folder.join(SETTINGS_FILE);
+    let settings_exists = settings_file.exists();
+    let settings_before = read_or_empty(&settings_file)?;
+    let settings_after = settings_text(&settings_before)?;
 
-    let created = create_vault(&folder)?;
+    let mut created = create_vault(&folder)?;
     let folder = folder.canonicalize()?;
     let text = config_text(&text, &folder)?;
     if let Some(parent) = config_file.parent() {
         fs::create_dir_all(parent)?;
     }
     fs::write(&config_file, text)?;
+    // A file that has every setting stays as it is, so that a sync tool
+    // sees no change.
+    if settings_after != settings_before {
+        fs::write(&settings_file, settings_after)?;
+    }
+    if !settings_exists {
+        created.push(SETTINGS_FILE.to_string());
+    }
 
     writeln!(out, "vault: {}", folder.display())?;
     for name in &created {
@@ -520,40 +445,30 @@ mod tests {
     use super::*;
     use crate::tui::theme::{Palette, Preset};
 
-    fn strings(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| name.to_string()).collect()
-    }
-
     #[test]
     fn the_config_text_round_trips() {
         let config = Config {
             vault: Some(PathBuf::from("/home/you/vault")),
             ..Config::default()
-        }
-        .with_defaults();
+        };
         let text = config.to_text().unwrap();
         assert!(text.starts_with("vault = \"/home/you/vault\"\n"), "{text}");
-        // The written file shows every setting of every view.
+        // The written file shows every setting of this device.
         for part in [
-            "[calendar]",
-            "ganzhi = false",
             "[tui]",
             "mouse = true",
             "color = true",
             "preview_command = \"\"",
             "[pomo]",
-            "work = 25",
-            "long_break_every = 4",
             "on_finish = \"\"",
             "[editor]",
             "line_arg = \"+{line}\"",
-            "[next]",
-            "[list]",
-            "[agenda]",
-            "hide_contexts",
-            "hide_tags",
         ] {
             assert!(text.contains(part), "{part} is missing from:\n{text}");
+        }
+        // The settings that every device shares are not in this file.
+        for part in ["[calendar]", "[next]", "work = "] {
+            assert!(!text.contains(part), "{part} is in:\n{text}");
         }
         // Without a preset, the colors are the colors of the terminal. The
         // file names no preset and no color, so that a preset that a person
@@ -564,21 +479,20 @@ mod tests {
     }
 
     #[test]
-    fn a_config_without_settings_takes_the_defaults() {
-        for text in ["", "vault = \"/v\"\n", "[next]\n"] {
-            let rules = Config::parse(text).unwrap().rules();
-            assert_eq!(
-                rules.next.contexts,
-                strings(&["waiting", "someday"]),
-                "{text:?}"
-            );
-            assert_eq!(rules.next.tags, strings(&["t"]), "{text:?}");
-            assert!(rules.list.contexts.is_empty(), "{text:?}");
-            assert!(rules.list.tags.is_empty(), "{text:?}");
-            assert_eq!(rules.agenda.contexts, strings(&["someday"]), "{text:?}");
-            assert!(rules.agenda.tags.is_empty(), "{text:?}");
-        }
-        assert!(Config::parse("vault = 3").is_err());
+    fn a_setting_of_the_vault_in_the_config_file_says_where_it_goes() {
+        let text = "vault = \"/v\"\n\
+                    [calendar]\nganzhi = true\n\
+                    [pomo]\nwork = 50\non_finish = \"notify-send\"\n\
+                    [next]\nhide_contexts = []\n";
+        let error = Config::parse(text).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "the config file is not valid: [calendar], [next], work in [pomo] belong in \
+             cairn.toml in the vault folder now, so that every device shares them. Move them \
+             there."
+        );
+        // The settings of this device in the same tables are valid.
+        assert!(Config::parse("[pomo]\non_finish = \"notify-send\"\n").is_ok());
     }
 
     #[test]
@@ -688,36 +602,9 @@ mod tests {
     }
 
     #[test]
-    fn the_ganzhi_calendar_is_off_unless_the_config_turns_it_on() {
-        assert!(!Config::parse("").unwrap().ganzhi());
-        assert!(!Config::parse("[calendar]\n").unwrap().ganzhi());
-        assert!(!Config::parse("[calendar]\nganzhi = false\n")
-            .unwrap()
-            .ganzhi());
-        assert!(Config::parse("[calendar]\nganzhi = true\n")
-            .unwrap()
-            .ganzhi());
-        // The calendar table has only the setting that Cairn knows.
-        assert!(Config::parse("[calendar]\nlunar = true\n").is_err());
-    }
-
-    #[test]
-    fn pomodoro_settings_come_from_the_config() {
-        let default = Config::parse("").unwrap();
-        assert_eq!(default.lengths(), Lengths::default());
-        assert_eq!(default.on_finish(), None);
-
-        let text = "[pomo]\n\
-                    work = 50\n\
-                    long_break_every = 0\n\
-                    on_finish = \" notify-send Cairn \"\n";
-        let config = Config::parse(text).unwrap();
-        let lengths = config.lengths();
-        assert_eq!(lengths.work, 50);
-        assert_eq!(lengths.long_break_every, 0);
-        // The setting that the file leaves out keeps its default.
-        assert_eq!(lengths.short_break, 5);
-        assert_eq!(lengths.long_break, 15);
+    fn the_command_at_the_end_of_a_timer_comes_from_the_config() {
+        assert_eq!(Config::parse("").unwrap().on_finish(), None);
+        let config = Config::parse("[pomo]\non_finish = \" notify-send Cairn \"\n").unwrap();
         assert_eq!(config.on_finish(), Some("notify-send Cairn".to_string()));
     }
 
@@ -748,15 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn a_length_of_zero_minutes_is_not_valid() {
-        for setting in ["work", "short_break", "long_break"] {
-            let text = format!("[pomo]\n{setting} = 0\n");
-            let error = Config::parse(&text).unwrap_err().to_string();
-            assert!(error.starts_with("the config file is not valid"), "{error}");
-        }
-    }
-
-    #[test]
     fn a_setting_that_cairn_does_not_know_is_not_valid() {
         for text in [
             "[pomodoro]\nwork = 50\n",
@@ -773,21 +651,16 @@ mod tests {
         let before = "# My settings.\n\
                       vault = \"/old/vault\"\n\
                       \n\
-                      [pomo]\n\
-                      # Long sessions.\n\
-                      work = 50\n\
-                      \n\
-                      [next]\n\
-                      hide_contexts = [\"waiting\"] # No someday list.\n";
+                      [tui]\n\
+                      # No mouse over ssh.\n\
+                      mouse = false\n";
         let after = config_text(before, Path::new("/new/vault")).unwrap();
         for part in [
             "# My settings.\nvault = \"/new/vault\"\n",
-            "[pomo]\n# Long sessions.\nwork = 50\n",
-            "hide_contexts = [\"waiting\"] # No someday list.\n",
+            "[tui]\n# No mouse over ssh.\nmouse = false\n",
             // The settings that the file did not have get their defaults.
-            "short_break = 5\n",
-            "hide_tags = [\"t\"]\n",
-            "[agenda]\n",
+            "color = true\n",
+            "on_finish = \"\"\n",
         ] {
             assert!(after.contains(part), "{part:?} is not in:\n{after}");
         }
@@ -795,8 +668,7 @@ mod tests {
         // The new text is a valid config file with the same values.
         let config = Config::parse(&after).unwrap();
         assert_eq!(config.vault, Some(PathBuf::from("/new/vault")));
-        assert_eq!(config.lengths().work, 50);
-        assert_eq!(config.rules().next.contexts, strings(&["waiting"]));
+        assert!(!config.mouse());
         // A second run changes nothing.
         assert_eq!(config_text(&after, Path::new("/new/vault")).unwrap(), after);
     }
@@ -807,10 +679,34 @@ mod tests {
         let expected = Config {
             vault: Some(PathBuf::from("/home/you/vault")),
             ..Config::default()
-        }
-        .with_defaults();
+        };
         assert_eq!(Config::parse(&text).unwrap(), expected);
         assert!(text.starts_with("vault = \"/home/you/vault\"\n"), "{text}");
+    }
+
+    #[test]
+    fn init_completes_the_settings_file_of_the_vault_and_keeps_its_comments() {
+        let before = "[pomo]\n# Long sessions.\nwork = 50\n";
+        let after = settings_text(before).unwrap();
+        for part in [
+            "[pomo]\n# Long sessions.\nwork = 50\n",
+            "short_break = 5\n",
+            "[next]\nhide_contexts = [\"waiting\", \"someday\"]\n",
+            "[calendar]\nganzhi = false\n",
+        ] {
+            assert!(after.contains(part), "{part:?} is not in:\n{after}");
+        }
+        assert_eq!(Settings::parse(&after).unwrap().lengths().work, 50);
+        // A second run changes nothing.
+        assert_eq!(settings_text(&after).unwrap(), after);
+        // A new vault gets every setting with its default.
+        let new = settings_text("").unwrap();
+        assert_eq!(
+            Settings::parse(&new).unwrap(),
+            Settings::default().with_defaults()
+        );
+        // A settings file that is not valid stops init.
+        assert!(settings_text("[pomo]\nwork = 0\n").is_err());
     }
 
     #[test]
@@ -818,26 +714,6 @@ mod tests {
         // The format fixes the keys, so a `[tags]` table is an unknown
         // setting.
         assert!(Config::parse("[tags]\ndue = [\"截止\"]\n").is_err());
-    }
-
-    #[test]
-    fn each_setting_of_each_view_can_change_alone() {
-        let text = "[next]\n\
-                    hide_contexts = [\"@blocked\", \" later \", \"\"]\n\
-                    [list]\n\
-                    hide_tags = [\"start:\", \"hidden\"]\n\
-                    [agenda]\n\
-                    hide_contexts = []\n";
-        let rules = Config::parse(text).unwrap().rules();
-        // A name can have the `@` or the `:`, and spaces around it.
-        assert_eq!(rules.next.contexts, strings(&["blocked", "later"]));
-        // The setting that the file leaves out keeps its default.
-        assert_eq!(rules.next.tags, strings(&["t"]));
-        assert!(rules.list.contexts.is_empty());
-        assert_eq!(rules.list.tags, strings(&["start", "hidden"]));
-        // An empty list hides nothing.
-        assert!(rules.agenda.contexts.is_empty());
-        assert!(rules.agenda.tags.is_empty());
     }
 
     #[test]

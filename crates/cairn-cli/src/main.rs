@@ -1,7 +1,7 @@
 //! The `cairn` command.
 //!
 //! This file reads the arguments, the environment, and the config file,
-//! which `cairn-core` must not read. [`app`] reads the clock. The modules
+//! which `cairn-core` must not read, and the settings file of the vault. [`app`] reads the clock. The modules
 //! [`task`], [`note`], [`pomo`], and [`tui`] run the commands.
 
 mod app;
@@ -15,7 +15,7 @@ mod tui;
 use std::io;
 use std::process::ExitCode;
 
-use cairn_core::DirStorage;
+use cairn_core::{DirStorage, Settings};
 use clap::Parser;
 
 use crate::app::{fail, CliError, CliResult, Clock, Ctx};
@@ -62,8 +62,10 @@ fn run(cli: Cli) -> CliResult<()> {
             let Some(state_dir) = config::state_dir() else {
                 return fail("this platform has no folder for the state of Cairn");
             };
+            let storage = DirStorage::new(vault);
+            let settings = Settings::load(&storage)?;
             let mut ctx = Ctx {
-                storage: DirStorage::new(vault),
+                storage,
                 today: clock.today,
                 hour: clock.hour,
                 minute: clock.minute,
@@ -71,13 +73,13 @@ fn run(cli: Cli) -> CliResult<()> {
                 line_arg: config.line_arg(),
                 config_path,
                 no_color,
-                rules: config.rules(),
+                rules: settings.rules(),
                 now: clock.now,
                 state_dir,
-                lengths: config.lengths(),
+                lengths: settings.lengths(),
                 on_finish: config.on_finish(),
                 mouse: config.mouse(),
-                ganzhi: config.ganzhi(),
+                ganzhi: settings.ganzhi(),
                 theme: config.theme(no_color),
                 preview_command: config.preview_command(),
                 out: &mut out,

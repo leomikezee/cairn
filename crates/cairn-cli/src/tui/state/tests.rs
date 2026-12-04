@@ -1,6 +1,6 @@
 use super::*;
-use crate::config::Config;
 use cairn_core::MemoryStorage;
+use cairn_core::Rules;
 
 fn today() -> Date {
     Date::new(2026, 11, 27).unwrap()
@@ -25,7 +25,7 @@ fn storage() -> MemoryStorage {
 }
 
 fn app() -> App {
-    App::load(&storage(), Config::default().rules(), today()).unwrap()
+    App::load(&storage(), Rules::standard(), today()).unwrap()
 }
 
 fn texts(app: &App) -> Vec<&str> {
@@ -112,7 +112,7 @@ fn the_selection_stays_in_the_list_and_each_tab_keeps_its_place() {
 #[test]
 fn completing_a_task_writes_the_file_and_updates_the_list() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.complete(&mut storage).unwrap();
     assert_eq!(app.message, "completed todo:1");
     // The completed task moved to the archive, so the next task is on
@@ -138,7 +138,7 @@ fn completing_a_task_writes_the_file_and_updates_the_list() {
 #[test]
 fn the_journal_note_is_for_the_day_of_the_view_or_for_today() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The Next tab has no day, so the note is for today.
     assert_eq!(
         app.journal_note(&mut storage).unwrap(),
@@ -168,7 +168,7 @@ fn the_journal_note_is_for_the_day_of_the_view_or_for_today() {
 #[test]
 fn a_task_moves_to_the_list_that_a_person_names() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The selected task is the first task of the todo list.
     app.ask_move();
     assert!(matches!(app.mode(), Mode::MoveTo(ListKind::Todo, 0)));
@@ -202,7 +202,7 @@ fn archiving_moves_the_completed_tasks_to_the_archive() {
     // todo list.
     let text = format!("x 2026-11-26 Paid the bill\n{}", todo(&storage));
     storage.write("todo.txt", &text).unwrap();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     assert_eq!(app.unarchived(), 1);
     // A task that the interface completes goes to the archive at once.
     app.complete(&mut storage).unwrap();
@@ -240,7 +240,7 @@ fn todo(storage: &MemoryStorage) -> String {
 #[test]
 fn adds_a_task_to_the_inbox() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     answer(&mut app, &mut storage, Prompt::Add, "Buy grout +kitchen");
     assert_eq!(app.message, "added inbox:3");
     assert!(matches!(app.mode(), Mode::Normal));
@@ -260,7 +260,7 @@ fn adds_a_task_to_the_inbox() {
 #[test]
 fn edits_the_line_of_the_selected_task() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.ask(Prompt::Edit);
     // The input line starts with the line of the file.
     assert_eq!(
@@ -276,7 +276,7 @@ fn edits_the_line_of_the_selected_task() {
 #[test]
 fn editing_needs_a_selected_task() {
     let storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Notes);
     app.ask(Prompt::Edit);
     assert!(matches!(app.mode(), Mode::Normal));
@@ -286,7 +286,7 @@ fn editing_needs_a_selected_task() {
 #[test]
 fn deletes_a_task_only_after_a_yes() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     let before = todo(&storage);
     app.ask_delete();
     assert!(matches!(app.mode(), Mode::ConfirmDelete(ListKind::Todo, 0)));
@@ -303,7 +303,7 @@ fn deletes_a_task_only_after_a_yes() {
 #[test]
 fn moves_a_task_in_its_file_and_from_the_inbox() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The Next tab shows the first two tasks of the todo list. The
     // first row has no row above it, so it does not move up.
     let before = todo(&storage);
@@ -336,7 +336,7 @@ fn moves_a_task_in_its_file_and_from_the_inbox() {
 #[test]
 fn the_filter_selects_rows_in_every_tab() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     answer(&mut app, &mut storage, Prompt::Filter, "+kitchen");
     assert_eq!(app.filter(), "+kitchen");
     assert_eq!(
@@ -368,7 +368,7 @@ fn esc_goes_back_one_level_and_never_quits() {
         ("notes/projects/plan.md", "# Plan\n\nTiles and grout.\n"),
         ("notes/idea.md", "# Idea\n"),
     ]);
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // In a folder of the Notes tab, with a filter, and with the focus
     // on the preview of a note.
     app.set_tab(Tab::Notes);
@@ -448,7 +448,7 @@ fn a_reload_that_fails_keeps_the_lists_and_the_rows() {
 #[test]
 fn a_reload_keeps_the_selected_task_when_lines_move() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.move_by(1);
     assert_eq!(
         app.current().unwrap().text,
@@ -490,7 +490,7 @@ fn a_reload_keeps_the_selected_task_when_lines_move() {
 #[test]
 fn a_reload_keeps_the_selected_task_of_the_details_pane() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Projects);
     app.enter();
     assert_eq!(app.focus(), Focus::Detail);
@@ -511,7 +511,7 @@ fn a_reload_keeps_the_selected_task_of_the_details_pane() {
 #[test]
 fn a_reload_keeps_the_selected_note_by_its_path() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Notes);
     app.select(1);
     assert_eq!(app.current().unwrap().text, "grout  Grout");
@@ -527,7 +527,7 @@ fn a_reload_keeps_the_selected_note_by_its_path() {
 #[test]
 fn a_change_from_another_program_stops_the_write() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     storage.write("todo.txt", "Task from a phone\n").unwrap();
     app.complete(&mut storage).unwrap();
     assert_eq!(app.message, CHANGED_ON_DISK);
@@ -553,7 +553,7 @@ fn a_change_from_another_program_stops_the_write() {
 #[test]
 fn the_review_tab_shows_each_group_below_its_title() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Review);
     assert_eq!(
         texts(&app),
@@ -616,7 +616,7 @@ fn the_review_tab_shows_each_group_below_its_title() {
 #[test]
 fn a_change_on_disk_shows_after_a_reload_from_the_watcher() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // A reload without a change says nothing.
     app.reload_changed(&storage, true, false).unwrap();
     assert_eq!(app.message, "");
@@ -654,7 +654,7 @@ fn filed_notes() -> MemoryStorage {
 #[test]
 fn the_notes_tab_walks_through_the_folders() {
     let storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Notes);
     assert!(app.browser());
     // The tab opens in the folder of the notes. That folder is the top
@@ -706,7 +706,7 @@ fn the_notes_tab_walks_through_the_folders() {
 #[test]
 fn the_journal_folder_has_no_folder_above_and_leads_back_to_the_notes() {
     let storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Notes);
     // A link to a journal note opens the folder of the journal.
     app.show_in_notes("journal".to_string(), &RowKind::Note(0));
@@ -725,7 +725,7 @@ fn the_journal_folder_has_no_folder_above_and_leads_back_to_the_notes() {
 #[test]
 fn a_folder_that_is_gone_shows_the_folder_above_it() {
     let mut storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Notes);
     app.open_selected();
     app.open_selected();
@@ -779,7 +779,7 @@ fn the_ganzhi_calendar_moves_by_ganzhi_months_and_years() {
 #[test]
 fn the_agenda_tab_has_five_views() {
     let storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The views belong to the Agenda tab only.
     app.cycle_view(1);
     assert_eq!(app.agenda_view(), None);
@@ -871,7 +871,7 @@ fn a_day_of_the_month_grid_has_counts_and_projects() {
              2026-11-28 10:00 5m phase:short-break\n",
         ),
     ]);
-    let app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let app = App::load(&storage, Rules::standard(), today()).unwrap();
     let first = Date::new(2026, 11, 1).unwrap();
     let last = Date::new(2026, 11, 30).unwrap();
     let items = app.month_items(first, last);
@@ -898,7 +898,7 @@ fn a_day_of_the_month_grid_has_counts_and_projects() {
 #[test]
 fn the_day_view_and_the_week_view_have_tasks_that_the_keys_work_on() {
     let mut storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Agenda);
     app.set_view(AgendaView::Day);
     assert_eq!(
@@ -984,7 +984,7 @@ fn the_day_view_and_the_week_view_have_tasks_that_the_keys_work_on() {
 #[test]
 fn the_details_pane_has_rows_that_the_keys_work_on() {
     let mut storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The details of a task without a project and a note have no row
     // to select, so the pane does not take the focus.
     app.enter();
@@ -1077,7 +1077,7 @@ fn the_details_pane_has_rows_that_the_keys_work_on() {
 #[test]
 fn the_day_next_to_a_grid_has_tasks_that_the_keys_work_on() {
     let mut storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Agenda);
     app.set_view(AgendaView::Month);
     // A grid has no rows, so the list has no task.
@@ -1102,7 +1102,7 @@ fn the_day_next_to_a_grid_has_tasks_that_the_keys_work_on() {
 fn the_texts_of_the_tasks_start_in_one_column() {
     let lines: String = (1..=10).map(|number| format!("Task {number}\n")).collect();
     let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
-    let app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let app = App::load(&storage, Rules::standard(), today()).unwrap();
     let rows = texts(&app);
     assert_eq!(rows[0], "todo:1   Task 1");
     assert_eq!(rows[8], "todo:9   Task 9");
@@ -1122,7 +1122,7 @@ fn a_note_that_is_linked_in_two_ways_shows_once() {
              Also [[Nonexistent note]].\n",
         ),
     ]);
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.set_tab(Tab::Notes);
     // The second note links to the first one by its title, its id, and
     // an alias. The count is the number of rows.
@@ -1143,7 +1143,7 @@ fn a_note_that_is_linked_in_two_ways_shows_once() {
 #[test]
 fn the_focus_goes_round_the_panes_of_a_note() {
     let storage = storage();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // A task has no preview. Its details take the focus if they have a
     // row to select.
     app.select(1);
@@ -1190,7 +1190,7 @@ fn the_focus_goes_round_the_panes_of_a_note() {
 #[test]
 fn the_folder_above_takes_the_focus_and_opens_its_rows() {
     let storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     let current = |app: &App| app.current().map(|row| row.text);
     app.set_tab(Tab::Notes);
     // The top folder of the tab has no folder above it, so the first
@@ -1237,7 +1237,7 @@ fn the_folder_above_takes_the_focus_and_opens_its_rows() {
 #[test]
 fn a_completed_task_opens_again() {
     let mut storage = filed_notes();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // An open task does not open again.
     let before = todo(&storage);
     app.reopen(&mut storage).unwrap();
@@ -1275,7 +1275,7 @@ fn a_completed_task_opens_again() {
 fn a_drag_moves_a_task_to_another_row_of_its_list() {
     let lines = "one\ntwo\nthree\nfour\n";
     let mut storage = MemoryStorage::with_files(&[("todo.txt", lines)]);
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The button goes down on the first task and up on the third one.
     app.start_row_drag(0);
     assert_eq!(app.row_drag(), Some((0, 0)));
@@ -1424,7 +1424,7 @@ fn the_details_show_a_project_and_a_note() {
 #[test]
 fn a_narrow_screen_has_only_the_list_as_a_pane() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob +work\n")]);
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     // The task has a project, so a wide screen has the details too.
     assert_eq!(app.panes(), vec![Focus::List, Focus::Detail]);
     app.cycle_focus(1);
@@ -1444,7 +1444,7 @@ fn a_narrow_screen_has_only_the_list_as_a_pane() {
 
 #[test]
 fn an_empty_list_has_no_selection() {
-    let mut app = App::load(&MemoryStorage::new(), Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&MemoryStorage::new(), Rules::standard(), today()).unwrap();
     assert!(app.rows().is_empty());
     assert_eq!(app.current(), None);
     app.move_by(3);
@@ -1471,7 +1471,7 @@ fn creates_a_note_and_a_note_from_a_template_in_the_current_folder() {
         ),
         ("notes/templates/work/standup.md", "## Notes\n\n{{title}}\n"),
     ]);
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
 
     // Outside the Notes tab, a new note goes into `notes/`.
     app.ask(Prompt::NewNote);
@@ -1515,7 +1515,7 @@ fn creates_a_note_and_a_note_from_a_template_in_the_current_folder() {
 #[test]
 fn opening_the_template_picker_without_templates_shows_a_message() {
     let storage = MemoryStorage::new();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.open_template_picker(&storage).unwrap();
     assert!(matches!(app.mode(), Mode::Normal));
     assert_eq!(app.message, "no templates in notes/templates/");
@@ -1524,7 +1524,7 @@ fn opening_the_template_picker_without_templates_shows_a_message() {
 #[test]
 fn creates_a_template_through_the_new_template_prompt() {
     let mut storage = MemoryStorage::new();
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.ask(Prompt::NewTemplate);
     *app.input_mut().unwrap() = Input::new("work/meeting".to_string());
     let path = app.submit_at(&mut storage, 10, 30).unwrap();
@@ -1541,7 +1541,7 @@ fn creates_a_template_through_the_new_template_prompt() {
 #[test]
 fn the_new_template_prompt_opens_a_template_that_exists() {
     let mut storage = MemoryStorage::with_files(&[("notes/templates/meeting.md", "# {{title}}\n")]);
-    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    let mut app = App::load(&storage, Rules::standard(), today()).unwrap();
     app.ask(Prompt::NewTemplate);
     *app.input_mut().unwrap() = Input::new("meeting".to_string());
     let path = app.submit_at(&mut storage, 10, 30).unwrap();

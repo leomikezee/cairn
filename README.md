@@ -84,7 +84,9 @@ inputs.cairn = {
 
 The Home Manager module installs `cairn` for one user and can write its
 config file. The settings are the settings of `config.toml`, which the
-[command reference](docs/command-reference.md) lists:
+[command reference](docs/command-reference.md#the-config-file-of-a-device)
+lists. The settings that every device shares are in `cairn.toml` in the
+vault, so they are not part of the module:
 
 ```nix
 # In the modules of home-manager.users.you, or of a standalone Home

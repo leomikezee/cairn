@@ -17,6 +17,8 @@ serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
 thiserror = "2"
+# The settings file of a vault, `cairn.toml`. The crate is pure Rust.
+toml = "1"
 # The 干支 calendar and the solar terms. `ganzhi.rs` is the only module
 # that uses this crate.
 tyme4rs = "1.5"
