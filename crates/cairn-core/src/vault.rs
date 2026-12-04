@@ -349,6 +349,45 @@ pub struct Rules {
     pub tags: TagKeys,
 }
 
+/// The context of a task that waits for another person, in the standard
+/// rules. GTD calls it waiting for.
+pub const WAITING_CONTEXT: &str = "waiting";
+/// The context of a task that the person has not committed to, in the
+/// standard rules. GTD calls it someday or maybe.
+pub const SOMEDAY_CONTEXT: &str = "someday";
+
+impl Rules {
+    /// Returns the rules that every front end offers until the person
+    /// changes them. They follow GTD:
+    ///
+    /// - The next actions are what the person can do now. They hide a task
+    ///   that waits for another person, a task with no commitment, and a
+    ///   task with a defer date in the future.
+    /// - A plain list is the full view, so it hides nothing.
+    /// - The agenda shows the dates that the person must meet. A due date on
+    ///   a task with no commitment is not one. A waiting task and a deferred
+    ///   task still have a due date to meet, so the agenda shows them.
+    ///
+    /// The format gives these words no meaning. These rules only give a
+    /// front end the same start as every other front end.
+    pub fn standard() -> Rules {
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let tags = TagKeys::default();
+        Rules {
+            next: Hide {
+                contexts: names(&[WAITING_CONTEXT, SOMEDAY_CONTEXT]),
+                tags: tags.defer.clone(),
+            },
+            list: Hide::default(),
+            agenda: Hide {
+                contexts: names(&[SOMEDAY_CONTEXT]),
+                tags: Vec::new(),
+            },
+            tags,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vault {
     /// The lists in this order: the inbox, the todo list, and the archive.
@@ -881,6 +920,42 @@ mod tests {
         for text in ["todo", "todo:", "todo:0", "todo:x", "kitchen:1", ":1", "3"] {
             assert!(text.parse::<TaskRef>().is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn the_standard_rules_follow_gtd() {
+        let vault = Vault::load(&sample())
+            .unwrap()
+            .with_rules(Rules::standard());
+        let today = d("2026-11-27");
+        // The next actions hide the waiting task, the task with no
+        // commitment, and the task with a defer date in the future.
+        assert_eq!(
+            bodies(&vault.next_actions(today)),
+            vec![
+                "(A) Call Bob @phone due:2026-11-28",
+                "Buy milk @errands",
+                "Measure the wall +kitchen @home",
+                "Order tiles +kitchen @computer due:2026-11-25",
+            ]
+        );
+        // The agenda hides only the task with no commitment.
+        let agenda: Vec<String> = vault
+            .agenda(today, d("2027-12-31"))
+            .iter()
+            .map(|(_, entry)| entry.task.to_string())
+            .collect();
+        assert_eq!(
+            agenda,
+            vec![
+                "Order tiles +kitchen @computer due:2026-11-25",
+                "(A) Call Bob @phone due:2026-11-28",
+                "Quote from Ann +kitchen @waiting due:2026-11-30",
+                "Renew passport t:2026-12-15 due:2027-01-10",
+            ]
+        );
+        // A plain list hides nothing.
+        assert_eq!(Rules::standard().list, Hide::default());
     }
 
     #[test]

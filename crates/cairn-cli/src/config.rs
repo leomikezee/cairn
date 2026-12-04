@@ -51,35 +51,9 @@ pub fn state_dir() -> Option<PathBuf> {
         .map(|dir| dir.join(CONFIG_DIR))
 }
 
-/// The contexts and the tags that hide a task from one view when the config
-/// file does not set them.
-struct Defaults {
-    contexts: &'static [&'static str],
-    tags: &'static [&'static str],
-}
-
-/// `cairn task next` shows what you can do now. The view therefore hides a
-/// task that waits for another person, a task with no commitment, and a
-/// task with a defer date in the future.
-const NEXT_DEFAULTS: Defaults = Defaults {
-    contexts: &["waiting", "someday"],
-    tags: &["t"],
-};
-/// `cairn task list` is the full view, so it hides nothing.
-const LIST_DEFAULTS: Defaults = Defaults {
-    contexts: &[],
-    tags: &[],
-};
-/// `cairn task agenda` shows dates that you must meet. A due date on a task
-/// with no commitment is not one. A waiting task and a deferred task still
-/// have a due date to meet, so the agenda shows them.
-const AGENDA_DEFAULTS: Defaults = Defaults {
-    contexts: &["someday"],
-    tags: &[],
-};
-
 /// The two settings of one view. A field that the config file does not set
-/// is `None` and takes the default of the view.
+/// is `None` and takes the default of the view from [`Rules::standard`],
+/// which every front end shares.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct View {
@@ -93,15 +67,16 @@ pub struct View {
 }
 
 impl View {
-    /// Returns the rules of the view for `cairn-core`.
-    fn hide(&self, defaults: &Defaults) -> Hide {
+    /// Returns the rules of the view for `cairn-core`. `defaults` holds the
+    /// rules of the view when the config file does not set them.
+    fn hide(&self, defaults: &Hide) -> Hide {
         Hide {
-            contexts: names(&self.hide_contexts, defaults.contexts)
+            contexts: names(&self.hide_contexts, &defaults.contexts)
                 .iter()
                 .map(|name| name.trim_start_matches(CONTEXT_PREFIX).to_string())
                 .filter(|name| !name.is_empty())
                 .collect(),
-            tags: names(&self.hide_tags, defaults.tags)
+            tags: names(&self.hide_tags, &defaults.tags)
                 .iter()
                 .map(|key| key.trim_end_matches(TAG_SEPARATOR).to_string())
                 .filter(|key| !key.is_empty())
@@ -110,20 +85,20 @@ impl View {
     }
 
     /// Returns the view with the default in every field that is not set.
-    fn with_defaults(&self, defaults: &Defaults) -> View {
+    fn with_defaults(&self, defaults: &Hide) -> View {
         View {
-            hide_contexts: Some(names(&self.hide_contexts, defaults.contexts)),
-            hide_tags: Some(names(&self.hide_tags, defaults.tags)),
+            hide_contexts: Some(names(&self.hide_contexts, &defaults.contexts)),
+            hide_tags: Some(names(&self.hide_tags, &defaults.tags)),
         }
     }
 }
 
 /// Returns the names that a field sets, trimmed. Returns the defaults if the
 /// field is not set.
-fn names(field: &Option<Vec<String>>, defaults: &[&str]) -> Vec<String> {
+fn names(field: &Option<Vec<String>>, defaults: &[String]) -> Vec<String> {
     match field {
         Some(names) => names.iter().map(|name| name.trim().to_string()).collect(),
-        None => defaults.iter().map(|name| name.to_string()).collect(),
+        None => defaults.to_vec(),
     }
 }
 
@@ -380,10 +355,11 @@ pub struct Config {
 impl Config {
     /// Returns the rules that `cairn-core` applies to each view.
     pub fn rules(&self) -> Rules {
+        let standard = Rules::standard();
         Rules {
-            next: self.next.hide(&NEXT_DEFAULTS),
-            list: self.list.hide(&LIST_DEFAULTS),
-            agenda: self.agenda.hide(&AGENDA_DEFAULTS),
+            next: self.next.hide(&standard.next),
+            list: self.list.hide(&standard.list),
+            agenda: self.agenda.hide(&standard.agenda),
             tags: self.tags.keys(),
         }
     }
@@ -431,10 +407,11 @@ impl Config {
     /// that a person can change. Only the views can have a setting that is
     /// not set, because each view has its own defaults.
     pub fn with_defaults(self) -> Config {
+        let standard = Rules::standard();
         Config {
-            next: self.next.with_defaults(&NEXT_DEFAULTS),
-            list: self.list.with_defaults(&LIST_DEFAULTS),
-            agenda: self.agenda.with_defaults(&AGENDA_DEFAULTS),
+            next: self.next.with_defaults(&standard.next),
+            list: self.list.with_defaults(&standard.list),
+            agenda: self.agenda.with_defaults(&standard.agenda),
             ..self
         }
     }
