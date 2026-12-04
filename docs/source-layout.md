@@ -9,6 +9,7 @@ The repository has two crates. `cairn-core` is the core library, and
 |---|---|
 | `lib.rs` | The crate root and the public exports |
 | `agenda.rs` | What a calendar shows for each day |
+| `calendar.rs` | The Gregorian and 干支 months and years of a calendar, their weeks and titles, and the steps by a day, a week, a month, or a year |
 | `date.rs` | Calendar dates, built on the `jiff` crate |
 | `ganzhi.rs` | The 干支 calendar, the solar terms, and the lunar date, built on the `tyme4rs` crate |
 | `task.rs` | One line of a todo file |
@@ -48,7 +49,7 @@ ls crates/cairn-core/src
 | `tui/state/rows.rs` | The rows of a pane, and the functions that build them |
 | `tui/state/tests.rs` | The tests of the state of the interface |
 | `tui/browse.rs` | The folders of the notes, for the Notes tab |
-| `tui/calendar.rs` | The Gregorian and 干支 month and year grids of the calendar |
+| `tui/calendar.rs` | The size of a day of the month and year grids on the screen, and the day at a place of the screen |
 | `tui/keys.rs` | The table of the keys: what each key does and when the bottom rows show it |
 | `tui/preview.rs` | The program that previews a note, from the config file |
 | `tui/signals.rs` | The signals that end the interface from outside, such as SIGTERM. The interface gives the terminal back before it ends. |

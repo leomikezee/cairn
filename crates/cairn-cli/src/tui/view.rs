@@ -17,6 +17,7 @@ use ratatui::Frame;
 
 use std::collections::BTreeMap;
 
+use cairn_core::calendar::{self, Month, WEEKDAY_SHORT_NAMES};
 use cairn_core::ganzhi::GanZhi;
 use cairn_core::storage::SEPARATOR;
 use cairn_core::Date;
@@ -24,8 +25,8 @@ use cairn_core::Date;
 use crate::app::task_ref;
 
 use super::calendar::{
-    self as calendar, Grid, Month, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER,
-    WEEKDAY_LABELS,
+    month_date_at, year_date_at, Grid, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH,
+    SHARED_BORDER,
 };
 use super::keys::{help, hints, Hint};
 use super::state::{AgendaView, App, Bar, Divider, Focus, Mode, Splits, Tab};
@@ -414,13 +415,13 @@ impl Areas {
                 if across >= grid.width() {
                     return None;
                 }
-                month.date_at(across, down, grid)
+                month_date_at(&month, across, down, grid)
             }
             AgendaView::Year => {
                 let year = calendar::year(ganzhi, selected)?;
                 let layout =
                     YearGrid::fit(self.list.width, self.list.height, year.selected_number());
-                year.date_at(layout, across, down)
+                year_date_at(&year, layout, across, down)
             }
             _ => None,
         }
@@ -1172,7 +1173,7 @@ fn draw_calendar(
 /// of one day, after an indent.
 fn weekday_line(theme: Theme, cell_width: usize, indent: &str) -> Line<'static> {
     let mut spans = vec![Span::raw(indent.to_string())];
-    for label in WEEKDAY_LABELS {
+    for label in WEEKDAY_SHORT_NAMES {
         spans.push(Span::styled(
             format!("{label:<cell_width$}"),
             theme.weekday(),

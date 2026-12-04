@@ -677,7 +677,7 @@ fn the_agenda_tab_draws_the_ganzhi_month_grid() {
     let areas = Areas::for_app(screen(120, 20), &app);
     assert_eq!(
         areas.day_at(
-            areas.list.x + 4 * calendar::GANZHI_CELL_WIDTH,
+            areas.list.x + 4 * crate::tui::calendar::GANZHI_CELL_WIDTH,
             areas.list.y + 2 + 3,
             AgendaView::Month,
             today,
@@ -688,7 +688,7 @@ fn the_agenda_tab_draws_the_ganzhi_month_grid() {
     // The Gregorian grid is narrower, so that place is outside it.
     assert_eq!(
         areas.day_at(
-            areas.list.x + 4 * calendar::GANZHI_CELL_WIDTH,
+            areas.list.x + 4 * crate::tui::calendar::GANZHI_CELL_WIDTH,
             areas.list.y + 2 + 3,
             AgendaView::Month,
             today,

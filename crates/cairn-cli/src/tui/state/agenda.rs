@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use cairn_core::agenda::{self, day_summaries, Day, DAYS_IN_WEEK};
+use cairn_core::agenda::{self, day_summaries, Day};
+use cairn_core::calendar::{self, long_date, Period};
 use cairn_core::ganzhi::GanZhi;
 
 use super::rows::{pomodoro_count, session_count, task_count};
 use super::*;
-use crate::tui::calendar::{self, long_date};
 
 /// The number of days after today that the schedule of the Agenda tab
 /// shows.
@@ -16,8 +16,6 @@ const AGENDA_DAYS: i64 = 30;
 /// The text before a journal note, in a day of a large month grid and in
 /// the week view.
 const NOTE_ITEM_MARK: &str = "# ";
-/// The number of months in a year.
-const MONTHS_IN_YEAR: i64 = 12;
 /// The title above the journal note in the day view.
 const JOURNAL_TITLE: &str = "Journal";
 /// The text for a journal note that has no line of text yet. A day of a
@@ -113,14 +111,6 @@ impl App {
         }
     }
 
-    /// Moves the selected day by a number of months. A day that the new
-    /// month does not have becomes its last day.
-    pub fn move_month(&mut self, months: i64) {
-        if let Some(day) = self.day.add_months(months) {
-            self.select_day(day);
-        }
-    }
-
     /// Returns true if the Agenda tab shows the 干支 calendar.
     pub fn ganzhi(&self) -> bool {
         self.ganzhi
@@ -148,32 +138,15 @@ impl App {
     /// in the year view. With the 干支 calendar, a month is a 干支 month
     /// and a year is a 干支 year.
     pub fn move_period(&mut self, steps: i64) {
-        match self.agenda_view() {
-            Some(AgendaView::Day) => self.move_day(steps),
-            Some(AgendaView::Week) => self.move_day(steps.saturating_mul(DAYS_IN_WEEK)),
-            Some(AgendaView::Month) => {
-                if self.ganzhi {
-                    match calendar::move_month(self.day, steps) {
-                        Some(day) => self.select_day(day),
-                        // A date outside the 干支 years moves by a
-                        // Gregorian month.
-                        None => self.move_month(steps),
-                    }
-                } else {
-                    self.move_month(steps);
-                }
-            }
-            Some(AgendaView::Year) => {
-                if self.ganzhi {
-                    match calendar::move_year(self.day, steps) {
-                        Some(day) => self.select_day(day),
-                        None => self.move_month(steps.saturating_mul(MONTHS_IN_YEAR)),
-                    }
-                } else {
-                    self.move_month(steps.saturating_mul(MONTHS_IN_YEAR));
-                }
-            }
-            Some(AgendaView::Schedule) | None => {}
+        let period = match self.agenda_view() {
+            Some(AgendaView::Day) => Period::Day,
+            Some(AgendaView::Week) => Period::Week,
+            Some(AgendaView::Month) => Period::Month,
+            Some(AgendaView::Year) => Period::Year,
+            Some(AgendaView::Schedule) | None => return,
+        };
+        if let Some(day) = calendar::shift(self.day, period, steps, self.ganzhi) {
+            self.select_day(day);
         }
     }
 
