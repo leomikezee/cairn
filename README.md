@@ -32,7 +32,7 @@ cargo run -- init ~/vault
 cargo run -- task add Call Bob about the tiles @phone
 cargo run -- task list -l inbox
 cargo run -- task next
-cargo run -- note new Kitchen plan
+cargo run -- note add Kitchen plan
 ```
 
 The [command reference](docs/command-reference.md) lists every command.

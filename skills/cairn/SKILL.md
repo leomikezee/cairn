@@ -171,7 +171,7 @@ the start of each line.
 | Command | Effect |
 |---|---|
 | `cairn task add [-l LIST] [--top] TEXT...` | Adds a task. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
-| `cairn task list [-l LIST]... [--all \| --done] [QUERY...]` | Shows open tasks |
+| `cairn task list [-l LIST]... [QUERY...]` | Shows the tasks of the inbox and the todo list. `-l done` shows the archive. |
 | `cairn task next [QUERY...]` | Shows what the user can do today |
 | `cairn task move TASK LIST [--top]` | Moves a task to another list. A move to `done` completes the task, and a repeating task gets its next task on the line that it left. A move out of `done` reopens the task. |
 | `cairn task edit TASK` | Opens the file of the list in the user's editor, at the line of the task. For the user to run. |
@@ -224,7 +224,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 
 | Command | Effect |
 |---|---|
-| `cairn note new [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note journal [DATE] --no-edit` | Creates the journal note of a day, `journal/YYYY-MM-DD.md`, if the day has none, and prints its path. The default day is today. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note list [-t TAG] [WORD...]` | Shows the id and the title of each note. Words and a tag narrow the list to the notes that contain every word and have the tag. |
 | `cairn note show NOTE` | Prints a note |
@@ -232,7 +232,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | `cairn note check` | Shows the wikilinks that match no note |
 | `cairn note template list` | Lists the Handlebars templates in `notes/templates/` |
 
-Do not run `cairn note open` or `cairn note template edit`. Each starts an
+Do not run `cairn note edit` or `cairn note template edit`. Each starts an
 editor and waits for it. To create, read, or change a template, use the
 file `notes/templates/NAME.md` directly. A template is Markdown with
 Handlebars variables: `{{id}}`, `{{title}}`, `{{slug}}`, `{{date}}`,

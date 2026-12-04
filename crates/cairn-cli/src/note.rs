@@ -13,10 +13,14 @@ use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
 use crate::config::{FILE_PLACEHOLDER, LINE_PLACEHOLDER};
 
+/// The line that a command prints in place of opening the editor when no
+/// editor is set.
+pub const NO_EDITOR_HINT: &str = "Set $EDITOR to open files from cairn.";
+
 pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut index = NoteIndex::load(&ctx.storage)?;
     match command {
-        NoteCommand::New {
+        NoteCommand::Add {
             kind,
             tags,
             dir,
@@ -65,7 +69,7 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let note = find(&index, &note)?;
             write!(ctx.out, "{}", note.text)?;
         }
-        NoteCommand::Open { note } => {
+        NoteCommand::Edit { note } => {
             let path = find(&index, &note)?.path.clone();
             open_in_editor(ctx, &path)?;
         }
@@ -240,7 +244,7 @@ fn line_arguments(line_arg: &str, line: usize, file: &Path) -> CliResult<Vec<OsS
 /// is set.
 fn run_editor(ctx: &mut Ctx<'_>, arguments: Vec<OsString>) -> CliResult<()> {
     let Some(editor) = &ctx.editor else {
-        writeln!(ctx.out, "Set $EDITOR to open notes from cairn.")?;
+        writeln!(ctx.out, "{NO_EDITOR_HINT}")?;
         return Ok(());
     };
     // The editor value can contain arguments, as in `code --wait`.
@@ -290,7 +294,7 @@ mod tests {
             dir,
             &[
                 "note",
-                "new",
+                "add",
                 "--type",
                 "permanent",
                 "-t",
@@ -302,11 +306,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             created,
-            "notes/202611271030-sync-design.md\nSet $EDITOR to open notes from cairn.\n"
+            "notes/202611271030-sync-design.md\nSet $EDITOR to open files from cairn.\n"
         );
         // A second note in the same minute gets the next minute as its id.
         assert_eq!(
-            cairn(dir, &["note", "new", "--no-edit", "Merge"]).unwrap(),
+            cairn(dir, &["note", "add", "--no-edit", "Merge"]).unwrap(),
             "notes/202611271031-merge.md\n"
         );
         assert_eq!(
@@ -334,6 +338,12 @@ mod tests {
         let shown = cairn(dir, &["note", "show", "sync design"]).unwrap();
         assert_eq!(shown, file(dir, "notes/202611271030-sync-design.md"));
         assert!(shown.contains("title: Sync design"), "{shown}");
+        // The tests have no editor, so `edit` prints the hint.
+        assert_eq!(
+            cairn(dir, &["note", "edit", "merge"]).unwrap(),
+            "Set $EDITOR to open files from cairn.\n"
+        );
+        assert!(cairn(dir, &["note", "edit", "nothing"]).is_err());
     }
 
     #[test]
@@ -364,7 +374,7 @@ mod tests {
         let dir = vault.path();
         let new = [
             "note",
-            "new",
+            "add",
             "--no-edit",
             "--dir",
             "projects/kitchen",
@@ -383,7 +393,7 @@ mod tests {
             "202611271030  Tile choices\n"
         );
         // A folder cannot leave `notes/`.
-        let outside = ["note", "new", "--no-edit", "--dir", "../journal", "Out"];
+        let outside = ["note", "add", "--no-edit", "--dir", "../journal", "Out"];
         assert!(cairn(dir, &outside).is_err());
         assert!(!dir.join("journal").exists());
     }
@@ -463,7 +473,7 @@ mod tests {
         // The tests have no editor, so the command prints the path and the
         // hint. A missing template gets the starter text.
         let edit = ["note", "template", "edit", "work/standup"];
-        let printed = "notes/templates/work/standup.md\nSet $EDITOR to open notes from cairn.\n";
+        let printed = "notes/templates/work/standup.md\nSet $EDITOR to open files from cairn.\n";
         assert_eq!(cairn(dir, &edit).unwrap(), printed);
         let starter = "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n";
         assert_eq!(file(dir, "notes/templates/work/standup.md"), starter);
@@ -489,7 +499,7 @@ mod tests {
                 dir,
                 &[
                     "note",
-                    "new",
+                    "add",
                     "--no-edit",
                     "--template",
                     "meeting",
@@ -506,7 +516,7 @@ mod tests {
         );
         assert!(cairn(
             dir,
-            &["note", "new", "--no-edit", "--template", "missing", "Nope"],
+            &["note", "add", "--no-edit", "--template", "missing", "Nope"],
         )
         .is_err());
     }

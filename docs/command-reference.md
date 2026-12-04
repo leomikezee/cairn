@@ -241,7 +241,7 @@ writes nothing and reports the name of the file. Run the command again.
 | Command | Effect |
 |---|---|
 | `add [-l LIST] [--top] TEXT...` | Adds a task with the current date as its creation date. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
-| `list [-l LIST]... [--all \| --done] [QUERY...]` | Shows the open tasks. `--all` adds the completed tasks, and `--done` shows only the completed tasks. Leaves out the tasks that the `[list]` table hides. The tasks of the `done` list are completed, so `-l done` needs `--done` or `--all`. |
+| `list [-l LIST]... [QUERY...]` | Shows the tasks of the inbox and the todo list, open and completed. `-l` names the lists to show in their place; `-l done` shows the archive. Leaves out the tasks that the `[list]` table hides. |
 | `next [QUERY...]` | Shows the next actions. The next actions are the open tasks in the todo list that the `[next]` table does not hide. |
 | `move TASK LIST [--top]` | Moves the task to the end of another list, or to the top with `--top`. A move to `done` completes the task: it adds the completion mark and the date, and moves the priority into the `pri:` tag. For a repeating task, the next task takes the line of the task and the command prints it. A move out of `done` reopens the task. A move between `inbox` and `todo` keeps the mark. |
 | `edit TASK` | Opens the file of the list in the editor, with the cursor on the line of the task. Waits for the editor to exit. Cairn does not read or write the file. [Editor settings](#editor-settings) says how the editor gets the line. |
@@ -296,7 +296,7 @@ it. [Hidden tasks](#hidden-tasks) has the settings.
 | `+name` | The task belongs to the project `name` |
 | Any other word | The body of the task contains the word. Case does not matter. |
 
-For example, `cairn task list @waiting +kitchen` shows the open tasks that
+For example, `cairn task list @waiting +kitchen` shows the tasks that
 have both words.
 
 ## `cairn note`
@@ -306,11 +306,11 @@ note.
 
 | Command | Effect |
 |---|---|
-| `new [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
+| `add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Adds a note in `notes/`, prints its path, and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
 | `journal [DATE] [--no-edit]` | Opens the journal note of a day, `journal/YYYY-MM-DD.md`, in the editor. Creates the note first if the day has none, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
 | `list [-t TAG] [WORD...]` | Shows the id and the title of each note. With words, shows only the notes that contain every word in the title or in the text. Case does not matter. With a tag, shows only the notes that have the tag. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `show NOTE` | Prints the note. |
-| `open NOTE` | Opens the note in the editor. |
+| `edit NOTE` | Opens the note in the editor. |
 | `related NOTE` | Shows what belongs to the note in four groups: the notes that it links to, the notes that link to it, its projects, and the open tasks that refer to it with a `note:` tag. Each group starts with its name and its count. |
 | `check` | Shows each wikilink that matches no note. |
 | `template list` | Lists the Markdown note templates in `notes/templates/`. |

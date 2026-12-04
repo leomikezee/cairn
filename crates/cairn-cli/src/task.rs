@@ -10,6 +10,8 @@ use crate::note::open_in_editor_at;
 const OVERDUE_LABEL: &str = "overdue";
 /// The label for the next task of a repeating task after a move to done.
 const NEXT_LABEL: &str = "next";
+/// The lists that `cairn task list` shows without the `--list` option.
+const DEFAULT_LISTS: [ListKind; 2] = [ListKind::Inbox, ListKind::Todo];
 
 pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
@@ -21,21 +23,17 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let index = vault.add(&list, &join_words(&text), Some(ctx.today), position(top))?;
             report.extend(task_line(&vault, &list, index));
         }
-        TaskCommand::List {
-            lists,
-            all,
-            done,
-            query,
-        } => {
+        TaskCommand::List { lists, query } => {
             let mut filter = Filter::from_query(&join_words(&query));
-            filter.lists = lists;
-            filter.show = if all {
-                Show::All
-            } else if done {
-                Show::Completed
+            // A list shows every task of its file, open or completed. The
+            // archive holds the completed tasks, so it shows only on
+            // request.
+            filter.lists = if lists.is_empty() {
+                DEFAULT_LISTS.to_vec()
             } else {
-                Show::Open
+                lists
             };
+            filter.show = Show::All;
             print_entries(ctx.out, &vault.listed(&filter, ctx.today))?;
         }
         TaskCommand::Next { query } => {
@@ -200,6 +198,31 @@ mod tests {
     }
 
     #[test]
+    fn list_shows_the_inbox_and_the_todo_list_and_the_archive_on_request() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::write(
+            dir.join("todo.txt"),
+            "Call Bob\nx 2026-11-26 Paid the bill\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("done.txt"), "x 2026-11-20 Old task\n").unwrap();
+        // A list shows its completed tasks too.
+        assert_eq!(
+            cairn(dir, &["task", "list"]).unwrap(),
+            "todo:1  Call Bob\ntodo:2  x 2026-11-26 Paid the bill\n"
+        );
+        assert_eq!(
+            cairn(dir, &["task", "list", "-l", "done"]).unwrap(),
+            "done:1  x 2026-11-20 Old task\n"
+        );
+        assert_eq!(
+            cairn(dir, &["task", "list", "-l", "todo", "-l", "done", "old"]).unwrap(),
+            "done:1  x 2026-11-20 Old task\n"
+        );
+    }
+
+    #[test]
     fn a_project_is_a_word_and_not_a_list() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
@@ -332,7 +355,7 @@ mod tests {
         // writes nothing, because the editor changes the file.
         assert_eq!(
             cairn(dir, &["task", "edit", "todo:3"]).unwrap(),
-            "Set $EDITOR to open notes from cairn.\n"
+            "Set $EDITOR to open files from cairn.\n"
         );
         assert_eq!(file(dir, "todo.txt"), "one\n\nthree\n");
     }

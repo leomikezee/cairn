@@ -355,6 +355,6 @@ mod tests {
         let output = testing::cairn(vault.path(), &["skill"]).unwrap();
         assert!(output.starts_with("---\nname: cairn\n"), "{output}");
         assert!(output.contains("cairn task add"), "{output}");
-        assert!(output.contains("cairn note new"), "{output}");
+        assert!(output.contains("cairn note add"), "{output}");
     }
 }

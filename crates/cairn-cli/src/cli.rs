@@ -102,19 +102,13 @@ pub enum TaskCommand {
         #[arg(required = true)]
         text: Vec<String>,
     },
-    /// Show tasks. Narrow the result with @context, +project, and words.
+    /// Show the tasks of the inbox and the todo list. Narrow the result with
+    /// @context, +project, and words.
     List {
-        /// Show only this list: inbox, todo, or done. Repeat the option for
-        /// more lists. The tasks of the done list are completed, so add
-        /// --done or --all to see them.
+        /// Show this list in place of the inbox and the todo list: inbox,
+        /// todo, or done. Repeat the option for more lists.
         #[arg(short, long = "list", value_name = "LIST")]
         lists: Vec<ListKind>,
-        /// Show open and completed tasks
-        #[arg(long)]
-        all: bool,
-        /// Show only completed tasks
-        #[arg(long, conflicts_with = "all")]
-        done: bool,
         /// Words such as @home, +kitchen, or tiles
         query: Vec<String>,
     },
@@ -146,7 +140,7 @@ pub enum TaskCommand {
         /// The task in the form LIST:LINE
         task: TaskRef,
     },
-    /// Move all completed tasks to done.txt
+    /// Move the completed tasks of the inbox and the todo list to done.txt
     Archive,
     /// Show the tasks with a due date, with the earliest date first
     Agenda {
@@ -163,8 +157,8 @@ pub enum TaskCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum NoteCommand {
-    /// Create a note and open it in the editor of $VISUAL or $EDITOR
-    New {
+    /// Add a note and open it in the editor of $VISUAL or $EDITOR
+    Add {
         /// The type of the note, such as fleeting, literature, or permanent
         #[arg(long = "type", value_name = "TYPE")]
         kind: Option<String>,
@@ -199,7 +193,7 @@ pub enum NoteCommand {
         note: String,
     },
     /// Open a note in the editor of $VISUAL or $EDITOR
-    Open {
+    Edit {
         /// The id, the file name, the title, or an alias of the note
         note: String,
     },
@@ -228,7 +222,7 @@ pub enum NoteCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum TemplateCommand {
-    /// List the note templates in notes/templates/
+    /// Show the note templates in notes/templates/
     List,
     /// Open a template in the editor of $VISUAL or $EDITOR. Create the
     /// template with starter text first if it does not exist.

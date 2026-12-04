@@ -273,6 +273,9 @@ out="$("$cairn" task move done:1 todo)"
 has "a move out of done reopens the task" "$out" "todo:4  "
 lacks "the reopened task has no completion mark" "$out" "x 20"
 lines "done.txt has the completed task" "$(cat "$vault/done.txt")" 1
+out="$("$cairn" task list -l done)"
+lines "list -l done shows the archive" "$out" 1
+has "list -l done shows the completed task" "$out" "done:1  x "
 
 # A task that a person completes in an editor stays in todo.txt until
 # archive moves it.
@@ -285,8 +288,8 @@ lacks "todo.txt has no completed task" "$(cat "$vault/todo.txt")" "x 20"
 
 echo
 echo "== notes =="
-out="$("$cairn" note new --no-edit --type permanent -t sync Sync design)"
-has "note new prints the path" "$out" "-sync-design.md"
+out="$("$cairn" note add --no-edit --type permanent -t sync Sync design)"
+has "note add prints the path" "$out" "-sync-design.md"
 note="$vault/$out"
 exists "$note"
 out="$("$cairn" note list)"
@@ -305,8 +308,8 @@ has "note related shows the linking note" "$out" "Linked from: 1"
 has "note related names the linking note" "$out" "other"
 out="$("$cairn" note check)"
 has "note check reports a broken link" "$out" "[[missing note]]"
-out="$("$cairn" note new --no-edit --dir projects/kitchen Tile choices)"
-has "note new --dir puts the note in the folder" "$out" "notes/projects/kitchen/"
+out="$("$cairn" note add --no-edit --dir projects/kitchen Tile choices)"
+has "note add --dir puts the note in the folder" "$out" "notes/projects/kitchen/"
 exists "$vault/$out"
 out="$("$cairn" note journal 2026-11-27 --no-edit)"
 has "note journal prints the path" "$out" "journal/2026-11-27.md"
@@ -328,8 +331,8 @@ EDITOR=true "$cairn" note template edit meeting >/dev/null
 has "note template edit keeps a template that exists" "$(cat "$vault/notes/templates/meeting.md")" "type: meeting"
 out="$("$cairn" note template list)"
 has "note template list lists templates" "$out" "meeting"
-out="$("$cairn" note new --no-edit --template meeting Weekly sync)"
-has "note new --template creates the note" "$out" "-weekly-sync.md"
+out="$("$cairn" note add --no-edit --template meeting Weekly sync)"
+has "note add --template creates the note" "$out" "-weekly-sync.md"
 has "template rendered the title" "$(cat "$vault/$out")" "# Weekly sync ("
 
 echo
