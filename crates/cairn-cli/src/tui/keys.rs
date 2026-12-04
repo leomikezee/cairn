@@ -12,7 +12,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::state::{AgendaView, App, Focus, Mode, Prompt, RowKind, Tab};
 
 /// The character between the two keys of one entry of the bottom rows, as
-/// in `t/T`.
+/// in `x/X`.
 const KEY_SEPARATOR: char = '/';
 /// The letter that quits the interface with Ctrl, in every mode, as in other
 /// terminal programs. The terminal is in raw mode, so Ctrl+C is a key and
@@ -30,8 +30,6 @@ const SUSPEND_CHORD: char = 'z';
 const SUSPEND_CHORD_LABEL: &str = "Ctrl+Z";
 /// The letter that opens the journal note of a day with Ctrl.
 const JOURNAL_CHORD: char = 'n';
-/// The letter that creates a new note template with Ctrl.
-const NEW_TEMPLATE_CHORD: char = 't';
 /// The character that opens Cairn's config file with Ctrl.
 const CONFIG_CHORD: char = ',';
 /// The number of days that `j` and `k` move the selected day in a grid of
@@ -286,6 +284,8 @@ struct Situation {
     many_rows: bool,
     /// A filter is set.
     filtered: bool,
+    /// A pomodoro timer is stored.
+    timer: bool,
 }
 
 impl Situation {
@@ -324,7 +324,22 @@ impl Situation {
             archivable: app.unarchived() > 0,
             many_rows: app.rows().len() > 1,
             filtered: !app.filter().is_empty(),
+            timer: app.timer(),
         }
+    }
+
+    /// `l` gives the focus to the pane at the right, and the bottom rows
+    /// show it. In a dated view `l` moves the day, and on a folder it opens
+    /// the folder.
+    fn right_pane(&self) -> bool {
+        let owned = self.dated() || (self.browser && self.folder);
+        self.normal() && self.in_list && !owned && self.pane_right
+    }
+
+    /// `h` gives the focus to the pane at the left, and the bottom rows
+    /// show it.
+    fn left_pane(&self) -> bool {
+        self.normal() && matches!(self.focus, Focus::Detail | Focus::Preview) && self.pane_left
     }
 
     /// No input line, picker, or question is open.
@@ -415,7 +430,9 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
-        bind(vec![letter('d', MoveTo(ListKind::Done))], |s| {
+        // `x` and not `d`, as `x` completes a task outside the question,
+        // and `d` deletes one.
+        bind(vec![letter('x', MoveTo(ListKind::Done))], |s| {
             if s.moving.is_some_and(|from| from != ListKind::Done) {
                 When::Shown("done")
             } else {
@@ -467,6 +484,8 @@ fn table() -> Vec<Binding> {
                 }
             },
         },
+        // The names of the tabs are on the screen, so the bottom rows leave
+        // out their keys.
         Binding {
             keys: tabs,
             extra: Some(HintKey {
@@ -475,7 +494,7 @@ fn table() -> Vec<Binding> {
             }),
             when: |s| {
                 if s.normal() {
-                    When::Shown("tab")
+                    When::Help("tab")
                 } else {
                     When::Off
                 }
@@ -566,7 +585,12 @@ fn table() -> Vec<Binding> {
             } else if s.grid {
                 When::Shown("day")
             } else if matches!(s.focus, Focus::List | Focus::Preview) {
-                When::shown_if(s.more_panes, "next pane")
+                // `h`, `l`, and `o` show the same in the bottom rows.
+                if s.more_panes {
+                    When::Help("next pane")
+                } else {
+                    When::Hidden
+                }
             } else {
                 When::shown_if(s.focus == Focus::Detail && s.target, "go to")
             }
@@ -591,7 +615,7 @@ fn table() -> Vec<Binding> {
             |s| {
                 let owned = s.dated() || (s.browser && s.folder);
                 if s.normal() && s.in_list && !owned {
-                    When::shown_if(s.pane_right, "right pane")
+                    When::shown_if(s.right_pane(), "right pane")
                 } else {
                     When::Off
                 }
@@ -601,20 +625,26 @@ fn table() -> Vec<Binding> {
             vec![letter('h', FocusSide(-1)), hidden(Left, FocusSide(-1))],
             |s| {
                 if s.normal() && matches!(s.focus, Focus::Detail | Focus::Preview) {
-                    When::shown_if(s.pane_left, "left pane")
+                    When::shown_if(s.left_pane(), "left pane")
                 } else {
                     When::Off
                 }
             },
         ),
-        // The keys that go round the panes.
+        // The keys that go round the panes. The bottom rows show them only
+        // where `h` and `l` do not show a pane to go to, as in a dated view
+        // or on a folder.
         bind(
             vec![letter('o', CycleFocus(1)), letter('O', CycleFocus(-1))],
             |s| {
-                if s.normal() {
-                    When::shown_if(s.more_panes, "pane")
-                } else {
+                if !s.normal() {
                     When::Off
+                } else if !s.more_panes {
+                    When::Hidden
+                } else if s.right_pane() || s.left_pane() {
+                    When::Help("pane")
+                } else {
+                    When::Shown("pane")
                 }
             },
         ),
@@ -682,23 +712,21 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
-        bind(vec![letter('N', PickTemplate)], |s| {
+        // `t` makes a note from a template, and `T` makes a template.
+        bind(vec![letter('t', PickTemplate)], |s| {
             if s.normal() {
                 When::shown_or_help(s.tab == Tab::Notes, "from template")
             } else {
                 When::Off
             }
         }),
-        bind(
-            vec![ctrl(NEW_TEMPLATE_CHORD, Ask(Prompt::NewTemplate))],
-            |s| {
-                if s.normal() {
-                    When::shown_or_help(s.tab == Tab::Notes, "new template")
-                } else {
-                    When::Off
-                }
-            },
-        ),
+        bind(vec![letter('T', Ask(Prompt::NewTemplate))], |s| {
+            if s.normal() {
+                When::shown_or_help(s.tab == Tab::Notes, "new template")
+            } else {
+                When::Off
+            }
+        }),
         // The journal note of the day that a dated view shows. In the
         // schedule and in the other tabs, the day is today.
         bind(vec![ctrl(JOURNAL_CHORD, Journal)], |s| {
@@ -733,21 +761,8 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
-        // The capital letter undoes the small letter: T removes words, and
-        // X opens a completed task again.
-        bind(
-            vec![
-                letter('t', Ask(Prompt::Tag)),
-                letter('T', Ask(Prompt::Untag)),
-            ],
-            |s| {
-                if s.normal() {
-                    When::shown_if(s.task.is_some(), "tag")
-                } else {
-                    When::Off
-                }
-            },
-        ),
+        // The capital letter undoes the small letter: X opens a completed
+        // task again.
         bind(vec![letter('x', Complete), letter('X', Reopen)], |s| {
             if s.normal() {
                 When::shown_if(s.task.is_some(), "done")
@@ -784,33 +799,48 @@ fn table() -> Vec<Binding> {
             }
         }),
         // M asks for the list, so it moves a task of any list to any list.
+        // On a task of the inbox, `m` shows the usual move instead.
         bind(vec![letter('M', AskMove)], |s| {
-            if s.normal() {
-                When::shown_if(s.task.is_some(), "move to list")
-            } else {
+            if !s.normal() {
                 When::Off
+            } else if s.task == Some(ListKind::Inbox) {
+                When::Help("move to list")
+            } else {
+                When::shown_if(s.task.is_some(), "move to list")
             }
         }),
         // The key works in every tab, because it is about all the lists and
-        // not about the selected row.
+        // not about the selected row. The bottom rows show it in the tabs
+        // of the lists and in the review.
         bind(vec![letter('A', Archive)], |s| {
+            let list_tab = matches!(s.tab, Tab::Inbox | Tab::Next | Tab::Review);
+            if !s.normal() {
+                When::Off
+            } else if !s.archivable {
+                When::Hidden
+            } else {
+                When::shown_or_help(list_tab, "archive")
+            }
+        }),
+        // p starts the timer and P stops it. The bottom rows show the key
+        // that fits the timer now, and a break after a work session.
+        bind(vec![letter('p', StartWork)], |s| {
             if s.normal() {
-                When::shown_if(s.archivable, "archive")
+                When::shown_or_help(!s.timer, "start timer")
             } else {
                 When::Off
             }
         }),
-        // p starts the timer and P stops it.
-        bind(vec![letter('p', StartWork), letter('P', StopTimer)], |s| {
+        bind(vec![letter('P', StopTimer)], |s| {
             if s.normal() {
-                When::Shown("timer")
+                When::shown_or_help(s.timer, "stop timer")
             } else {
                 When::Off
             }
         }),
         bind(vec![letter('b', StartBreak)], |s| {
             if s.normal() {
-                When::Shown("break")
+                When::shown_or_help(s.timer, "break")
             } else {
                 When::Off
             }
@@ -822,9 +852,11 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // The file watcher reads a changed file by itself, so the key is
+        // only for a case that it misses.
         bind(vec![letter('r', Reload)], |s| {
             if s.normal() {
-                When::Shown("reload")
+                When::Help("reload")
             } else {
                 When::Off
             }
@@ -848,7 +880,8 @@ fn table() -> Vec<Binding> {
             } else if s.focus != Focus::List {
                 When::Shown("back to list")
             } else if s.in_folder {
-                When::Shown("folder above")
+                // `h/Bksp folder above` is in the bottom rows already.
+                When::Help("folder above")
             } else {
                 When::Hidden
             }
@@ -972,7 +1005,7 @@ impl HintKey {
 }
 
 /// One entry of the bottom rows: its keys and a word for the action, as in
-/// `t/T tag`. The entry holds the keys themselves, so a click on the entry
+/// `x/X done`. The entry holds the keys themselves, so a click on the entry
 /// presses a key and does not read the key back from the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hint {
@@ -1234,6 +1267,63 @@ mod tests {
     }
 
     #[test]
+    fn the_timer_keys_follow_the_timer() {
+        let mut app = app();
+        let shown = |app: &App| -> Vec<&'static str> {
+            hints(app).iter().map(|hint| hint.action).collect()
+        };
+        assert!(shown(&app).contains(&"start timer"));
+        assert!(!shown(&app).contains(&"stop timer"));
+        assert!(!shown(&app).contains(&"break"));
+        app.set_timer(true);
+        assert!(!shown(&app).contains(&"start timer"));
+        assert!(shown(&app).contains(&"stop timer"));
+        assert!(shown(&app).contains(&"break"));
+        // Every timer key works in both states, and the help lists them.
+        for character in ['p', 'P', 'b'] {
+            assert!(action_for(&app, KeyCode::Char(character)).is_some());
+        }
+        let help: Vec<&str> = help(&app).iter().map(|entry| entry.action).collect();
+        for action in ["start timer", "stop timer", "break"] {
+            assert!(help.contains(&action), "{action}");
+        }
+    }
+
+    #[test]
+    fn the_bottom_rows_leave_out_keys_that_another_entry_covers() {
+        let mut app = app();
+        let shown = |app: &App| -> Vec<&'static str> {
+            hints(app).iter().map(|hint| hint.action).collect()
+        };
+        // The Next tab: the tab keys, reload, and the archive have no
+        // entry while nothing is completed.
+        let next = shown(&app);
+        for hidden in ["tab", "reload", "archive"] {
+            assert!(!next.contains(&hidden), "{hidden}");
+        }
+        let help: Vec<&str> = help(&app).iter().map(|entry| entry.action).collect();
+        for action in ["tab", "reload"] {
+            assert!(help.contains(&action), "{action}");
+        }
+        // On a task of the inbox, `m` shows and `M` is on the help screen.
+        app.set_tab(Tab::Inbox);
+        assert!(shown(&app).contains(&"to todo"));
+        assert!(!shown(&app).contains(&"move to list"));
+        assert_eq!(action_for(&app, KeyCode::Char('M')), Some(Action::AskMove));
+        // A completed task shows the archive in the list tabs only.
+        let mut app = {
+            let storage = MemoryStorage::with_files(&[("todo.txt", "x Done\nOpen\n")]);
+            let today = Date::new(2026, 11, 27).unwrap();
+            App::load(&storage, Config::default().rules(), today).unwrap()
+        };
+        app.set_tab(Tab::Next);
+        assert!(shown(&app).contains(&"archive"));
+        app.set_tab(Tab::Notes);
+        assert!(!shown(&app).contains(&"archive"));
+        assert_eq!(action_for(&app, KeyCode::Char('A')), Some(Action::Archive));
+    }
+
+    #[test]
     fn at_most_one_row_acts_on_a_key() {
         // In each state that the tabs, the views, and the panes give, a
         // key belongs to one row at most. The first row would win, and the
@@ -1319,11 +1409,12 @@ mod tests {
         app.ask_move();
         let action = |character| action_for(&app, KeyCode::Char(character));
         assert_eq!(action('i'), Some(Action::MoveTo(ListKind::Inbox)));
-        assert_eq!(action('d'), Some(Action::MoveTo(ListKind::Done)));
+        assert_eq!(action('x'), Some(Action::MoveTo(ListKind::Done)));
         // The task is in the todo list, so that list has no key. The keys
         // of the tab do not work while the question is open.
         assert_eq!(action('t'), None);
-        assert_eq!(action('x'), None);
+        assert_eq!(action('d'), None);
+        assert_eq!(action('e'), None);
         let shown: Vec<&str> = hints(&app).iter().map(|hint| hint.action).collect();
         assert_eq!(shown, vec!["inbox", "done", "cancel"]);
     }
@@ -1394,7 +1485,9 @@ mod tests {
 
         // New note, template, journal, archive, and config shortcuts.
         assert_eq!(action(&app, 'n'), Some(Action::Ask(Prompt::NewNote)));
-        assert_eq!(action(&app, 'N'), Some(Action::PickTemplate));
+        assert_eq!(action(&app, 't'), Some(Action::PickTemplate));
+        assert_eq!(action(&app, 'T'), Some(Action::Ask(Prompt::NewTemplate)));
+        assert_eq!(action(&app, 'N'), None);
         assert_eq!(action(&app, 'A'), Some(Action::Archive));
         assert_eq!(
             action_for_event(
@@ -1408,7 +1501,7 @@ mod tests {
                 &app,
                 KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL)
             ),
-            Some(Action::Ask(Prompt::NewTemplate))
+            None
         );
         assert_eq!(
             action_for_event(
@@ -1423,8 +1516,8 @@ mod tests {
         let help_entries = help(&app);
         for (keys_label, action_label) in [
             ("n", "new note"),
-            ("N", "from template"),
-            ("Ctrl+T", "new template"),
+            ("t", "from template"),
+            ("T", "new template"),
             ("Ctrl+N", "journal"),
             ("Ctrl+,", "config"),
         ] {

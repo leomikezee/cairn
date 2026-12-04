@@ -10,12 +10,9 @@ impl App {
     /// a selected task.
     pub fn ask(&mut self, prompt: Prompt) {
         let text = match prompt {
-            Prompt::Add
-            | Prompt::Tag
-            | Prompt::Untag
-            | Prompt::NewNote
-            | Prompt::NewNoteFromTemplate
-            | Prompt::NewTemplate => String::new(),
+            Prompt::Add | Prompt::NewNote | Prompt::NewNoteFromTemplate | Prompt::NewTemplate => {
+                String::new()
+            }
             Prompt::Filter => self.filter.clone(),
             // A person changes the line as it is in the file.
             Prompt::Edit => match self.current_task() {
@@ -26,8 +23,7 @@ impl App {
                 None => String::new(),
             },
         };
-        let needs_task = matches!(prompt, Prompt::Edit | Prompt::Tag | Prompt::Untag);
-        if needs_task && self.current_task().is_none() {
+        if prompt == Prompt::Edit && self.current_task().is_none() {
             self.message = NEEDS_TASK.to_string();
             return;
         }
@@ -101,23 +97,6 @@ impl App {
                 self.change(storage, |vault| {
                     vault.replace(&kind, index, &text)?;
                     Ok(format!("edited {}", task_ref(&kind, index)))
-                })?;
-            }
-            Prompt::Tag | Prompt::Untag => {
-                let Some((kind, index)) = self.current_task() else {
-                    return Ok(None);
-                };
-                let word: fn(&mut Task, &str) -> cairn_core::Result<()> = if prompt == Prompt::Tag {
-                    Task::apply_word
-                } else {
-                    Task::strip_word
-                };
-                self.change(storage, |vault| {
-                    vault.edit(&kind, index, |task| {
-                        text.split_whitespace()
-                            .try_for_each(|item| word(task, item))
-                    })?;
-                    Ok(format!("changed {}", task_ref(&kind, index)))
                 })?;
             }
             Prompt::NewNote => {

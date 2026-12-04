@@ -397,7 +397,7 @@ focus and work in it. The border of the pane that has the focus is bold.
 | `O` | Gives the focus to the pane before. From a pane next to the list, `o` or `O` gives the focus back to the list. |
 | Enter | From the list and from the preview, gives the focus to the next pane. In a grid of days and on a folder, Enter opens the day or the folder. |
 | `j`, `k` | Move the selection in the pane that has the focus. In the details pane, the selection steps over the lines that are not tasks, notes, folders, or projects. The preview of a note has no selection, so `j` and `k` scroll it. |
-| `e`, `t`, `T`, `x`, `X`, `d`, `p` | Work on the selected task of the details pane, as in a list |
+| `e`, `x`, `X`, `d`, `p` | Work on the selected task of the details pane, as in a list |
 | Enter | In the details pane, goes to the selected note or folder in the Notes tab, or to the selected project in the Projects tab |
 
 With the mouse, a click on a row of the details pane selects it, and a
@@ -473,9 +473,10 @@ These things belong to a note:
   the note.
 
 The bottom rows are the one place for the keys. Two keys that undo each
-other share one entry: `t/T tag` adds and removes words, `x/X done`
-completes a task and reopens it, `p/P timer` starts and stops the timer,
-and `o/O pane` goes to the next pane and to the pane before. In the Agenda
+other share one entry: `x/X done`
+completes a task and reopens it, and `o/O pane` goes to the next pane and
+to the pane before. The timer shows `p start timer` while no timer runs,
+and `P stop timer` and `b break` while one does. In the Agenda
 tab, `[/]` goes one step earlier and later, and the word after it is the
 size of the step: `[/] day`, `[/] week`, `[/] month`, or `[/] year`.
 
@@ -484,6 +485,12 @@ the keys for a task show only while a task is selected, and the key that
 opens a folder shows only on a folder. The keys change with the tab, the
 view of the Agenda tab, the pane that has the focus, the selected row, and
 an open question. The keys take at most 4 rows.
+
+To save room, some keys work but show only on the help screen (`?`): the
+tab keys (Tab, `1` to `6`), `r` reload, Ctrl+, config, `o/O` where `h`
+and `l` already show a pane to go to, Enter where it only goes to the next
+pane, Esc where `h` already goes to the folder above, `M` on a task of the
+inbox (where `m` shows), and `A` outside the Inbox, Next, and Review tabs.
 
 The inbox, the next actions, and the review together show every open task.
 The review shows the tasks that the next actions hide.
@@ -505,19 +512,17 @@ The review shows the tasks that the next actions hide.
 | Tab | Opens the tab at the right |
 | Shift+Tab | Opens the tab at the left |
 | `a` | Asks for the text of a new task and adds it to the inbox |
-| `e` | Asks for the new line of the selected task. On a note, opens the note in the editor that `$VISUAL` or `$EDITOR` names. The interface leaves the screen to the editor, and comes back and reads the vault again when the editor ends. |
-| `t` | Asks for words to add to the selected task: `+project`, `@context`, or `key:value` |
-| `T` | Asks for words to remove from the selected task. For a tag, type the key. |
+| `e` | Asks for the new line of the selected task, filled in with the line as it is in the file. This is the one way to change a task: its text, priority, projects, contexts, and tags such as `due:`. On a note, opens the note in the editor that `$VISUAL` or `$EDITOR` names. The interface leaves the screen to the editor, and comes back and reads the vault again when the editor ends. |
 | `x` | Completes the selected task |
 | `X` | Reopens the selected completed task. The views of the Agenda tab show the tasks that were completed on a day. |
 | `d` | Deletes the selected task after you press `y`. The question shows the text of the task. |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
-| `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `d` for `done.txt`. The task goes to the end of that list. Another key cancels. |
-| `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab. |
+| `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `x` for `done.txt`. The task goes to the end of that list. Another key cancels. |
+| `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab; the bottom rows show it in the Inbox, Next, and Review tabs. |
 | `n` | Asks for the title of a new note, creates it (in the shown `notes/` subfolder on the Notes tab, or in `notes/` elsewhere), and opens it in the editor. |
-| `N` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
-| Ctrl+T | Asks for a template name, creates a starter Handlebars template in `notes/templates/`, and opens it in the editor. |
+| `t` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
+| `T` | Asks for a template name, creates a starter Handlebars template in `notes/templates/`, and opens it in the editor. |
 | Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |
 | Ctrl+, | Opens Cairn's config file in the editor and reloads settings when the editor exits. Needs a terminal that reports Ctrl+, (such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2). |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
@@ -600,7 +605,7 @@ list until `cairn task archive` moves it to the archive, so its reference
 can name the todo list.
 
 In the schedule, the day view, and the week view, each task is a row, and
-the keys for a task work on it: `x`, `X`, `e`, `t`, `T`, `d`, `p`. The day
+the keys for a task work on it: `x`, `X`, `e`, `d`, `p`. The day
 view and the week view open with the first task selected. A journal note is a
 row too, and the details pane shows the note.
 
@@ -718,7 +723,7 @@ shows the new lists and a message, and you do the action again.
 | A click or a drag on a scrollbar | Scrolls the list or the preview to that place. The drag goes on while the button is down, also when the mouse leaves the scrollbar. A click on an arrow scrolls one row. The selected row and the focus stay as they are. |
 | A drag of the line between two panes | Moves the line, so that one pane gets wider and the other narrower. The line stops before a pane gets narrower than a tenth of the screen. Where the list has a scrollbar, drag the left border of the next pane instead. |
 | A drag of a task to another row | Moves the task in its file to the place of that row, when the button goes up. While you drag, the row under the mouse is bold and underlined. The drag works in the Inbox tab and the Next tab, where `J` and `K` work. A task moves only in its own list. |
-| A click on a key in the bottom rows | Does what the key does. In an entry with two keys, such as `t/T tag`, a click on one of the keys does that key, and a click on the word does the first key. |
+| A click on a key in the bottom rows | Does what the key does. In an entry with two keys, such as `x/X done`, a click on one of the keys does that key, and a click on the word does the first key. |
 
 The lists, the grids of the Agenda tab, and the columns of the Notes tab
 each keep their own places for the lines between the panes. The interface
@@ -844,5 +849,5 @@ with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
 The interface creates a plain note with `n`, creates a note from a
-template with `N`, creates a template with Ctrl+T, opens a journal note
+template with `t`, creates a template with `T`, opens a journal note
 with Ctrl+N, and opens the config file with Ctrl+,.

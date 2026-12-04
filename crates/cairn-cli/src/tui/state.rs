@@ -56,10 +56,6 @@ pub enum Prompt {
     Add,
     /// The new text of the selected task.
     Edit,
-    /// Words to add to the selected task.
-    Tag,
-    /// Words to remove from the selected task.
-    Untag,
     /// The words that the rows of every tab must match.
     Filter,
     /// The title of a new note.
@@ -76,8 +72,6 @@ impl Prompt {
         match self {
             Prompt::Add => "add to inbox",
             Prompt::Edit => "edit",
-            Prompt::Tag => "tag",
-            Prompt::Untag => "untag",
             Prompt::Filter => "filter",
             Prompt::NewNote => "new note",
             Prompt::NewNoteFromTemplate => "new note from template",
@@ -329,6 +323,9 @@ pub struct App {
     /// The screen is too narrow for the panes beside the list, so the
     /// list is the only pane that shows and that can have the focus.
     narrow: bool,
+    /// A pomodoro timer is stored: a phase runs, or is over and not yet
+    /// logged. The bottom rows then offer to stop it.
+    timer: bool,
     pub quit: bool,
 }
 
@@ -370,6 +367,7 @@ impl App {
             // Without a screen, the help screen does not scroll.
             help_limit: 0,
             narrow: false,
+            timer: false,
             quit: false,
         };
         app.refresh();
@@ -690,6 +688,18 @@ impl App {
         if narrow && self.focus != Focus::List {
             self.set_focus(Focus::List);
         }
+    }
+
+    /// Tells the state if a pomodoro timer is stored. The event loop reads
+    /// the timer at each tick, because another program can start or stop
+    /// it.
+    pub fn set_timer(&mut self, timer: bool) {
+        self.timer = timer;
+    }
+
+    /// Returns true if a pomodoro timer is stored.
+    pub fn timer(&self) -> bool {
+        self.timer
     }
 
     /// Gives the focus to the next pane of the round.
@@ -1596,36 +1606,11 @@ mod tests {
     }
 
     #[test]
-    fn tags_and_untags_the_selected_task() {
-        let mut storage = storage();
+    fn editing_needs_a_selected_task() {
+        let storage = storage();
         let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
-        answer(
-            &mut app,
-            &mut storage,
-            Prompt::Tag,
-            "@errand due:2026-12-01",
-        );
-        let text = todo(&storage);
-        let line = text.lines().next().unwrap();
-        assert!(line.contains("@errand"), "{line}");
-        assert!(line.contains("due:2026-12-01"), "{line}");
-        assert!(!line.contains("due:2026-11-28"), "{line}");
-
-        answer(&mut app, &mut storage, Prompt::Untag, "@phone due");
-        let text = todo(&storage);
-        let line = text.lines().next().unwrap();
-        assert!(!line.contains("@phone"), "{line}");
-        assert!(!line.contains("due:"), "{line}");
-        assert!(line.contains("@errand"), "{line}");
-
-        // A word that is not a project, a context, or a tag changes nothing.
-        answer(&mut app, &mut storage, Prompt::Tag, "plain");
-        assert!(app.message.contains("plain"), "{}", app.message);
-        assert_eq!(todo(&storage), text);
-
-        // A question about a task needs a task.
         app.set_tab(Tab::Notes);
-        app.ask(Prompt::Tag);
+        app.ask(Prompt::Edit);
         assert!(matches!(app.mode(), Mode::Normal));
         assert_eq!(app.message, NEEDS_TASK);
     }

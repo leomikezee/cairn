@@ -217,6 +217,7 @@ fn event_loop(
         let now_timer = pomo::summary(&ctx.state_dir, ctx.now);
         if now_timer != timer {
             timer = now_timer;
+            app.set_timer(timer.is_some());
             dirty = true;
         }
         // The program for the preview of a note runs in another thread.

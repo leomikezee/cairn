@@ -1374,7 +1374,7 @@ fn key_rows(app: &App, width: u16) -> Vec<Vec<Hint>> {
 /// Returns the key of the bottom rows at a place of the screen. A click on
 /// a key does what the key does.
 ///
-/// An entry of the bottom rows can have two keys, as in `t/T tag`. A place
+/// An entry of the bottom rows can have two keys, as in `x/X done`. A place
 /// on one of the two keys gives that key. A place on the word for the
 /// action gives the first key. A place on a text that is not one key, such
 /// as `1-6`, gives no key.
@@ -1639,23 +1639,13 @@ mod tests {
         assert_eq!(at("a add", 0), key('a'));
         assert_eq!(at("a add", 1), key('a'));
         assert_eq!(at("a add", 4), key('a'));
-        assert_eq!(
-            at("Enter next pane", 2),
-            Some(ratatui::crossterm::event::KeyCode::Enter)
-        );
+        assert_eq!(at("l right pane", 0), key('l'));
         // An entry with two keys gives the key under the mouse. The
         // separator and the word give the first key.
-        assert_eq!(at("t/T tag", 0), key('t'));
-        assert_eq!(at("t/T tag", 2), key('T'));
-        assert_eq!(at("t/T tag", 1), key('t'));
-        assert_eq!(at("t/T tag", 5), key('t'));
+        assert_eq!(at("x/X done", 0), key('x'));
         assert_eq!(at("x/X done", 2), key('X'));
-        assert_eq!(
-            at("Tab/1-6 tab", 1),
-            Some(ratatui::crossterm::event::KeyCode::Tab)
-        );
-        // A range of numbers is not one key.
-        assert_eq!(at("Tab/1-6 tab", 5), None);
+        assert_eq!(at("x/X done", 1), key('x'));
+        assert_eq!(at("x/X done", 5), key('x'));
         // The key for the filter is the character that separates two keys.
         assert_eq!(at("/ filter", 0), key('/'));
         assert_eq!(at("/ filter", 3), key('/'));
@@ -1708,16 +1698,20 @@ mod tests {
         assert_keys(
             &app,
             &[
-                "Tab/1-6 tab",
                 "j/k move",
-                "Enter next pane",
-                "o/O pane",
+                "l right pane",
                 "x/X done",
                 "J/K move task",
-                "p/P timer",
+                "p start timer",
                 "q quit",
             ],
             &[
+                "Tab/1-6 tab",
+                "Enter next pane",
+                "o/O pane",
+                "stop timer",
+                "b break",
+                "r reload",
                 "to todo",
                 "open folder",
                 "clear filter",
@@ -1735,8 +1729,8 @@ mod tests {
         app.toggle_focus();
         assert_keys(
             &app,
-            &["Enter go to", "o/O pane", "j/k move"],
-            &["x/X done", "J/K move task", "Enter next pane"],
+            &["Enter go to", "h left pane", "j/k move"],
+            &["x/X done", "J/K move task", "Enter next pane", "o/O pane"],
         );
 
         // The Inbox tab has one task. It can go to the todo list, and it
@@ -1745,7 +1739,7 @@ mod tests {
         assert_keys(
             &app,
             &["m to todo", "x/X done", "a add"],
-            &["J/K move task", "j/k move"],
+            &["J/K move task", "j/k move", "M move to list"],
         );
 
         // The Notes tab starts in the folder of the notes, on a folder.
@@ -1757,31 +1751,38 @@ mod tests {
             &["x/X done", "folder above", "Enter next pane"],
         );
         app.open_selected();
+        // Inside a folder, on a note: `l` goes to the preview, so `o/O`
+        // and Enter leave the bottom rows. Esc goes to the folder above
+        // too, and `h` already shows that.
         assert_keys(
             &app,
-            &["h/Bksp folder above", "Enter next pane", "o/O pane"],
-            &["open folder", "x/X done"],
+            &["h/Bksp folder above", "l right pane"],
+            &[
+                "open folder",
+                "x/X done",
+                "Enter next pane",
+                "o/O pane",
+                "Esc folder above",
+            ],
         );
         // A key has the same words in every pane where it does the same
-        // thing. The preview and the first column have the keys that go
-        // round the panes and back to the list, as the details pane has.
+        // thing. The preview and the first column have the keys back to
+        // the list, as the details pane has.
         for pane in [Focus::Preview, Focus::Parent] {
             app.set_focus(pane);
             assert_eq!(app.focus(), pane);
-            assert_keys(
-                &app,
-                &["o/O pane", "a add", "q quit"],
-                &["x/X done", "folder above"],
-            );
+            assert_keys(&app, &["a add", "q quit"], &["x/X done", "folder above"]);
         }
         app.set_focus(Focus::Preview);
         assert_keys(
             &app,
-            &["j/k scroll", "Enter next pane"],
-            &["g/G", "j/k move"],
+            &["j/k scroll", "h left pane"],
+            &["g/G", "j/k move", "Enter next pane", "o/O pane"],
         );
+        // No `h` or `l` goes from the first column to another pane, so
+        // `o/O` shows there.
         app.set_focus(Focus::Parent);
-        assert_keys(&app, &["j/k move", "l/Enter open"], &["scroll"]);
+        assert_keys(&app, &["j/k move", "l/Enter open", "o/O pane"], &["scroll"]);
         app.set_focus(Focus::List);
 
         // The schedule of the Agenda tab has no task here.
