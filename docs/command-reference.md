@@ -337,8 +337,8 @@ One timer runs at a time on a device.
 | `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE`. |
 | `break [--long] [--minutes N]` | Starts a break. With the default settings, Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
 | `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. After the end of the timer, it prints that the phase is over, for example `work is over`. It prints nothing if no timer is stored. |
-| `stop` | Stops the timer. |
-| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. |
+| `stop` | Stops the timer. A work session or a break that ran to its end goes to `pomodoro.txt` of the vault that the timer started in, also when `stop` runs with another vault. |
+| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. It reads the clock and the timer every few seconds, so the bell rings on time after the computer sleeps. If another command stops the timer, `wait` ends without the bell. If another command starts a new timer, `wait` waits for the new one. A failed `on_finish` command is an error. |
 | `log [--days N]` | Shows the work sessions and the breaks of the last `N` days, their counts, and the total of their minutes. The default is 1, which is today. |
 
 - A work session or a break that runs to its end goes to `pomodoro.txt` in

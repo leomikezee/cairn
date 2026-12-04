@@ -30,16 +30,19 @@ use std::io;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     Event, KeyEvent, KeyEventKind, KeyboardEnhancementFlags, MouseButton, MouseEvent,
     MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
-use ratatui::crossterm::terminal::supports_keyboard_enhancement;
+use ratatui::crossterm::terminal::{
+    enable_raw_mode, supports_keyboard_enhancement, EnterAlternateScreen,
+};
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
-use ratatui::DefaultTerminal;
+use ratatui::{DefaultTerminal, Terminal};
 use tui_input::backend::crossterm::EventHandler;
 use tui_input::Input;
 
@@ -85,6 +88,9 @@ const MESSAGE_TIME: Duration = Duration::from_secs(3);
 const MAX_PASTE: usize = 4096;
 /// The message for Esc when there is no level to go back from.
 const ESCAPE_DOES_NOT_QUIT: &str = "nothing to go back from. q quits.";
+/// The name of the main thread. Only a panic of this thread gives the
+/// terminal back.
+const MAIN_THREAD: &str = "main";
 /// The message for a paste while no input line is open.
 const PASTE_NEEDS_INPUT: &str = "paste into the input line, for example after a or /";
 
@@ -154,15 +160,34 @@ fn leave_modes(mouse: bool) {
 /// raw mode, but it does not know about these modes. Without this hook,
 /// the shell after a panic gets an escape code for each move of the mouse.
 /// The new hook runs first and then calls the hook of ratatui, which
-/// prints the panic message on the restored screen. It is installed once:
-/// the editor of a note takes the terminal again with `ratatui::try_init`,
-/// and the hooks that it adds call this one too.
+/// prints the panic message on the restored screen.
+///
+/// The hook is installed once. [`take_terminal`] takes the terminal back
+/// after the editor without a hook of its own, so the hooks do not pile up.
+///
+/// Only a panic of the main thread gives the terminal back. A panic of
+/// another thread, such as the program for the preview of a note, ends only
+/// that thread, and the interface goes on drawing. If that panic restored
+/// the terminal, the interface would draw on a screen that is no longer in
+/// raw mode.
 fn release_modes_on_panic(mouse: bool) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().name() != Some(MAIN_THREAD) {
+            return;
+        }
         leave_modes(mouse);
         previous(info);
     }));
+}
+
+/// Takes the terminal back after another program had it, as
+/// `ratatui::try_init` does, but without a new panic hook. The hook of
+/// [`release_modes_on_panic`] stays the only one.
+fn take_terminal() -> io::Result<DefaultTerminal> {
+    enable_raw_mode()?;
+    execute!(io::stdout(), EnterAlternateScreen)?;
+    Terminal::new(CrosstermBackend::new(io::stdout()))
 }
 
 fn event_loop(
@@ -419,7 +444,7 @@ fn suspend(_app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) ->
     let stopped = signal_hook::low_level::raise(signal_hook::consts::SIGTSTP);
     // Take the screen back before anything else, also after an error. A
     // new terminal draws the whole screen again.
-    *terminal = ratatui::try_init()?;
+    *terminal = take_terminal()?;
     enter_modes(ctx.mouse)?;
     stopped?;
     Ok(())
@@ -471,7 +496,7 @@ fn open_note_in_editor(
     let edited = crate::note::open_in_editor(ctx, path);
     // Take the screen back before anything else, also after an error of
     // the editor. A new terminal draws the whole screen again.
-    *terminal = ratatui::try_init()?;
+    *terminal = take_terminal()?;
     enter_modes(ctx.mouse)?;
     edited?;
     app.reload(&ctx.storage)
@@ -500,7 +525,7 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
     let mouse_after = reloaded.as_ref().map_or(mouse_before, |cfg| cfg.mouse());
     // Take the screen back before anything else, also after an error of
     // the editor. A new terminal draws the whole screen again.
-    *terminal = ratatui::try_init()?;
+    *terminal = take_terminal()?;
     enter_modes(mouse_after)?;
     edited?;
     match reloaded {

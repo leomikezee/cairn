@@ -6,12 +6,12 @@
 //! waits for keys does not work in a pane.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Read;
+use std::io::{self, Read};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use ansi_to_tui::IntoText;
@@ -34,6 +34,10 @@ const COLUMNS_VARIABLE: &str = "COLUMNS";
 const RUN_LIMIT: Duration = Duration::from_secs(3);
 /// The time between two looks at a program that still runs.
 const WAIT_STEP: Duration = Duration::from_millis(5);
+/// The most bytes of one output of the preview program that the interface
+/// keeps. A note preview is far smaller, so the limit only stops a program
+/// that prints without end from filling the memory.
+const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 
 /// The program and the arguments of one run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,18 +82,65 @@ pub fn lines_of(output: &[u8]) -> Result<Vec<Line<'static>>, String> {
         .map_err(|error| format!("the output is not text for a terminal: {error}"))
 }
 
-/// Reads everything that a program writes to one of its outputs. The
-/// reading runs beside the wait for the program, so that a program with a
-/// long output does not stop at a full pipe.
-fn read_all<R: Read + Send + 'static>(source: Option<R>) -> JoinHandle<Vec<u8>> {
+/// Reads what a program writes to one of its outputs, up to
+/// [`MAX_OUTPUT`] bytes. The reading runs beside the wait for the program,
+/// so that a program with a long output does not stop at a full pipe. The
+/// bytes after the limit are read and dropped for the same reason.
+///
+/// The bytes come through a channel and not through `join`. A program can
+/// start another program that keeps the output open after the first one
+/// ends, and the caller must not wait for that for ever.
+fn read_all<R: Read + Send + 'static>(source: Option<R>) -> Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut source) = source {
             // A read error leaves the bytes that came before it.
-            let _ = source.read_to_end(&mut bytes);
+            let _ = source.by_ref().take(MAX_OUTPUT).read_to_end(&mut bytes);
+            let _ = io::copy(&mut source, &mut io::sink());
         }
-        bytes
-    })
+        // The caller may have stopped waiting, so the send can fail.
+        let _ = sender.send(bytes);
+    });
+    receiver
+}
+
+/// Returns the bytes of [`read_all`], or `None` if the output is still open
+/// at `deadline`.
+fn collect(output: &Receiver<Vec<u8>>, deadline: Instant) -> Option<Vec<u8>> {
+    output
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+}
+
+/// Lets a program run in its own process group, so that a stop at the time
+/// limit also stops the programs that it started.
+fn own_group(command: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
+/// Stops a program and every program in its process group, and collects
+/// it, so that no process stays behind.
+fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        // `own_group` made the group id the process id of the program. A
+        // negative id sends the signal to the whole group.
+        if let Ok(group) = i32::try_from(child.id()) {
+            // SAFETY: `kill` only sends a signal. It reads no memory of
+            // this process.
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Runs the command on a file and returns the lines that it prints.
@@ -107,7 +158,7 @@ fn run(
     let path = file.to_string_lossy();
     let invocation = invocation(command, &path, width).map_err(|error| error.to_string())?;
     let program = &invocation.program;
-    let mut child = Command::new(program)
+    let mut child = own_group(&mut Command::new(program))
         .args(&invocation.arguments)
         .env(COLUMNS_VARIABLE, width.to_string())
         // The program gets no keys, so a program that asks for input stops
@@ -125,10 +176,9 @@ fn run(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= limit => {
-                // Stop the program and collect it, so that no process stays
-                // behind. The threads that read its output end with it.
-                let _ = child.kill();
-                let _ = child.wait();
+                // Stop the program and the programs that it started. The
+                // threads that read its output end with them.
+                stop(&mut child);
                 return Err(format!(
                     "{program} did not end after {} seconds. The program must print and stop.",
                     limit.as_secs()
@@ -138,8 +188,17 @@ fn run(
             Err(error) => return Err(format!("cannot wait for {program}: {error}")),
         }
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    // The program ended, but a program that it started can still hold the
+    // output open. Wait for the output only until the time limit.
+    let deadline = started + limit;
+    let Some(stdout) = collect(&stdout, deadline) else {
+        stop(&mut child);
+        return Err(format!(
+            "the output of {program} stayed open after {} seconds. The program must print and stop.",
+            limit.as_secs()
+        ));
+    };
+    let stderr = collect(&stderr, deadline).unwrap_or_default();
     if !status.success() {
         let reason = String::from_utf8_lossy(&stderr);
         let reason = reason.lines().next().unwrap_or_default();

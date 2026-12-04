@@ -45,6 +45,10 @@ const NO_PANE_THERE: &str = "no pane on that side";
 const NEEDS_TASK: &str = "select a task first";
 /// The message after the file watcher reported a change.
 const RELOADED_AFTER_CHANGE: &str = "another program changed the vault. Reloaded.";
+/// The message after a reload in which the selected task or note is gone.
+/// The keys for a task or a note wait until the person selects a row.
+const SELECTION_LOST: &str =
+    "another program changed or removed the selected row. Select a row again.";
 /// The message when a file of the vault is not as the interface read it.
 const CHANGED_ON_DISK: &str =
     "another program changed the vault. The lists are reloaded. Do the action again.";
@@ -243,13 +247,31 @@ impl AgendaView {
     }
 }
 
-/// The selected row of the list, in a form that the interface can find
-/// again after another program changed the files.
+/// A selected row, in a form that the interface can find again after
+/// another program changed the files.
 enum Kept {
     /// A task: its list, its old position in the file, and its line.
     Task(ListKind, usize, String),
-    /// A note, a folder, or a project.
+    /// A note, by its path. The position of a note in the index changes
+    /// when another note comes or goes.
+    Note(String),
+    /// A folder or a project.
     Row(RowKind),
+}
+
+impl Kept {
+    /// Returns true for a task or a note. The keys act on these, so if one
+    /// is gone, the interface must not act on the row that took its place.
+    fn is_target(&self) -> bool {
+        matches!(self, Kept::Task(..) | Kept::Note(_))
+    }
+}
+
+/// The selected rows of the list and of the details pane before a reload.
+struct KeptSelection {
+    list: Option<Kept>,
+    /// The row of the details pane, only while that pane has the focus.
+    detail: Option<Kept>,
 }
 
 pub struct App {
@@ -283,6 +305,10 @@ pub struct App {
     focus: Focus,
     /// The selected row of the details pane.
     detail_selected: usize,
+    /// A reload removed the selected task or note. Until the person
+    /// selects a row, no row is the current row, so that a key does not act
+    /// on the row that took its place.
+    selection_lost: bool,
     /// The selected row of the first column of the Notes tab, while that
     /// column has the focus.
     parent_cursor: usize,
@@ -350,6 +376,7 @@ impl App {
             theme: Theme::default(),
             focus: Focus::List,
             detail_selected: 0,
+            selection_lost: false,
             parent_cursor: 0,
             preview_scroll: 0,
             // Without a screen, the text of the note is the only limit.
@@ -452,8 +479,8 @@ impl App {
         self.vault = vault;
         self.notes = notes;
         self.sessions = sessions;
-        self.refresh_after_reload(kept);
-        self.message = "reloaded".to_string();
+        let lost = self.refresh_after_reload(kept);
+        self.message = if lost { SELECTION_LOST } else { "reloaded" }.to_string();
         Ok(())
     }
 
@@ -497,61 +524,116 @@ impl App {
             changed = true;
         }
         if changed {
-            self.refresh_after_reload(kept);
-            self.message = RELOADED_AFTER_CHANGE.to_string();
+            let lost = self.refresh_after_reload(kept);
+            self.message = if lost {
+                SELECTION_LOST
+            } else {
+                RELOADED_AFTER_CHANGE
+            }
+            .to_string();
         }
         Ok(())
     }
 
-    /// Returns what the list has selected, in a form that is still right
-    /// after another program changed the files. The position of a task in
-    /// its file changes when a line above it comes or goes, so a task is
-    /// its line of text.
-    fn kept_selection(&self) -> Option<Kept> {
-        let row = self.rows.get(self.selected())?;
+    /// Returns what the list and the details pane have selected, in a form
+    /// that is still right after another program changed the files. The
+    /// position of a task in its file changes when a line above it comes or
+    /// goes, so a task is its line of text. A note is its path.
+    fn kept_selection(&self) -> KeptSelection {
+        let list = self
+            .rows
+            .get(self.selected())
+            .and_then(|row| self.keep(row));
+        let detail = if self.focus == Focus::Detail {
+            self.detail_rows()
+                .get(self.detail_selected())
+                .and_then(|row| self.keep(row))
+        } else {
+            None
+        };
+        KeptSelection { list, detail }
+    }
+
+    /// Returns a row in the form of [`Kept`]. Returns `None` for a title or
+    /// a line of text, which is not a thing to find again.
+    fn keep(&self, row: &Row) -> Option<Kept> {
         match &row.kind {
             RowKind::Task(kind, index) => {
                 let task = self.vault.list(kind).file().get(*index)?;
                 Some(Kept::Task(*kind, *index, task.to_string()))
             }
-            // A title or a line of text is not a thing to find again.
+            RowKind::Note(index) => {
+                let note = self.notes.notes().get(*index)?;
+                Some(Kept::Note(note.path.clone()))
+            }
             kind if kind.is_text() => None,
             kind => Some(Kept::Row(kind.clone())),
         }
     }
 
-    /// Builds the rows again after a reload, and selects the row that was
-    /// selected before the reload, if the tab still has it. Without this
-    /// step, the selection would stay at its position, on another task, and
-    /// the next key would act on that task.
-    fn refresh_after_reload(&mut self, kept: Option<Kept>) {
-        // A drag holds positions of rows too. They are not right any more.
-        self.row_drag = None;
-        self.refresh();
-        let found = match kept {
-            Some(Kept::Task(kind, old_index, line)) => self
-                .rows
+    /// Returns the position of a kept row in `rows`, or `None` if the rows
+    /// no longer have it.
+    fn find_kept(&self, rows: &[Row], kept: &Kept) -> Option<usize> {
+        match kept {
+            Kept::Task(kind, old_index, line) => rows
                 .iter()
                 .enumerate()
                 .filter_map(|(position, row)| match &row.kind {
-                    RowKind::Task(list, index) if *list == kind => {
+                    RowKind::Task(list, index) if list == kind => {
                         let task = self.vault.list(list).file().get(*index)?;
-                        (task.to_string() == line).then_some((position, *index))
+                        (task.to_string() == *line).then_some((position, *index))
                     }
                     _ => None,
                 })
                 // Two tasks can have the same text. The one that is nearest
                 // to the old line is the most likely to be the same task.
-                .min_by_key(|(_, index)| index.abs_diff(old_index))
+                .min_by_key(|(_, index)| index.abs_diff(*old_index))
                 .map(|(position, _)| position),
-            Some(Kept::Row(kind)) => self.rows.iter().position(|row| row.kind == kind),
-            None => None,
-        };
-        if let Some(position) = found {
-            if position != self.selected() {
-                self.select_list(position);
+            Kept::Note(path) => rows.iter().position(|row| match &row.kind {
+                RowKind::Note(index) => self
+                    .notes
+                    .notes()
+                    .get(*index)
+                    .is_some_and(|note| note.path == *path),
+                _ => false,
+            }),
+            Kept::Row(kind) => rows.iter().position(|row| row.kind == *kind),
+        }
+    }
+
+    /// Builds the rows again after a reload, and selects the rows of the
+    /// list and of the details pane that were selected before the reload.
+    /// Without this step, a selection would stay at its position, on
+    /// another task, and the next key would act on that task.
+    ///
+    /// If the selected task or note is gone, no row takes its place: the
+    /// keys for a task or a note do nothing until the person selects a row
+    /// again. Returns true in that case.
+    fn refresh_after_reload(&mut self, kept: KeptSelection) -> bool {
+        // A drag holds positions of rows too. They are not right any more.
+        self.row_drag = None;
+        self.refresh();
+        let mut lost = false;
+        if let Some(kept) = &kept.list {
+            match self.find_kept(&self.rows, kept) {
+                Some(position) => {
+                    if position != self.selected() {
+                        self.select_list(position);
+                    }
+                }
+                None => lost |= kept.is_target(),
             }
         }
+        if let Some(kept) = &kept.detail {
+            let rows = self.detail_rows();
+            match self.find_kept(&rows, kept) {
+                Some(position) => self.detail_selected = position,
+                None => lost |= kept.is_target(),
+            }
+            self.settle_detail();
+        }
+        self.selection_lost = lost;
+        lost
     }
 
     /// Sets the date of today. The interface stays open, so the date can
@@ -590,6 +672,9 @@ impl App {
     /// the list, or a row of the details pane. The keys for a task work on
     /// this row.
     pub fn current(&self) -> Option<Row> {
+        if self.selection_lost {
+            return None;
+        }
         match self.focus {
             Focus::Parent => self.parent_rows().into_iter().nth(self.parent_cursor()),
             Focus::List => self.list_row().cloned(),
@@ -613,6 +698,7 @@ impl App {
     /// it has a row that a key can work on.
     pub fn set_focus(&mut self, focus: Focus) {
         self.message.clear();
+        self.selection_lost = false;
         self.focus = focus;
         self.settle_detail();
         if focus == Focus::Detail && self.focus != Focus::Detail {
@@ -981,6 +1067,7 @@ impl App {
         self.tab = tab;
         self.focus = Focus::List;
         self.detail_selected = 0;
+        self.selection_lost = false;
         self.preview_scroll = 0;
         self.list_scroll = None;
         self.message.clear();
@@ -1002,6 +1089,7 @@ impl App {
     /// Selects a row of the pane that has the focus. A position after the
     /// last row selects the last row.
     pub fn select(&mut self, index: usize) {
+        self.selection_lost = false;
         match self.focus {
             Focus::Parent => self.parent_cursor = clamp_row(index, self.parent_rows().len()),
             Focus::List => self.select_list(index),
@@ -1016,6 +1104,7 @@ impl App {
     /// Selects a row of the list. The details pane then shows another
     /// thing, so its selection starts again at the top.
     fn select_list(&mut self, index: usize) {
+        self.selection_lost = false;
         self.selected[self.tab.index()] = clamp_row(index, self.rows.len());
         self.detail_selected = 0;
         self.preview_scroll = 0;
@@ -1027,6 +1116,7 @@ impl App {
     /// rows, or up for a negative number. The selection stops at the first
     /// row and at the last row.
     pub fn move_by(&mut self, delta: isize) {
+        self.selection_lost = false;
         if self.focus == Focus::List {
             let target = self.selected().saturating_add_signed(delta);
             self.select_list(target);
@@ -1810,11 +1900,57 @@ mod tests {
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:3");
 
-        // If another program removes the selected task, the selection
-        // stays in range.
+        // If another program removes the selected task, no task takes its
+        // place: a key for a task does nothing until the person selects a
+        // row again.
         storage.write("todo.txt", "Only task\n").unwrap();
         app.reload(&storage).unwrap();
+        assert_eq!(app.message, SELECTION_LOST);
+        assert_eq!(app.current(), None);
+        let before = todo(&storage);
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, NEEDS_TASK);
+        assert_eq!(todo(&storage), before);
+        // A move of the selection, also by no row, selects a row again.
+        app.move_by(0);
         assert_eq!(app.current().unwrap().text, "todo:1  Only task");
+    }
+
+    #[test]
+    fn a_reload_keeps_the_selected_task_of_the_details_pane() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Projects);
+        app.enter();
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
+
+        // Another program adds a task of the project above the selected
+        // task. The selection stays on the task, one line down.
+        let before = todo(&storage);
+        storage
+            .write("todo.txt", &format!("Measure the wall +kitchen\n{before}"))
+            .unwrap();
+        app.reload_changed(&storage, true, false).unwrap();
+        assert_eq!(app.focus(), Focus::Detail);
+        assert_eq!(app.current_task(), Some((ListKind::Todo, 2)));
+        assert_eq!(app.message, RELOADED_AFTER_CHANGE);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_selected_note_by_its_path() {
+        let mut storage = storage();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.set_tab(Tab::Notes);
+        app.select(1);
+        assert_eq!(app.current().unwrap().text, "grout  Grout");
+
+        // A new note comes before the selected note in the index, so the
+        // position of the selected note changes.
+        storage.write("notes/aaa.md", "# Aaa\n").unwrap();
+        app.reload_changed(&storage, false, true).unwrap();
+        assert_eq!(app.current().unwrap().text, "grout  Grout");
+        assert_eq!(app.current_note_path().as_deref(), Some("notes/grout.md"));
     }
 
     #[test]
@@ -1827,7 +1963,13 @@ mod tests {
         assert_eq!(todo(&storage), "Task from a phone\n");
         assert_eq!(texts(&app), vec!["todo:1  Task from a phone"]);
 
-        // The second try works on the lists as they are now.
+        // The selected task is gone, so a second key does nothing. After
+        // the person selects the task on the screen, the key works on the
+        // lists as they are now.
+        app.complete(&mut storage).unwrap();
+        assert_eq!(app.message, NEEDS_TASK);
+        assert_eq!(todo(&storage), "Task from a phone\n");
+        app.select(0);
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:1");
         assert_eq!(todo(&storage), "");
@@ -1911,7 +2053,8 @@ mod tests {
         storage.write("todo.txt", "Task from a phone\n").unwrap();
         app.reload_changed(&storage, true, false).unwrap();
         assert_eq!(texts(&app), vec!["todo:1  Task from a phone"]);
-        assert_eq!(app.message, RELOADED_AFTER_CHANGE);
+        // The selected task is gone, and the message says so.
+        assert_eq!(app.message, SELECTION_LOST);
 
         storage.write("notes/new.md", "# A new note\n").unwrap();
         app.set_tab(Tab::Notes);
@@ -2820,7 +2963,7 @@ mod tests {
                 .read("notes/templates/work/meeting.md")
                 .unwrap()
                 .as_deref(),
-            Some("---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n")
+            Some("---\nid: \"{{id}}\"\ntitle: {{yaml title}}\n---\n\n# {{title}}\n")
         );
     }
 }

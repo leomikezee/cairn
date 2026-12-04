@@ -236,8 +236,10 @@ Do not run `cairn note edit` or `cairn note template edit`. Each starts an
 editor and waits for it. To create, read, or change a template, use the
 file `notes/templates/NAME.md` directly. A template is Markdown with
 Handlebars variables: `{{id}}`, `{{title}}`, `{{slug}}`, `{{date}}`,
-`{{time}}`, `{{type}}`, `{{tags}}`, and `{{folder}}`. If the template has
-no front matter, Cairn adds the `id` and the `title` above it.
+`{{time}}`, `{{type}}`, `{{tags}}`, and `{{folder}}`. In front matter,
+write a text with the `yaml` helper, as in `title: {{yaml title}}`, so that
+a quote in the title keeps the YAML valid. If the template has no front
+matter, Cairn adds the `id` and the `title` above it.
 
 To edit a note, edit its file. Keep the front matter and the `id`.
 

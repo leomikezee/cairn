@@ -475,7 +475,7 @@ mod tests {
         let edit = ["note", "template", "edit", "work/standup"];
         let printed = "notes/templates/work/standup.md\nSet $EDITOR to open files from cairn.\n";
         assert_eq!(cairn(dir, &edit).unwrap(), printed);
-        let starter = "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n";
+        let starter = "---\nid: \"{{id}}\"\ntitle: {{yaml title}}\n---\n\n# {{title}}\n";
         assert_eq!(file(dir, "notes/templates/work/standup.md"), starter);
         // A template that exists keeps its text.
         std::fs::write(dir.join("notes/templates/work/standup.md"), "# Mine\n").unwrap();

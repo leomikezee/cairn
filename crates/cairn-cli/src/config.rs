@@ -564,9 +564,9 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
         Some(path) => path,
         None => std::env::current_dir()?,
     };
-    let created = create_vault(&folder)?;
-    let folder = folder.canonicalize()?;
-
+    // Do every check before the first change, so that a typo in the config
+    // file or a folder name that the file cannot hold does not leave a
+    // vault behind without a config file that names it.
     let Some(config_file) = config_path() else {
         return fail(format!(
             "this platform has no config directory. Set {VAULT_VARIABLE}."
@@ -577,6 +577,16 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error.into()),
     };
+    Config::parse(&text)?;
+    if folder.to_str().is_none() {
+        return fail(format!(
+            "the path {} is not valid UTF-8, so the config file cannot hold it",
+            folder.display()
+        ));
+    }
+
+    let created = create_vault(&folder)?;
+    let folder = folder.canonicalize()?;
     let text = config_text(&text, &folder)?;
     if let Some(parent) = config_file.parent() {
         fs::create_dir_all(parent)?;

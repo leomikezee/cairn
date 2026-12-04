@@ -156,9 +156,14 @@ syntax) without HTML escaping. These variables are available:
 | `tags` | The list of tags, without `#` |
 | `folder` | The folder below `notes/`, or empty for `notes/` |
 
+- The helper `{{yaml VALUE}}` writes a text as one YAML value, with the
+  quotes that YAML needs. Use it for a text in front matter, as in
+  `title: {{yaml title}}`, so that a title with a quote or a backslash
+  still gives valid YAML.
 - If the rendered template starts with YAML front matter between two `---`
-  lines, Cairn writes the rendered text as the note file.
+  lines, Cairn writes the rendered text as the note file. If that front
+  matter is not valid YAML, Cairn writes no note and reports an error.
 - Otherwise, Cairn puts the standard front matter (`id`, `title`, and
   optional `type` and `tags`) above the rendered text.
 - When Cairn creates a new template, the file starts with front matter
-  for `id` and `title` and a `# {{title}}` heading.
+  for `id` and `title: {{yaml title}}`, and a `# {{title}}` heading.

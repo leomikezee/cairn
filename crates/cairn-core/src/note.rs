@@ -7,7 +7,7 @@
 //! The `pulldown-cmark` crate parses the Markdown, so a wikilink in a code
 //! block is not a link. The `serde_yaml_ng` crate parses the front matter.
 
-use handlebars::Handlebars;
+use handlebars::{handlebars_helper, Handlebars};
 use pulldown_cmark::{
     Event, HeadingLevel, LinkType, MetadataBlockKind, Options, Parser, Tag, TagEnd,
 };
@@ -32,7 +32,24 @@ pub const TEMPLATES_SUBDIR: &str = "templates";
 /// vault root.
 pub const TEMPLATES_DIR: &str = "notes/templates";
 /// The starter contents written when creating a new template.
-const DEFAULT_TEMPLATE: &str = "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n";
+const DEFAULT_TEMPLATE: &str = "---\nid: \"{{id}}\"\ntitle: {{yaml title}}\n---\n\n# {{title}}\n";
+/// The name of the Handlebars helper that writes a text as one YAML value,
+/// for front matter: `title: {{yaml title}}`. A title with a quote or a
+/// backslash then still gives valid YAML.
+const YAML_HELPER: &str = "yaml";
+
+handlebars_helper!(yaml_value: |text: str| yaml_scalar(text));
+
+/// Returns a text as one YAML scalar that reads back as the same text.
+/// `serde_yaml_ng` adds the quotes that YAML needs.
+fn yaml_scalar(text: &str) -> String {
+    match serde_yaml_ng::to_string(&Value::String(text.to_string())) {
+        Ok(yaml) => yaml.trim_end().to_string(),
+        // Writing a text cannot fail. A double-quoted string of Rust is
+        // also a YAML string for the rare text that this could miss.
+        Err(_) => format!("{text:?}"),
+    }
+}
 /// The end of the file name of a note.
 pub const NOTE_EXTENSION: &str = ".md";
 /// The line that starts and ends the front matter.
@@ -425,15 +442,21 @@ struct TemplateVars<'a> {
     folder: &'a str,
 }
 
-/// Returns true if `text` starts with YAML front matter between two `---`
-/// lines.
-fn has_front_matter(text: &str) -> bool {
+/// Returns the YAML between the two `---` lines at the start of `text`, or
+/// `None` if the text does not start with front matter.
+fn front_matter_of(text: &str) -> Option<String> {
     let mut lines = text.lines();
-    if lines.next().is_some_and(|line| line.trim_end() == FENCE) {
-        lines.any(|line| line.trim_end() == FENCE)
-    } else {
-        false
+    if lines.next()?.trim_end() != FENCE {
+        return None;
     }
+    let mut yaml = Vec::new();
+    for line in lines {
+        if line.trim_end() == FENCE {
+            return Some(yaml.join("\n"));
+        }
+        yaml.push(line);
+    }
+    None
 }
 
 /// Builds the YAML front matter block for a new note.
@@ -783,13 +806,24 @@ impl NoteIndex {
         let mut handlebars = Handlebars::new();
         // Markdown uses characters such as `>`, `&`, and quotes directly.
         handlebars.register_escape_fn(handlebars::no_escape);
+        handlebars.register_helper(YAML_HELPER, Box::new(yaml_value));
         let rendered = handlebars
             .render_template(&source, &vars)
             .map_err(|error| {
                 Error::Invalid(format!("template {template_name:?} failed: {error}"))
             })?;
 
-        let text = if has_front_matter(&rendered) {
+        let text = if let Some(yaml) = front_matter_of(&rendered) {
+            // Cairn reads a note with front matter that is not valid YAML
+            // as a note without front matter, so the note would lose its
+            // id, its type, and its tags without a word. A title with a
+            // quote does this to `title: "{{title}}"`.
+            if let Err(error) = serde_yaml_ng::from_str::<Value>(&yaml) {
+                return Err(Error::Invalid(format!(
+                    "template {template_name:?} gives front matter that is not valid YAML \
+                     ({error}). Write a text value as {{{{{YAML_HELPER} title}}}}."
+                )));
+            }
             rendered
         } else {
             let header = build_front_matter(id, title, kind, &tags)?;
@@ -1556,6 +1590,42 @@ mod tests {
             Err(Error::NoTemplate("work/meeting".to_string()))
         );
         assert!(list_templates(&storage).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_template_keeps_the_front_matter_of_a_title_with_quotes() {
+        let mut storage = MemoryStorage::new();
+        create_template(&mut storage, "starter").unwrap();
+        storage
+            .write("notes/templates/old.md", "---\ntitle: \"{{title}}\"\n---\n")
+            .unwrap();
+        let mut index = NoteIndex::load(&storage).unwrap();
+        let title = r#"Say "hi" to C:\temp"#;
+        let new = NewNote {
+            title,
+            kind: None,
+            tags: &[],
+            folder: "",
+        };
+        let day = d("2026-11-27");
+
+        // The starter template writes the title with the `yaml` helper, so
+        // the front matter stays valid and the note keeps its title.
+        let note = index
+            .create_from_template(&mut storage, "202611271030", &new, "starter", day, 10, 30)
+            .unwrap();
+        assert_eq!(note.title, title);
+        assert_eq!(note.id, "202611271030");
+
+        // A template that writes the title in quotes gives YAML that is not
+        // valid. Cairn refuses it and writes no note.
+        let error = index
+            .create_from_template(&mut storage, "202611271031", &new, "old", day, 10, 31)
+            .unwrap_err();
+        assert!(error.to_string().contains("not valid YAML"), "{error}");
+        assert!(!storage
+            .exists("notes/202611271031-say-hi-to-c-temp.md")
+            .unwrap());
     }
 
     #[test]

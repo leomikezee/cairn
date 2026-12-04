@@ -157,6 +157,15 @@ if "$cairn" task list >/dev/null 2>&1; then
 fi
 steps=$((steps + 1))
 echo "ok  an unknown setting is an error"
+# Init checks the config file before it creates anything.
+if "$cairn" init "$work/second" >/dev/null 2>&1; then
+    fail "init with a config file that is not valid must fail" ""
+fi
+if [ -e "$work/second" ]; then
+    fail "init with a config file that is not valid must not create the vault" ""
+fi
+steps=$((steps + 1))
+echo "ok  init creates nothing when the config file is not valid"
 cp "$work/config.toml.saved" "$config"
 
 echo

@@ -40,6 +40,10 @@ toml_edit = "0.25"
 tui-input = "0.15"
 
 [target.'cfg(unix)'.dependencies]
+# The preview of a note stops the process group of its program at the time
+# limit, so that the programs that it started stop too. signal-hook already
+# brings this crate.
+libc = "0.2"
 # Ctrl+Z in the full-screen interface stops the process, as a shell does.
 # The terminal is in raw mode, so the interface sends the signal itself. The
 # interface also catches SIGTERM, SIGHUP, and SIGINT, so that it gives the
