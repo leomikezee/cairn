@@ -13,7 +13,7 @@ Read the files directly when a command does not show what you need.
 
 - Use `cairn` commands to add, complete, reopen, move, and delete tasks.
   The commands keep the format valid. To complete a task, move it to
-  `done`: `cairn task move todo:3 done`. To reopen it, move it out of
+  `done`: `cairn task move todo:3:k7q done`. To reopen it, move it out of
   `done`. The move of a repeating task also adds its next task, and typing
   `x` by hand does not.
 - To change the words of a task, such as a project, a context, a due date,
@@ -25,8 +25,10 @@ Read the files directly when a command does not show what you need.
 - The order of lines in a todo file belongs to the user. Do not change the
   order unless the user asks.
 - One task is one line.
-- A task reference such as `todo:3` changes when lines above it move. Run a
-  command that shows the tasks again before you use an old reference.
+- Copy task references with their code, such as `todo:3:k7q`, exactly as
+  a listing prints them. If the line changed after the listing, the
+  command refuses and changes nothing. Then list the tasks again and use
+  the new reference.
 - Do not delete a task or a note unless the user asks.
 
 ## Find the vault
@@ -164,9 +166,12 @@ the tags that hide a task from a view.
 
 ## Task commands
 
-A task is `LIST:LINE`, such as `todo:3` or `inbox:1`. `LIST` is `inbox`,
-`todo`, or `done`. Each command that shows tasks prints this reference at
-the start of each line.
+A task is `LIST:LINE:CODE`, such as `todo:3:k7q` or `inbox:1:x2m`. `LIST`
+is `inbox`, `todo`, or `done`, and `LINE` starts at 1. `CODE` comes from
+the text of the line. Each command that shows tasks prints this reference
+at the start of each line. A reference without the code, such as
+`todo:3`, also works, but it does not check that the line is the one that
+you listed.
 
 | Command | Effect |
 |---|---|
@@ -250,7 +255,7 @@ command returns at once, except `cairn pomo wait`.
 
 | Command | Effect |
 |---|---|
-| `cairn pomo start [TASK] [--minutes N]` | Starts a work session, for a task in the form `LIST:LINE` |
+| `cairn pomo start [TASK] [--minutes N]` | Starts a work session, for a task in the form `LIST:LINE:CODE` |
 | `cairn pomo break [--long] [--minutes N]` | Starts a break |
 | `cairn pomo status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. |
 | `cairn pomo stop` | Stops the timer. A work session or a break that ran to its end goes to the log. |

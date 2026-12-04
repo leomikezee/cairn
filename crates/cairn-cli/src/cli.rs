@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use cairn_core::vault::INBOX_NAME;
-use cairn_core::{Date, ListKind, TaskRef};
+use cairn_core::{CheckedRef, Date, ListKind};
 use clap::{Parser, Subcommand};
 
 use crate::app::{parse_date, parse_open_list};
@@ -53,8 +53,8 @@ pub enum Command {
 pub enum PomoCommand {
     /// Start a work session
     Start {
-        /// The task that you work on, in the form LIST:LINE
-        task: Option<TaskRef>,
+        /// The task that you work on, in the form LIST:LINE or LIST:LINE:CODE
+        task: Option<CheckedRef>,
         /// The length in minutes. The default comes from the config file.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         minutes: Option<u32>,
@@ -121,8 +121,8 @@ pub enum TaskCommand {
     /// Move a task to another list. A move to done completes the task, and a
     /// move out of done reopens it.
     Move {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
+        /// The task in the form LIST:LINE, or LIST:LINE:CODE from a listing
+        task: CheckedRef,
         /// The destination: inbox, todo, or done
         list: ListKind,
         /// Put the task at the top of the list
@@ -132,13 +132,13 @@ pub enum TaskCommand {
     /// Open the file of the task's list in the editor of $VISUAL or $EDITOR,
     /// with the cursor on the line of the task
     Edit {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
+        /// The task in the form LIST:LINE, or LIST:LINE:CODE from a listing
+        task: CheckedRef,
     },
     /// Delete a task
     Rm {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
+        /// The task in the form LIST:LINE, or LIST:LINE:CODE from a listing
+        task: CheckedRef,
     },
     /// Move the completed tasks of the inbox and the todo list to done.txt
     Archive,

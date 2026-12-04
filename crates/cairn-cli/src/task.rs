@@ -1,8 +1,10 @@
 //! The `cairn task` commands.
 
-use cairn_core::{Entry, Error, Filter, ListKind, Position, Section, Show, Task, Vault};
+use cairn_core::{
+    CheckedRef, Entry, Error, Filter, ListKind, Position, Section, Show, Task, Vault,
+};
 
-use crate::app::{fail, join_words, print_entries, task_ref, CliResult, Ctx};
+use crate::app::{fail, join_words, listed_ref, print_entries, CliResult, Ctx};
 use crate::cli::TaskCommand;
 use crate::note::open_in_editor_at;
 
@@ -46,6 +48,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             print_entries(ctx.out, &entries)?;
         }
         TaskCommand::Move { task, list, top } => {
+            let task = vault.check(&task)?;
             // A move to done completes the task, and a move out of done
             // reopens it.
             let moved = vault.move_to(&task.list, task.index, &list, position(top), ctx.today)?;
@@ -58,6 +61,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             report.extend(next.map(|line| format!("{NEXT_LABEL}  {line}")));
         }
         TaskCommand::Edit { task } => {
+            let task = vault.check(&task)?;
             // The editor changes the file, so this command writes nothing.
             // It only checks that the line is a task, as the other commands
             // do.
@@ -69,6 +73,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             return open_in_editor_at(ctx, task.list.file_name(), task.index + 1);
         }
         TaskCommand::Rm { task } => {
+            let task = vault.check(&task)?;
             let removed = vault.remove(&task.list, task.index)?;
             report.push(format!("removed  {removed}"));
         }
@@ -85,7 +90,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 writeln!(
                     ctx.out,
                     "{date}  {mark:<7}  {}  {}",
-                    task_ref(entry.list, entry.index),
+                    listed_ref(&entry),
                     entry.task
                 )?;
             }
@@ -116,7 +121,7 @@ fn position(top: bool) -> Position {
 /// list has no such line.
 fn task_line(vault: &Vault, kind: &ListKind, index: usize) -> Option<String> {
     let task = vault.list(kind).file().get(index)?;
-    Some(format!("{}  {task}", task_ref(kind, index)))
+    Some(format!("{}  {task}", CheckedRef::of(*kind, index, task)))
 }
 
 /// Prints the lists that a weekly review goes through.
@@ -149,19 +154,44 @@ fn print_section(ctx: &mut Ctx<'_>, section: &Section<'_>) -> CliResult<()> {
         section.entries.len()
     )?;
     for entry in &section.entries {
-        writeln!(
-            ctx.out,
-            "  {}  {}",
-            task_ref(entry.list, entry.index),
-            entry.task
-        )?;
+        writeln!(ctx.out, "  {}  {}", listed_ref(entry), entry.task)?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testing::{cairn, file};
+    use crate::app::testing::{cairn, cairn_exact, file};
+
+    #[test]
+    fn a_reference_with_a_code_refuses_a_line_that_changed() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::write(dir.join("todo.txt"), "Call Bob\n").unwrap();
+        // A listing prints the code of each line in its reference.
+        assert_eq!(
+            cairn_exact(dir, &["task", "list"]).unwrap(),
+            "todo:1:a5a  Call Bob\n"
+        );
+
+        // Another program changes the line after the listing. The command
+        // with the code from the listing changes nothing.
+        std::fs::write(dir.join("todo.txt"), "Call Ann\n").unwrap();
+        let error = cairn(dir, &["task", "move", "todo:1:a5a", "done"]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "todo:1 changed after it was listed. Nothing is saved. List the tasks again."
+        );
+        assert!(cairn(dir, &["task", "rm", "todo:1:a5a"]).is_err());
+        assert!(cairn(dir, &["pomo", "start", "todo:1:a5a"]).is_err());
+        assert_eq!(file(dir, "todo.txt"), "Call Ann\n");
+
+        // A reference without a code acts on the line as it is now.
+        assert_eq!(
+            cairn(dir, &["task", "move", "todo:1", "done"]).unwrap(),
+            "done:1  x 2026-11-27 Call Ann\n"
+        );
+    }
 
     #[test]
     fn adds_to_the_inbox_and_lists() {

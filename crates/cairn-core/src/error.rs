@@ -19,6 +19,10 @@ pub enum Error {
     /// The line of the reference is blank or is past the end of its list.
     #[error("no task at {0}")]
     NoTask(TaskRef),
+    /// The reference has the code of its line, and the line has another
+    /// text now. `cairn-core` did not change anything.
+    #[error("{0} changed after it was listed. Nothing is saved. List the tasks again.")]
+    LineChanged(TaskRef),
     /// The caller completed a task that is completed.
     #[error("the task is already completed")]
     AlreadyCompleted,

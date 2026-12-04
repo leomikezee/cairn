@@ -270,21 +270,38 @@ has "review has a section for a hidden tag" "$out" "t: 1"
 echo
 echo "== complete, repeat, reopen, and archive =="
 out="$("$cairn" task move todo:1 done)"
-has "a move to done completes the task" "$out" "done:1  x "
+has "a move to done prints the reference with its code" "$out" "done:1:"
+has "a move to done completes the task" "$out" "  x "
 "$cairn" task add -l todo Water plants due:2026-01-01 rec:1w >/dev/null
 out="$("$cairn" task move todo:3 done)"
-has "a move to done adds the next task of a repeating task" "$out" "next  todo:3  "
+has "a move to done adds the next task of a repeating task" "$out" "next  todo:3:"
 # The creation date of the next task is today, so check only its text.
 next_line="$(grep '^next' <<<"$out")"
 has "the next task has the text of the task" "$next_line" "Water plants due:"
 lacks "the next task is open" "$next_line" "x 20"
 out="$("$cairn" task move done:1 todo)"
-has "a move out of done reopens the task" "$out" "todo:4  "
+has "a move out of done reopens the task" "$out" "todo:4:"
 lacks "the reopened task has no completion mark" "$out" "x 20"
 lines "done.txt has the completed task" "$(cat "$vault/done.txt")" 1
 out="$("$cairn" task list -l done)"
 lines "list -l done shows the archive" "$out" 1
-has "list -l done shows the completed task" "$out" "done:1  x "
+has "list -l done shows the completed task" "$out" "  x "
+
+# A reference with the code from a listing refuses a line that another
+# program changed after the listing.
+out="$("$cairn" task list -l todo)"
+first="${out%%$'\n'*}"
+reference="${first%% *}"
+has "list prints a reference with a code" "$reference" "todo:1:"
+quote="$(line_of "$vault/todo.txt" 1)"
+edit_line "$vault/todo.txt" 1 "$quote @changed"
+if "$cairn" task rm "$reference" >/dev/null 2>&1; then
+    fail "rm with the code of a line that changed must fail" ""
+fi
+steps=$((steps + 1))
+echo "ok  a reference with an old code changes nothing"
+has "the changed line is still there" "$(cat "$vault/todo.txt")" "@changed"
+edit_line "$vault/todo.txt" 1 "$quote"
 
 # A task that a person completes in an editor stays in todo.txt until
 # archive moves it.

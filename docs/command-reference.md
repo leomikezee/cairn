@@ -226,11 +226,24 @@ A project is not a list. A task belongs to a project through the word
 ## Task references
 
 A command takes a task as `LIST:LINE`, for example `todo:3`. The line
-number starts at 1 and counts blank lines. Every command that shows tasks
-prints the reference of each task.
+number starts at 1 and counts blank lines.
 
-A line number changes when a line above it moves. Run a command that shows
-the tasks again before you use an old reference.
+Every command that shows tasks prints the reference of each task with a
+code of three characters at the end, for example `todo:3:k7q`. The code
+comes from the text of the line. A command that gets a reference with a
+code acts only if the line still has that text. If another program changed
+or moved the line after the listing, the command changes nothing and says
+so. List the tasks again to get the new reference.
+
+```sh
+$ cairn task list
+todo:3:k7q  Order tiles +kitchen
+$ cairn task move todo:3:k7q done
+```
+
+A reference without a code, such as `todo:3`, acts on the line that is on
+line 3 now. A line number changes when a line above it moves, so type the
+code when another program, such as a sync tool, can change the file.
 
 Before a command writes a todo file, the command reads the file again. If
 another program changed the file after the command read it, the command

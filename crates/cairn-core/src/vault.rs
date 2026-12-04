@@ -131,6 +131,91 @@ impl FromStr for TaskRef {
     }
 }
 
+/// The characters of a line code, Crockford's base 32. It leaves out the
+/// letters that look like digits.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+/// The number of characters of a line code.
+const CODE_LENGTH: usize = 3;
+/// The bits of the hash that one character of a line code takes.
+const CODE_BITS: u32 = 5;
+/// The start value and the factor of the FNV-1a hash of 64 bits.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Returns the code of a line: three characters made from its text, such as
+/// `k7q`. A listing prints the code in the reference, as in `todo:3:k7q`. A
+/// command that gets the reference with the code acts only if the line
+/// still has the same text, so a line that another program changed after
+/// the listing is safe.
+///
+/// The code is FNV-1a, written here and not taken from a crate. The code
+/// must stay the same in every version of Cairn and on every platform,
+/// which the hasher of `std` does not promise, and the hash is four lines.
+pub fn line_code(task: &Task) -> String {
+    let mut hash = FNV_OFFSET;
+    for byte in task.to_string().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    (0..CODE_LENGTH)
+        .map(|position| {
+            let shift = CODE_BITS * position as u32;
+            let digit = (hash >> shift) as usize % CODE_ALPHABET.len();
+            char::from(CODE_ALPHABET[digit])
+        })
+        .collect()
+}
+
+/// A task reference as a person or a program types it: `LIST:LINE`, or
+/// `LIST:LINE:CODE` with the code of the line from a listing. With the
+/// code, [`Vault::check`] makes sure that the line did not change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedRef {
+    pub task: TaskRef,
+    /// The code of the line, from [`line_code`].
+    pub code: Option<String>,
+}
+
+impl CheckedRef {
+    /// Returns the reference of a task with the code of its line, as a
+    /// listing shows it.
+    pub fn of(list: ListKind, index: usize, task: &Task) -> CheckedRef {
+        CheckedRef {
+            task: TaskRef { list, index },
+            code: Some(line_code(task)),
+        }
+    }
+}
+
+impl fmt::Display for CheckedRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.task)?;
+        if let Some(code) = &self.code {
+            write!(f, "{REF_SEPARATOR}{code}")?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for CheckedRef {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<CheckedRef> {
+        // The code is the part after the second separator.
+        let (task, code) = match text.match_indices(REF_SEPARATOR).nth(1) {
+            Some((at, _)) => (&text[..at], Some(&text[at + 1..])),
+            None => (text, None),
+        };
+        if code.is_some_and(str::is_empty) {
+            return Err(Error::BadTaskRef(text.to_string()));
+        }
+        Ok(CheckedRef {
+            task: task.parse()?,
+            code: code.map(str::to_string),
+        })
+    }
+}
+
 /// One todo list in memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoList {
@@ -341,6 +426,20 @@ impl Vault {
         // `load` creates one list for each kind, in the order of
         // `ListKind::ALL`.
         &self.lists[kind.position()]
+    }
+
+    /// Returns the task of a reference. If the reference has the code of
+    /// its line, returns [`Error::LineChanged`] when the line has another
+    /// text now, or no longer exists.
+    pub fn check(&self, reference: &CheckedRef) -> Result<TaskRef> {
+        if let Some(code) = &reference.code {
+            let task = reference.task;
+            let line = self.list(&task.list).file().get(task.index);
+            if line.is_none_or(|line| line_code(line) != *code) {
+                return Err(Error::LineChanged(task));
+            }
+        }
+        Ok(reference.task)
     }
 
     /// Returns the names of the projects that have an open task in the todo
@@ -781,6 +880,48 @@ mod tests {
         assert_eq!("todo:3".parse(), Ok(reference));
         for text in ["todo", "todo:", "todo:0", "todo:x", "kitchen:1", ":1", "3"] {
             assert!(text.parse::<TaskRef>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_code_stays_the_same_in_every_version() {
+        // A listing and a later command can come from two versions of
+        // Cairn, so the codes are fixed values.
+        assert_eq!(line_code(&Task::parse("Call Bob")), "a5a");
+        assert_eq!(
+            line_code(&Task::parse("(A) Call Bob @phone due:2026-11-28")),
+            "87z"
+        );
+    }
+
+    #[test]
+    fn a_checked_reference_refuses_a_line_that_changed() {
+        let mut vault = Vault::load(&sample()).unwrap();
+        let todo = ListKind::Todo;
+        let first = TaskRef {
+            list: todo,
+            index: 0,
+        };
+        let reference: CheckedRef = "todo:1:87z".parse().unwrap();
+        assert_eq!(reference.to_string(), "todo:1:87z");
+        assert_eq!(vault.check(&reference), Ok(first));
+
+        // A reference without a code has no check.
+        let plain: CheckedRef = "todo:1".parse().unwrap();
+        assert_eq!(plain.code, None);
+        assert_eq!(plain.to_string(), "todo:1");
+
+        // A line past the end and a line with another text fail the check.
+        let gone: CheckedRef = "todo:99:87z".parse().unwrap();
+        assert!(matches!(vault.check(&gone), Err(Error::LineChanged(_))));
+        vault
+            .edit(&todo, 0, |task| task.set_body("Call Ann @phone"))
+            .unwrap();
+        assert_eq!(vault.check(&reference), Err(Error::LineChanged(first)));
+        assert_eq!(vault.check(&plain), Ok(first));
+
+        for text in ["todo:1:", "kitchen:1:87z", "todo:0:87z"] {
+            assert!(text.parse::<CheckedRef>().is_err(), "{text}");
         }
     }
 

@@ -43,5 +43,6 @@ pub use storage::{DirStorage, MemoryStorage, Storage};
 pub use task::{TagKeys, Task, Word};
 pub use todo_file::TodoFile;
 pub use vault::{
-    Entry, Hide, ListKind, Moved, Position, ProjectSummary, Rules, TaskRef, TodoList, Vault,
+    line_code, CheckedRef, Entry, Hide, ListKind, Moved, Position, ProjectSummary, Rules, TaskRef,
+    TodoList, Vault,
 };

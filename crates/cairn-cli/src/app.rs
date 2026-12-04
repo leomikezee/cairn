@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cairn_core::pomodoro::Lengths;
 use cairn_core::vault::{DONE_NAME, INBOX_NAME, TODO_NAME};
-use cairn_core::{Date, DirStorage, Entry, ListKind, Rules, TaskRef};
+use cairn_core::{CheckedRef, Date, DirStorage, Entry, ListKind, Rules, TaskRef};
 
 use crate::cli::Command;
 use crate::tui::theme::Theme;
@@ -205,12 +205,17 @@ pub fn task_ref(kind: &ListKind, index: usize) -> String {
     TaskRef { list, index }.to_string()
 }
 
+/// Returns the reference of a task as a command prints it, with the code of
+/// its line: `todo:3:k7q`. A later command that gets this reference acts
+/// only if the line did not change. The full-screen interface shows
+/// [`task_ref`] instead, because it keeps its own rows current.
+pub fn listed_ref(entry: &Entry<'_>) -> String {
+    CheckedRef::of(*entry.list, entry.index, entry.task).to_string()
+}
+
 /// Prints one task on each line, with its reference in an aligned column.
 pub fn print_entries(out: &mut dyn Write, entries: &[Entry<'_>]) -> CliResult<()> {
-    let refs: Vec<String> = entries
-        .iter()
-        .map(|entry| task_ref(entry.list, entry.index))
-        .collect();
+    let refs: Vec<String> = entries.iter().map(listed_ref).collect();
     let width = refs.iter().map(|r| r.len()).max().unwrap_or(0);
     for (reference, entry) in refs.iter().zip(entries) {
         writeln!(out, "{reference:<width$}  {}", entry.task)?;
@@ -235,7 +240,8 @@ pub mod testing {
     const STATE_DIR: &str = ".cairn-state";
 
     /// Runs one `cairn` command in the vault `dir` on 2026-11-27 at 10:30,
-    /// with no editor. Returns the output.
+    /// with no editor. Returns the output without the codes in its
+    /// references, see [`without_codes`].
     pub fn cairn(dir: &Path, args: &[&str]) -> CliResult<String> {
         cairn_at(dir, args, NOW)
     }
@@ -243,6 +249,42 @@ pub mod testing {
     /// Runs one `cairn` command as [`cairn`] does, at the time `now` in
     /// seconds. The date and the time of day stay 2026-11-27 at 10:30.
     pub fn cairn_at(dir: &Path, args: &[&str], now: i64) -> CliResult<String> {
+        run_at(dir, args, now).map(|output| without_codes(&output))
+    }
+
+    /// Runs one `cairn` command as [`cairn`] does, and returns the output
+    /// as it is, with the codes in the references.
+    pub fn cairn_exact(dir: &Path, args: &[&str]) -> CliResult<String> {
+        run_at(dir, args, NOW)
+    }
+
+    /// Returns the output of a command without the code in the reference of
+    /// each line: `todo:3:k7q  Call Bob` becomes `todo:3  Call Bob`. Most
+    /// tests are about the text of the tasks. The tests of the codes use
+    /// [`cairn_exact`].
+    pub fn without_codes(output: &str) -> String {
+        output
+            .split_inclusive('\n')
+            .map(line_without_code)
+            .collect()
+    }
+
+    /// Removes the code from the first reference with a code in a line.
+    fn line_without_code(line: &str) -> String {
+        let mut offset = 0;
+        for word in line.split(' ') {
+            if let Ok(reference) = word.parse::<CheckedRef>() {
+                if reference.code.is_some() {
+                    let end = offset + word.len();
+                    return format!("{}{}{}", &line[..offset], reference.task, &line[end..]);
+                }
+            }
+            offset += word.len() + 1;
+        }
+        line.to_string()
+    }
+
+    fn run_at(dir: &Path, args: &[&str], now: i64) -> CliResult<String> {
         let mut argv = vec!["cairn"];
         argv.extend_from_slice(args);
         let cli =

@@ -9,7 +9,7 @@ use cairn_core::storage::SEPARATOR;
 use cairn_core::task::PROJECT_PREFIX;
 use cairn_core::{Error, Link, NewNote, Note, NoteIndex, Related, Vault};
 
-use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
+use crate::app::{command_line, fail, join_words, listed_ref, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
 use crate::config::{FILE_PLACEHOLDER, LINE_PLACEHOLDER};
 
@@ -167,12 +167,7 @@ fn print_related(ctx: &mut Ctx<'_>, related: &Related<'_>) -> CliResult<()> {
     }
     writeln!(ctx.out, "Tasks: {}", related.tasks.len())?;
     for entry in &related.tasks {
-        writeln!(
-            ctx.out,
-            "  {}  {}",
-            task_ref(entry.list, entry.index),
-            entry.task
-        )?;
+        writeln!(ctx.out, "  {}  {}", listed_ref(entry), entry.task)?;
     }
     Ok(())
 }

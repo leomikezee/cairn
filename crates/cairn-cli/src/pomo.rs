@@ -15,7 +15,7 @@ use std::time::Duration;
 use cairn_core::pomodoro::{
     append_session, format_clock, read_log, sessions_on, LocalTime, Phase, Session, Timer,
 };
-use cairn_core::{DirStorage, Storage, TaskRef, Vault};
+use cairn_core::{CheckedRef, DirStorage, Storage, Vault};
 
 use crate::app::{command_line, fail, CliResult, Clock, Ctx};
 use crate::cli::PomoCommand;
@@ -200,8 +200,9 @@ fn record(ctx: &mut Ctx<'_>, timer: &Timer) -> CliResult<String> {
 
 /// Returns the text of a task for the timer: the body, without the
 /// priority and the dates at the start of the line.
-fn task_text(ctx: &Ctx<'_>, reference: TaskRef) -> CliResult<String> {
+fn task_text(ctx: &Ctx<'_>, reference: CheckedRef) -> CliResult<String> {
     let vault = Vault::load(&ctx.storage)?;
+    let reference = vault.check(&reference)?;
     match vault.list(&reference.list).file().get(reference.index) {
         Some(task) if !task.is_blank() => Ok(task.body().trim().to_string()),
         _ => Err(cairn_core::Error::NoTask(reference).into()),
