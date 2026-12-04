@@ -514,7 +514,7 @@ impl fmt::Display for Task {
                 write!(f, "{date} ")?;
             }
         } else if let Some(letter) = self.priority {
-            write!(f, "({letter}) ")?;
+            write!(f, "{}{HEAD_SPACE}", priority_text(letter))?;
         }
         if let Some(date) = self.creation_date {
             write!(f, "{date} ")?;
@@ -590,6 +590,132 @@ impl<'a> Word<'a> {
     pub fn is_project_or_context(&self) -> bool {
         matches!(self, Word::Project(_) | Word::Context(_))
     }
+}
+
+/// The meaning of one part of a task line. A front end gives each kind its
+/// own look, so every front end reads a line the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartKind {
+    /// Whitespace between two parts. A front end keeps it as it is, so the
+    /// columns of a line stay where they are.
+    Space,
+    /// The completion marker `x` at the start of a completed task.
+    CompletionMark,
+    /// The completion date or the creation date at the start of the line.
+    Date,
+    /// The priority at the start of an open task, as in `(A)`.
+    Priority(char),
+    /// A `+project` word.
+    Project,
+    /// An `@context` word.
+    Context,
+    /// A tag with a due key and a date as its value.
+    Due(Date),
+    /// Any other `key:value` tag.
+    Tag,
+    /// Any other word.
+    Text,
+}
+
+/// One part of a task line, with its text and its meaning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub text: String,
+    pub kind: PartKind,
+}
+
+impl Task {
+    /// Returns the parts of the line in order. The texts of the parts,
+    /// joined, are the line. `keys` holds the keys of the due date.
+    pub fn parts(&self, keys: &TagKeys) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let mut push = |text: String, kind: PartKind| parts.push(Part { text, kind });
+        let mut head = |text: String, kind: PartKind| {
+            push(text, kind);
+            // The parts at the start of a line each end with one space.
+            push(HEAD_SPACE.to_string(), PartKind::Space);
+        };
+        if self.completed {
+            head(
+                COMPLETION_MARKER.trim_end().to_string(),
+                PartKind::CompletionMark,
+            );
+            if let Some(date) = self.completion_date {
+                head(date.to_string(), PartKind::Date);
+            }
+        } else if let Some(letter) = self.priority {
+            head(priority_text(letter), PartKind::Priority(letter));
+        }
+        if let Some(date) = self.creation_date {
+            head(date.to_string(), PartKind::Date);
+        }
+        for (text, is_space) in runs(&self.body) {
+            let kind = if is_space {
+                PartKind::Space
+            } else {
+                word_kind(text, keys)
+            };
+            parts.push(Part {
+                text: text.to_string(),
+                kind,
+            });
+        }
+        parts
+    }
+}
+
+/// Returns the meaning of one word of the body of a task. `keys` holds the
+/// keys of the due date. A front end calls this function for a word outside
+/// a task line too, such as a tag in the details of a task.
+pub fn word_kind(word: &str, keys: &TagKeys) -> PartKind {
+    match Word::parse(word) {
+        Word::Project(_) => PartKind::Project,
+        Word::Context(_) => PartKind::Context,
+        Word::Plain(_) => PartKind::Text,
+        Word::Tag(key, value) => {
+            let due = keys
+                .due
+                .iter()
+                .any(|due_key| due_key == key)
+                .then(|| Date::parse(value))
+                .flatten();
+            match due {
+                Some(date) => PartKind::Due(date),
+                None => PartKind::Tag,
+            }
+        }
+    }
+}
+
+/// The space after each part at the start of a line.
+const HEAD_SPACE: char = ' ';
+
+/// Returns the text of a priority, such as `(A)`.
+fn priority_text(letter: char) -> String {
+    format!("({letter})")
+}
+
+/// Returns the runs of a text: each run is whitespace or a word, with true
+/// for whitespace.
+fn runs(text: &str) -> Vec<(&str, bool)> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut space = None;
+    for (index, c) in text.char_indices() {
+        let is_space = c.is_whitespace();
+        match space {
+            Some(previous) if previous != is_space => {
+                runs.push((&text[start..index], previous));
+                start = index;
+            }
+            _ => {}
+        }
+        space = Some(is_space);
+    }
+    if let Some(is_space) = space {
+        runs.push((&text[start..], is_space));
+    }
+    runs
 }
 
 /// Splits a `key:value` word into the key and the value. Returns `None` for
@@ -726,7 +852,62 @@ mod tests {
         ];
         for line in lines {
             assert_eq!(Task::parse(line).to_string(), line, "{line:?}");
+            // The parts of a line, joined, are the line too.
+            let parts: String = Task::parse(line)
+                .parts(&keys())
+                .into_iter()
+                .map(|part| part.text)
+                .collect();
+            assert_eq!(parts, line, "{line:?}");
         }
+    }
+
+    #[test]
+    fn each_part_of_a_line_has_its_meaning() {
+        let task =
+            Task::parse("(A) 2026-11-27 Call  Bob +kitchen @phone due:2026-12-01 t:soon 10:30");
+        let parts: Vec<(String, PartKind)> = task
+            .parts(&keys())
+            .into_iter()
+            .filter(|part| part.kind != PartKind::Space)
+            .map(|part| (part.text, part.kind))
+            .collect();
+        let part = |text: &str, kind| (text.to_string(), kind);
+        assert_eq!(
+            parts,
+            vec![
+                part("(A)", PartKind::Priority('A')),
+                part("2026-11-27", PartKind::Date),
+                part("Call", PartKind::Text),
+                part("Bob", PartKind::Text),
+                part("+kitchen", PartKind::Project),
+                part("@phone", PartKind::Context),
+                part("due:2026-12-01", PartKind::Due(d("2026-12-01"))),
+                part("t:soon", PartKind::Tag),
+                // A time is not a tag, because a key starts with a letter.
+                part("10:30", PartKind::Text),
+            ]
+        );
+
+        // A completed line starts with the marker and the date. A due tag
+        // with a value that is not a date is a plain tag.
+        let done = Task::parse("x 2026-11-28 Call Bob due:soon");
+        let kinds: Vec<PartKind> = done
+            .parts(&keys())
+            .into_iter()
+            .filter(|part| part.kind != PartKind::Space)
+            .map(|part| part.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                PartKind::CompletionMark,
+                PartKind::Date,
+                PartKind::Text,
+                PartKind::Text,
+                PartKind::Tag,
+            ]
+        );
     }
 
     #[test]

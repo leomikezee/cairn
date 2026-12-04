@@ -6,8 +6,9 @@
 //! marks things with bold, dim, and reversed text.
 
 use cairn_core::pomodoro::Phase;
+use cairn_core::task::word_kind;
 use cairn_core::task::PROJECT_PREFIX;
-use cairn_core::{Date, TaskRef, Word};
+use cairn_core::{Date, PartKind, TagKeys, Task, TaskRef};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
@@ -543,8 +544,6 @@ pub fn parse_color(text: &str) -> Option<Color> {
 pub fn color_name(color: Color) -> String {
     color.to_string().to_lowercase()
 }
-/// The word that starts a completed line of a todo file.
-const COMPLETED_MARK: &str = "x";
 /// The character between two words of a line.
 const SPACE: char = ' ';
 /// The text before a note in a day of the month grid.
@@ -720,12 +719,7 @@ impl Theme {
     /// that a person can still see where the line belongs. A due date has
     /// no color, because it is not urgent any more.
     fn faded_word(self, word: &str) -> Style {
-        let style = match Word::parse(word) {
-            Word::Project(_) => self.paint(self.palette.project),
-            Word::Context(_) => self.paint(self.palette.context),
-            Word::Tag(..) | Word::Plain(_) => Style::new(),
-        };
-        style.add_modifier(Modifier::DIM)
+        self.faded_part(word_kind(word, &TagKeys::default()))
     }
 
     /// Returns a line of text with a style for each word. A `+project`, an
@@ -746,9 +740,11 @@ impl Theme {
         })
     }
 
-    /// Returns the line of a task with a style for each word:
+    /// Returns the line of a row of a task with a style for each part. The
+    /// row can start with spaces and the reference, such as `todo:12`,
+    /// which is dim. [`Task::parts`] of `cairn-core` says what each part of
+    /// the rest is, as it does for every front end:
     ///
-    /// - The reference, such as `todo:12`, is dim.
     /// - The priority has a color for `A`, `B`, and `C`, and is bold.
     /// - A `+project` and an `@context` each have a color.
     /// - A due date before today and a due date of today have a color.
@@ -756,27 +752,57 @@ impl Theme {
     /// - A completed task is dim. Its projects and its contexts keep their
     ///   colors.
     pub fn task(self, text: &str, today: Date, due_keys: &[String]) -> Line<'static> {
-        let mut completed = false;
-        // The words before the body of the task: the reference, the
-        // completion marker, and the priority.
-        let mut in_head = true;
-        styled_words(text, |_, word| {
-            if in_head && word.parse::<TaskRef>().is_ok() {
-                Theme::dim()
-            } else if in_head && word == COMPLETED_MARK {
-                completed = true;
-                Theme::dim()
-            } else if completed {
-                in_head = false;
-                self.faded_word(word)
-            } else if in_head && priority_of(word).is_some() {
-                in_head = false;
-                self.priority(priority_of(word))
+        let start = task_line_start(text);
+        let mut spans = styled_words(&text[..start], |_, _| Theme::dim()).spans;
+        let keys = TagKeys {
+            due: due_keys.to_vec(),
+            ..TagKeys::default()
+        };
+        let task = Task::parse(&text[start..]);
+        let completed = task.is_completed();
+        for part in task.parts(&keys) {
+            let style = if completed {
+                self.faded_part(part.kind)
             } else {
-                in_head = false;
-                self.word(word, today, due_keys)
+                self.part(part.kind, today)
+            };
+            spans.push(Span::styled(part.text, style));
+        }
+        Line::from(spans)
+    }
+
+    /// Returns the style of one part of an open task.
+    fn part(self, kind: PartKind, today: Date) -> Style {
+        match kind {
+            // A date at the start of a line is plain, as other text is.
+            PartKind::Space | PartKind::Text | PartKind::Date | PartKind::CompletionMark => {
+                Style::new()
             }
-        })
+            PartKind::Priority(letter) => self.priority(Some(letter)),
+            PartKind::Project => self.paint(self.palette.project),
+            PartKind::Context => self.paint(self.palette.context),
+            PartKind::Due(date) if date < today => self
+                .paint(self.palette.overdue)
+                .add_modifier(Modifier::BOLD),
+            PartKind::Due(date) if date == today => self
+                .paint(self.palette.due_today)
+                .add_modifier(Modifier::BOLD),
+            PartKind::Due(_) | PartKind::Tag => Theme::dim(),
+        }
+    }
+
+    /// Returns the style of one part of a completed task, or of a line below
+    /// a title. A project and a context keep their colors, so that a person
+    /// can still see where the line belongs. A due date has no color,
+    /// because it is not urgent any more.
+    fn faded_part(self, kind: PartKind) -> Style {
+        let style = match kind {
+            PartKind::Space => return Style::new(),
+            PartKind::Project => self.paint(self.palette.project),
+            PartKind::Context => self.paint(self.palette.context),
+            _ => Style::new(),
+        };
+        style.add_modifier(Modifier::DIM)
     }
 
     fn priority(self, priority: Option<char>) -> Style {
@@ -791,30 +817,29 @@ impl Theme {
         style.add_modifier(Modifier::BOLD)
     }
 
-    /// Returns the style of one word of the body of a task.
+    /// Returns the style of one word of a line of text, as the word would
+    /// have in the body of a task. The format decides which words are tags,
+    /// so a time such as 10:30 and a link are plain.
     fn word(self, word: &str, today: Date, due_keys: &[String]) -> Style {
-        // The format decides which words are tags. A time such as 10:30
-        // and a link are not tags, so they are plain.
-        let (key, value) = match Word::parse(word) {
-            Word::Project(_) => return self.paint(self.palette.project),
-            Word::Context(_) => return self.paint(self.palette.context),
-            Word::Plain(_) => return Style::new(),
-            Word::Tag(key, value) => (key, value),
+        let keys = TagKeys {
+            due: due_keys.to_vec(),
+            ..TagKeys::default()
         };
-        let due = due_keys
-            .iter()
-            .any(|due_key| due_key == key)
-            .then(|| Date::parse(value))
-            .flatten();
-        match due {
-            Some(date) if date < today => self
-                .paint(self.palette.overdue)
-                .add_modifier(Modifier::BOLD),
-            Some(date) if date == today => self
-                .paint(self.palette.due_today)
-                .add_modifier(Modifier::BOLD),
-            _ => Theme::dim(),
+        self.part(word_kind(word, &keys), today)
+    }
+}
+
+/// Returns the position in the text of a task row where the line of the
+/// task starts: after the spaces at the start and after the reference, such
+/// as `todo:12`, if the row has one.
+fn task_line_start(text: &str) -> usize {
+    let after_indent = text.trim_start_matches(SPACE);
+    let indent = text.len() - after_indent.len();
+    match after_indent.split_once(SPACE) {
+        Some((first, rest)) if first.parse::<TaskRef>().is_ok() => {
+            text.len() - rest.trim_start_matches(SPACE).len()
         }
+        _ => indent,
     }
 }
 
@@ -843,13 +868,6 @@ fn plain(style: Style) -> Style {
         bg: None,
         ..style
     }
-}
-
-/// Returns the letter of a priority word, such as `A` for `(A)`.
-fn priority_of(word: &str) -> Option<char> {
-    let mut letters = word.strip_prefix('(')?.strip_suffix(')')?.chars();
-    let letter = letters.next().filter(char::is_ascii_uppercase)?;
-    letters.next().is_none().then_some(letter)
 }
 
 #[cfg(test)]
