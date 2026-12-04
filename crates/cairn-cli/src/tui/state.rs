@@ -15,7 +15,7 @@ use cairn_core::pomodoro::{read_log, Session};
 use cairn_core::storage::SEPARATOR;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
-    Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Show, Storage, Task, Vault,
+    Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Section, Show, Storage, Task, Vault,
 };
 use ratatui::text::Line;
 use tui_input::Input;
@@ -1217,15 +1217,16 @@ impl App {
         let Some(review) = self.vault.review(self.today) else {
             return Vec::new();
         };
-        let mut rows = vec![title(format!("Inbox: {} to process", review.inbox))];
-        for section in &review.sections {
-            rows.push(title(format!(
+        let section_rows = |section: &Section<'_>| {
+            let mut rows = vec![title(format!(
                 "{}: {}",
                 section.kind.title(),
                 section.entries.len()
-            )));
+            ))];
             rows.extend(task_rows(&section.entries).into_iter().map(indented));
-        }
+            rows
+        };
+        let mut rows: Vec<Row> = review.sections.iter().flat_map(section_rows).collect();
         rows.push(title(format!(
             "Projects with no next action: {}",
             review.stalled_projects.len()
@@ -1236,10 +1237,7 @@ impl App {
                 kind: RowKind::Project((*name).to_string()),
             }));
         }
-        rows.push(title(format!(
-            "Completed and not archived: {}",
-            review.unarchived
-        )));
+        rows.extend(section_rows(&review.done));
         rows
     }
 
@@ -1834,7 +1832,10 @@ mod tests {
         assert_eq!(
             texts(&app),
             vec![
-                "Inbox: 2 to process",
+                "Inbox: 2",
+                "  inbox:1  An idea",
+                "  inbox:2  Another idea",
+                "Completed, not archived: 0",
                 "Overdue: 1",
                 "  todo:3  Quote from Ann +kitchen @waiting due:2026-11-20",
                 "Due in the next 7 days: 1",
@@ -1846,7 +1847,7 @@ mod tests {
                 "  todo:4  Renew passport +travel t:2026-12-15",
                 "Projects with no next action: 1",
                 "  +travel",
-                "Completed and not archived: 0",
+                "Done in the last 7 days: 0",
             ]
         );
 
@@ -1856,12 +1857,29 @@ mod tests {
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, NEEDS_TASK);
 
-        // The actions work on a task of the review.
-        app.select(2);
+        // The tasks of the inbox are rows of tasks, so `m` can process
+        // them in the review.
+        app.select(1);
+        assert_eq!(app.current_task(), Some((ListKind::Inbox, 0)));
+
+        // The actions work on a task of the review. A completed task goes
+        // to the group to archive and to the group of the last week.
+        app.select(5);
         assert_eq!(app.current_task(), Some((ListKind::Todo, 2)));
         app.complete(&mut storage).unwrap();
         assert_eq!(app.message, "completed todo:3");
-        assert_eq!(app.rows()[1].text, "Overdue: 0");
+        let rows = texts(&app);
+        assert_eq!(rows[3], "Completed, not archived: 1");
+        assert!(
+            rows[4].starts_with("  todo:3  x 2026-11-27 Quote"),
+            "{rows:?}"
+        );
+        assert_eq!(rows[5], "Overdue: 0");
+        assert_eq!(rows[rows.len() - 2], "Done in the last 7 days: 1");
+        assert!(
+            rows[rows.len() - 1].starts_with("  todo:3  x 2026-11-27 Quote"),
+            "{rows:?}"
+        );
 
         // The titles stay when a filter is set.
         answer(&mut app, &mut storage, Prompt::Filter, "passport");

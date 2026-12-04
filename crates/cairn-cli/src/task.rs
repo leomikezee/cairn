@@ -1,6 +1,8 @@
 //! The `cairn task` commands.
 
-use cairn_core::{Entry, Filter, ListKind, Position, Show, TaskRef, TodoFile, Vault, Word};
+use cairn_core::{
+    Entry, Filter, ListKind, Position, Section, Show, TaskRef, TodoFile, Vault, Word,
+};
 
 use crate::app::{fail, join_words, print_entries, read_answer, task_ref, CliResult, Ctx};
 use crate::cli::TaskCommand;
@@ -251,22 +253,8 @@ fn review(vault: &Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let Some(review) = vault.review(ctx.today) else {
         return fail("the date is out of range");
     };
-    writeln!(ctx.out, "Inbox: {} to process", review.inbox)?;
     for section in &review.sections {
-        writeln!(
-            ctx.out,
-            "{}: {}",
-            section.kind.title(),
-            section.entries.len()
-        )?;
-        for entry in &section.entries {
-            writeln!(
-                ctx.out,
-                "  {}  {}",
-                task_ref(entry.list, entry.index),
-                entry.task
-            )?;
-        }
+        print_section(ctx, section)?;
     }
     writeln!(
         ctx.out,
@@ -276,7 +264,27 @@ fn review(vault: &Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
     for name in &review.stalled_projects {
         writeln!(ctx.out, "  {name}")?;
     }
-    writeln!(ctx.out, "Completed and not archived: {}", review.unarchived)?;
+    print_section(ctx, &review.done)?;
+    Ok(())
+}
+
+/// Prints the title of a section of the review with its count, and its
+/// tasks below it.
+fn print_section(ctx: &mut Ctx<'_>, section: &Section<'_>) -> CliResult<()> {
+    writeln!(
+        ctx.out,
+        "{}: {}",
+        section.kind.title(),
+        section.entries.len()
+    )?;
+    for entry in &section.entries {
+        writeln!(
+            ctx.out,
+            "  {}  {}",
+            task_ref(entry.list, entry.index),
+            entry.task
+        )?;
+    }
     Ok(())
 }
 
@@ -556,16 +564,24 @@ mod tests {
              Renew passport +travel t:2026-12-15\n",
         )
         .unwrap();
+        std::fs::write(
+            dir.join("done.txt"),
+            "x 2026-11-24 Archived\nx 2026-10-01 Long ago\n",
+        )
+        .unwrap();
         assert_eq!(
             cairn(dir, &["task", "review"], "").unwrap(),
-            "Inbox: 1 to process\n\
+            "Inbox: 1\n  inbox:1  An idea\n\
+             Completed, not archived: 1\n  todo:2  x 2026-11-26 Finished\n\
              Overdue: 1\n  todo:1  Late due:2026-11-20\n\
              Due in the next 7 days: 0\n\
              @waiting: 1\n  todo:3  Quote from Ann +kitchen @waiting\n\
              @someday: 1\n  todo:5  Learn to sail @someday\n\
              t: 1\n  todo:6  Renew passport +travel t:2026-12-15\n\
              Projects with no next action: 2\n  kitchen\n  travel\n\
-             Completed and not archived: 1\n"
+             Done in the last 7 days: 2\n\
+             \x20 todo:2  x 2026-11-26 Finished\n\
+             \x20 done:1  x 2026-11-24 Archived\n"
         );
     }
 

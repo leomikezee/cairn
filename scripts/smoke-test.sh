@@ -224,7 +224,8 @@ out="$("$cairn" task agenda --days 3650)"
 has "agenda shows the task with a due date" "$out" "Order the tiles"
 lines "agenda shows only tasks with a due date" "$out" 1
 out="$("$cairn" task review)"
-has "review counts the inbox" "$out" "Inbox: 1 to process"
+has "review counts the inbox" "$out" "Inbox: 1"
+has "review has a section for the last week" "$out" "Done in the last 7 days:"
 has "review has a section for a hidden context" "$out" "@waiting: 0"
 has "review has a section for a hidden tag" "$out" "t: 1"
 

@@ -230,7 +230,7 @@ writes nothing and reports the name of the file. Run the command again.
 | `rm TASK` | Deletes the task. |
 | `archive` | Moves all completed tasks to `done.txt`. |
 | `agenda [--days N]` | Shows the open tasks that are due within `N` days, with the earliest first. The default is 7. Marks each overdue task. Leaves out the tasks that the `[agenda]` table hides. |
-| `review` | Shows the counts and the tasks that a weekly review needs. Shows the open tasks that each context and each tag of the `[next]` table hides. |
+| `review` | Shows the groups that a weekly review needs, each with its count and its tasks, in the order of a GTD review. First to get clear: the open tasks of the inbox, and the completed tasks that are not archived yet (`cairn task archive` moves them). Then to get current: the overdue tasks, the tasks due in the next 7 days, the open tasks that each context and each tag of the `[next]` table hides, and the projects with no next action. Last, to look back: the tasks completed in the last 7 days, the latest first, also from `done.txt`. |
 | `import FILE [-l LIST]` | Adds the tasks of a todo.txt file to a list. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
 | `projects` | Shows each project with its number of open tasks and its number of next actions. |
 
