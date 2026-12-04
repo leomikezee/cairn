@@ -40,7 +40,7 @@ pub use note::{Link, NewNote, Note, NoteIndex, Related};
 pub use query::{Filter, Show};
 pub use review::{Review, Section, SectionKind};
 pub use storage::{DirStorage, MemoryStorage, Storage};
-pub use task::{Part, PartKind, TagKeys, Task, Word};
+pub use task::{Part, PartKind, Task, Word};
 pub use todo_file::TodoFile;
 pub use vault::{
     line_code, CheckedRef, Entry, Hide, ListKind, Moved, Position, ProjectSummary, Rules, TaskRef,

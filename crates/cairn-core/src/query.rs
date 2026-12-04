@@ -1,7 +1,7 @@
 //! The task filter. Every front end shows the same lists, so the rules that
 //! decide which tasks match `@home +kitchen` are in this module.
 
-use crate::task::{TagKeys, Word};
+use crate::task::Word;
 use crate::vault::{Entry, ListKind};
 
 /// Selects open tasks, completed tasks, or both.
@@ -46,9 +46,8 @@ impl Filter {
         filter
     }
 
-    /// Returns true if the task meets every condition. `keys` holds the keys
-    /// of the priority tag.
-    pub fn matches(&self, entry: &Entry<'_>, keys: &TagKeys) -> bool {
+    /// Returns true if the task meets every condition.
+    pub fn matches(&self, entry: &Entry<'_>) -> bool {
         let task = entry.task;
         if !self.lists.is_empty() && !self.lists.contains(entry.list) {
             return false;
@@ -76,7 +75,7 @@ impl Filter {
             return false;
         }
         if let Some(priority) = self.priority {
-            if task.priority(keys) != Some(priority) {
+            if task.priority() != Some(priority) {
                 return false;
             }
         }

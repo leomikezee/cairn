@@ -8,7 +8,7 @@
 use cairn_core::pomodoro::Phase;
 use cairn_core::task::word_kind;
 use cairn_core::task::PROJECT_PREFIX;
-use cairn_core::{Date, PartKind, TagKeys, Task, TaskRef};
+use cairn_core::{Date, PartKind, Task, TaskRef};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
@@ -676,10 +676,10 @@ impl Theme {
     /// Returns the line of a row with the styles for its kind. The list of
     /// a tab and every details pane use this function, so a task, a
     /// project, a context, and a tag look the same in every place.
-    pub fn row(self, row: &Row, today: Date, due_keys: &[String]) -> Line<'static> {
+    pub fn row(self, row: &Row, today: Date) -> Line<'static> {
         let text = row.text.clone();
         match &row.kind {
-            RowKind::Task(..) => self.task(&row.text, today, due_keys),
+            RowKind::Task(..) => self.task(&row.text, today),
             RowKind::Project(_) => self.project(&row.text),
             RowKind::Note(_) => Line::styled(text, self.paint(self.palette.note)),
             RowKind::Folder(_) => Line::styled(
@@ -691,7 +691,7 @@ impl Theme {
             // important than a task, so it is dim. It can have the text of
             // a task, so its projects and contexts keep their colors.
             RowKind::Heading if text.starts_with(SPACE) => self.faded(&row.text),
-            RowKind::Heading => self.text(&row.text, today, due_keys),
+            RowKind::Heading => self.text(&row.text, today),
         }
     }
 
@@ -719,7 +719,7 @@ impl Theme {
     /// that a person can still see where the line belongs. A due date has
     /// no color, because it is not urgent any more.
     fn faded_word(self, word: &str) -> Style {
-        self.faded_part(word_kind(word, &TagKeys::default()))
+        self.faded_part(word_kind(word))
     }
 
     /// Returns a line of text with a style for each word. A `+project`, an
@@ -727,7 +727,7 @@ impl Theme {
     ///
     /// A line of the details of a task starts with a label, such as
     /// `contexts` or `tags`, and two or more spaces. The label is dim.
-    pub fn text(self, text: &str, today: Date, due_keys: &[String]) -> Line<'static> {
+    pub fn text(self, text: &str, today: Date) -> Line<'static> {
         let label = text
             .split_once(SPACE)
             .is_some_and(|(first, rest)| !first.is_empty() && rest.starts_with(SPACE));
@@ -735,7 +735,7 @@ impl Theme {
             if position == 0 && label {
                 Theme::dim()
             } else {
-                self.word(word, today, due_keys)
+                self.word(word, today)
             }
         })
     }
@@ -751,16 +751,12 @@ impl Theme {
     ///   Another `key:value` tag is dim.
     /// - A completed task is dim. Its projects and its contexts keep their
     ///   colors.
-    pub fn task(self, text: &str, today: Date, due_keys: &[String]) -> Line<'static> {
+    pub fn task(self, text: &str, today: Date) -> Line<'static> {
         let start = task_line_start(text);
         let mut spans = styled_words(&text[..start], |_, _| Theme::dim()).spans;
-        let keys = TagKeys {
-            due: due_keys.to_vec(),
-            ..TagKeys::default()
-        };
         let task = Task::parse(&text[start..]);
         let completed = task.is_completed();
-        for part in task.parts(&keys) {
+        for part in task.parts() {
             let style = if completed {
                 self.faded_part(part.kind)
             } else {
@@ -820,12 +816,8 @@ impl Theme {
     /// Returns the style of one word of a line of text, as the word would
     /// have in the body of a task. The format decides which words are tags,
     /// so a time such as 10:30 and a link are plain.
-    fn word(self, word: &str, today: Date, due_keys: &[String]) -> Style {
-        let keys = TagKeys {
-            due: due_keys.to_vec(),
-            ..TagKeys::default()
-        };
-        self.part(word_kind(word, &keys), today)
+    fn word(self, word: &str, today: Date) -> Style {
+        self.part(word_kind(word), today)
     }
 }
 
@@ -878,10 +870,6 @@ mod tests {
         Date::new(2026, 11, 27).unwrap()
     }
 
-    fn due_keys() -> Vec<String> {
-        vec!["due".to_string()]
-    }
-
     /// Returns the words of a line with the color and the modifiers of
     /// each one. The spaces between the words are not in the result.
     fn words(line: &Line<'_>) -> Vec<(String, Option<Color>, Modifier)> {
@@ -902,7 +890,7 @@ mod tests {
     fn each_part_of_a_task_line_has_its_style() {
         let text =
             "todo:3  (A) Call Bob +kitchen @phone due:2026-11-20 t:2026-12-01 see:https://a.b";
-        let line = Theme::default().task(text, today(), &due_keys());
+        let line = Theme::default().task(text, today());
         // The text of the line does not change.
         assert_eq!(line.to_string(), text);
         let bold = Modifier::BOLD;
@@ -927,7 +915,7 @@ mod tests {
     #[test]
     fn a_due_date_has_a_color_only_when_it_is_near() {
         let theme = Theme::default();
-        let color = |text: &str| words(&theme.task(text, today(), &due_keys()))[1].1;
+        let color = |text: &str| words(&theme.task(text, today()))[1].1;
         assert_eq!(color("Pay due:2026-11-26"), Some(OVERDUE_COLOR));
         assert_eq!(color("Pay due:2026-11-27"), Some(DUE_TODAY_COLOR));
         assert_eq!(color("Pay due:2026-11-28"), None);
@@ -935,19 +923,13 @@ mod tests {
         // not a date has no color.
         assert_eq!(color("Pay t:2026-11-20"), None);
         assert_eq!(color("Pay due:soon"), None);
-        // The settings can name another key for the due date.
-        let other = vec!["fällig".to_string()];
-        let line = theme.task("Zahlen fällig:2026-11-20", today(), &other);
-        assert_eq!(words(&line)[1].1, Some(OVERDUE_COLOR));
+        // Only `due:` holds a due date, also in another language.
+        assert_eq!(color("Zahlen fällig:2026-11-20"), None);
     }
 
     #[test]
     fn a_word_with_a_colon_is_a_tag_only_by_the_rules_of_the_format() {
-        let line = Theme::default().task(
-            "Dentist moved to 10:30 key:value no-space+plus",
-            today(),
-            &due_keys(),
-        );
+        let line = Theme::default().task("Dentist moved to 10:30 key:value no-space+plus", today());
         let plain = Modifier::empty();
         assert_eq!(
             words(&line),
@@ -964,7 +946,7 @@ mod tests {
         );
         // The same holds in a line of text, such as the text of a task at
         // the top of its details.
-        let text = Theme::default().text("Meet at 10:30 key:value", today(), &due_keys());
+        let text = Theme::default().text("Meet at 10:30 key:value", today());
         assert_eq!(words(&text)[2], ("10:30".to_string(), None, plain));
         assert_eq!(words(&text)[3].2, Modifier::DIM);
     }
@@ -974,7 +956,6 @@ mod tests {
         let line = Theme::default().task(
             "  todo:1  x 2026-11-27 Call Bob +kitchen @phone due:2026-11-20",
             today(),
-            &due_keys(),
         );
         for (word, color, modifier) in words(&line) {
             // The project and the context keep their colors. The due
@@ -994,13 +975,13 @@ mod tests {
     fn a_word_that_looks_like_a_marker_in_the_body_is_plain() {
         let theme = Theme::default();
         // The priority and the completion marker count only at the start.
-        let line = theme.task("Read (A) and x and todo:1", today(), &due_keys());
+        let line = theme.task("Read (A) and x and todo:1", today());
         for (word, color, _) in words(&line) {
             assert_eq!(color, None, "{word}");
         }
         // A lone `+` or `@` is not a project or a context, and a link is
         // not a tag.
-        let line = theme.task("a + b @ c http://x.y", today(), &due_keys());
+        let line = theme.task("a + b @ c http://x.y", today());
         for (word, color, modifier) in words(&line) {
             assert_eq!(color, None, "{word}");
             assert_eq!(modifier, Modifier::empty(), "{word}");
@@ -1009,11 +990,8 @@ mod tests {
 
     #[test]
     fn without_colors_the_styles_keep_bold_and_dim() {
-        let line = Theme::new(false, Palette::default()).task(
-            "todo:3  (A) Call +kitchen due:2026-11-20",
-            today(),
-            &due_keys(),
-        );
+        let line = Theme::new(false, Palette::default())
+            .task("todo:3  (A) Call +kitchen due:2026-11-20", today());
         let found = words(&line);
         assert!(found.iter().all(|(_, color, _)| color.is_none()));
         assert_eq!(found[0].2, Modifier::DIM);
@@ -1071,7 +1049,7 @@ mod tests {
         assert_eq!(Theme::selected().fg, None);
         assert_eq!(Theme::bold().fg, None);
         assert_eq!(Theme::dim().fg, None);
-        let color = |text: &str| words(&theme.task(text, today(), &due_keys()))[0].1;
+        let color = |text: &str| words(&theme.task(text, today()))[0].1;
         assert_eq!(color("(A) Call"), Some(PRIORITY_A_COLOR));
         assert_eq!(color("(B) Call"), Some(PRIORITY_B_COLOR));
         assert_eq!(color("(C) Call"), Some(PRIORITY_C_COLOR));
@@ -1157,7 +1135,7 @@ mod tests {
             priority_a: Color::Rgb(255, 0, 128),
             ..Palette::default()
         };
-        let line = Theme::new(true, palette).task("(A) Call +kitchen @phone", today(), &due_keys());
+        let line = Theme::new(true, palette).task("(A) Call +kitchen @phone", today());
         let found = words(&line);
         assert_eq!(found[0].1, Some(Color::Rgb(255, 0, 128)));
         assert_eq!(found[2].1, Some(Color::LightGreen));
@@ -1186,7 +1164,7 @@ mod tests {
             text: text.to_string(),
             kind,
         };
-        let line = |row: &Row| theme.row(row, today(), &due_keys());
+        let line = |row: &Row| theme.row(row, today());
         // Only the name of a project has the color of a project.
         let project = line(&row(
             "+kitchen  2 open, 1 next",

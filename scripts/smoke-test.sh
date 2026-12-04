@@ -135,7 +135,7 @@ for name in inbox.txt todo.txt done.txt notes journal notes/templates; do
 done
 exists "$config"
 settings="$(cat "$config")"
-for part in "[calendar]" "ganzhi = false" "[tags]" 'due = ["due"]' 'defer = ["t"]' "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[pomo]" "work = 25" "[editor]" 'line_arg = "+{line}"' "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[calendar]" "ganzhi = false" "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[pomo]" "work = 25" "[editor]" 'line_arg = "+{line}"' "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
     has "the config file has $part" "$settings" "$part"
 done
 
@@ -254,9 +254,6 @@ echo "== settings change what next hides =="
 cat >"$config" <<EOF
 vault = "$vault"
 
-[tags]
-due = ["截止", "due"]
-
 [next]
 hide_contexts = ["phone"]
 hide_tags = []
@@ -268,8 +265,8 @@ out="$("$cairn" task next)"
 lacks "next hides the context from the settings" "$out" "@phone"
 "$cairn" task add -l todo 交报告 截止:2026-12-01 >/dev/null
 out="$("$cairn" task agenda --days 3650)"
-has "the agenda reads a due date under another key" "$out" "交报告"
-has "the agenda still reads the default key" "$out" "Order the tiles"
+lacks "the agenda reads no due date under another key" "$out" "交报告"
+has "the agenda reads the due: key" "$out" "Order the tiles"
 "$cairn" task rm todo:5 >/dev/null
 "$cairn" task move todo:4 inbox >/dev/null
 

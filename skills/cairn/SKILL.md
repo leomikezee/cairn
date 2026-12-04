@@ -68,19 +68,17 @@ Cairn. The user chooses the names.
 
 ## The user's settings
 
-No tag and no context has a fixed meaning. The user's config file names
-the tags that have a meaning, and the contexts and the tags that hide a task
-from each view. Read the file before you assume a name. The values below are
-the defaults.
+Five tags have a fixed meaning: `due:` (the due date), `rec:` (the interval
+of a repeating task), `pri:` (the priority of a completed task), `note:`
+(the note of a task), and `t:` (a defer date). A tag with another key, such
+as `截止:`, has no meaning. When a repeating task gets its next task, the
+`t:` date moves with the due date. `t:` does not hide a task on its own.
+
+No context has a fixed meaning. The user's config file names the contexts
+and the tags that hide a task from each view. Read the file before you
+assume a name. The values below are the defaults.
 
 ```toml
-[tags]
-due = ["due"]
-rec = ["rec"]
-pri = ["pri"]
-note = ["note"]
-defer = ["t"]
-
 [calendar]
 ganzhi = false
 
@@ -97,18 +95,6 @@ hide_contexts = ["someday"]
 hide_tags = []
 ```
 
-- Each setting in `[tags]` is a list of keys. The user can add keys in
-  another language, for example `due = ["截止", "due"]`. Cairn reads the
-  first key of the list that the task has. If that value is not valid, as
-  in `截止:soon`, the task has no due date, even with a `due:` tag after
-  it.
-- When you write one of these tags on a task, use the key that the task
-  already has. If the task has none, use the first key of the list.
-- `defer` names the tags that hold a defer date. When a repeating task
-  gets its next task, the defer dates move with the due date. `defer` does
-  not hide a task. `hide_tags` of a view does.
-- The rest of this skill writes the default keys: `due:`, `rec:`, `pri:`,
-  `note:`, and `t:`.
 - `[calendar] ganzhi = true` turns on the 干支 calendar in the terminal
   Agenda tab. It changes only the display there. It does not change the
   vault or the output of a command.
@@ -162,8 +148,8 @@ x 2026-11-28 2026-11-27 Call Bob about the tiles +kitchen @phone pri:A
 | `@name` | The context, such as `@phone` or `@home` |
 | `due:YYYY-MM-DD` | The due date |
 | `t:YYYY-MM-DD` | With the default config, the defer date. See "Hidden tasks". |
-| `rec:2w` | The task repeats 2 weeks after completion. The number is 1 or more, and the units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, or from the defer date if there is no due date, and skips ahead to the first date after the completion. The next task keeps the text and the priority, and its defer dates move with the new date. |
-| `pri:A` | The priority that a completed task had. Reopening the task makes it the priority again. With an empty `pri` key list, completing a task drops the priority. |
+| `rec:2w` | The task repeats 2 weeks after completion. The number is 1 or more, and the units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, or from the defer date if there is no due date, and skips ahead to the first date after the completion. The next task keeps the text and the priority, and its defer date moves with the new date. |
+| `pri:A` | The priority that a completed task had. Reopening the task makes it the priority again. |
 | `note:<id>` | The task refers to the note with this id. A file name, a title, or an alias without spaces also works, but write the id. |
 
 Every context is the user's own. See "Hidden tasks" for the contexts and

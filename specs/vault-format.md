@@ -79,11 +79,11 @@ These settings belong to the front end and are not part of the vault. The
 [command reference](../docs/command-reference.md#hidden-tasks) lists the
 settings of the `cairn` command and their defaults.
 
-A defer date is a date in a defer tag. The
+A defer date is the date in a `t:` tag. The
 [todo file format](todo-format.md#tags-that-have-a-meaning-in-cairn)
-specifies the defer tag. A defer tag hides a task only if the settings of a
-view name it. With the default settings of the `cairn` command, the defer
-tag is `t:`, and the next actions hide a task until its `t:` date.
+specifies the tag. A `t:` tag hides a task only if the settings of a view
+name it. With the default settings of the `cairn` command, the next actions
+hide a task until its `t:` date.
 
 ### Next actions
 

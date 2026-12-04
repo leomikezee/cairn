@@ -43,7 +43,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let entries: Vec<Entry<'_>> = vault
                 .next_actions(ctx.today)
                 .into_iter()
-                .filter(|entry| filter.matches(entry, &vault.rules().tags))
+                .filter(|entry| filter.matches(entry))
                 .collect();
             print_entries(ctx.out, &entries)?;
         }

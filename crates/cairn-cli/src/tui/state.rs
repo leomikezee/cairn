@@ -1191,7 +1191,7 @@ impl App {
                     index: *index,
                     task,
                 };
-                return filter.matches(&entry, &self.vault.rules().tags);
+                return filter.matches(&entry);
             }
         }
         // The titles of the review stay, so that the rows keep their place.
@@ -1308,11 +1308,6 @@ impl App {
         self.theme = theme;
     }
 
-    /// Returns the keys of the tag for a due date, from the settings.
-    pub fn due_keys(&self) -> &[String] {
-        &self.vault.rules().tags.due
-    }
-
     /// Returns the rows of the weekly review: a title with a count for each
     /// group, and the tasks or the projects of the group below it.
     fn review_rows(&self) -> Vec<Row> {
@@ -1355,14 +1350,13 @@ impl App {
     }
 
     fn task_detail(&self, kind: &ListKind, index: usize, task: &Task) -> Vec<Row> {
-        let keys = &self.vault.rules().tags;
         let field = |label: &str, value: String| format!("{label:<9} {value}");
         let mut rows = vec![
             heading(task.body().trim().to_string()),
             heading(String::new()),
             heading(field("list", task_ref(kind, index))),
         ];
-        if let Some(priority) = task.priority(keys) {
+        if let Some(priority) = task.priority() {
             rows.push(heading(field("priority", priority.to_string())));
         }
         // A project is a row that a person can select, to go to the
@@ -1377,7 +1371,7 @@ impl App {
         if !contexts.is_empty() {
             rows.push(heading(field("contexts", contexts)));
         }
-        if let Some(due) = task.due(keys) {
+        if let Some(due) = task.due() {
             let days = relative_day(self.today.days_until(due));
             rows.push(heading(field("due", format!("{due} ({days})"))));
         }
@@ -1393,7 +1387,7 @@ impl App {
             rows.push(heading(field("tags", tags.join(" "))));
         }
         // The note of the task is a row too, to go to the note.
-        if let Some(note) = task.note_id(keys).and_then(|id| self.notes.resolve(id)) {
+        if let Some(note) = task.note_id().and_then(|id| self.notes.resolve(id)) {
             let row = self.note_row(note);
             rows.push(Row {
                 text: field("note", row.text),

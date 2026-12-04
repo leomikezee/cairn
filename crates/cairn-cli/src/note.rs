@@ -84,8 +84,8 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         NoteCommand::Related { note } => {
             let note = find(&index, &note)?;
             // The tasks and the projects of a note come from the todo
-            // lists, with the tag keys of the settings.
-            let vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
+            // lists.
+            let vault = Vault::load(&ctx.storage)?;
             print_related(ctx, &index.related(&vault, note))?;
         }
         NoteCommand::Check => {

@@ -6,9 +6,6 @@
 //! `docs/command-reference.md` shows the file with every setting and its
 //! default.
 //!
-//! `[tags]` names the keys of the tags that have a meaning. Each setting is
-//! a list, so a person can add keys in another language.
-//!
 //! Each view of the tasks has the same two settings. No context and no tag
 //! hides a task on its own. A context or a tag hides a task only when one
 //! of these settings names it.
@@ -23,11 +20,8 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use cairn_core::note::{NOTES_DIR, NOTE_DIRS, TEMPLATES_SUBDIR};
 use cairn_core::pomodoro::Lengths;
-use cairn_core::task::{
-    CONTEXT_PREFIX, DEFAULT_DEFER_KEY, DEFAULT_DUE_KEY, DEFAULT_NOTE_KEY, DEFAULT_PRIORITY_KEY,
-    DEFAULT_RECURRENCE_KEY, TAG_SEPARATOR,
-};
-use cairn_core::{Hide, ListKind, Rules, TagKeys};
+use cairn_core::task::{CONTEXT_PREFIX, TAG_SEPARATOR};
+use cairn_core::{Hide, ListKind, Rules};
 
 use crate::app::{fail, CliError, CliResult};
 use crate::tui::theme::{Theme, ThemeSettings};
@@ -111,63 +105,6 @@ fn names(field: &Option<Vec<String>>, defaults: &[String]) -> Vec<String> {
 fn non_empty(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
-}
-
-/// The keys of the tags that Cairn gives a meaning to. Each setting is a
-/// list, so a person can add keys in another language, such as `截止` for
-/// the due date. A setting that the config file leaves out takes the usual
-/// key of todo.txt tools.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Tags {
-    /// The tags that hold the due date. The default is `due`.
-    pub due: Vec<String>,
-    /// The tags that hold the interval of a repeating task. The default is
-    /// `rec`.
-    pub rec: Vec<String>,
-    /// The tags that hold the priority of a completed task. The default is
-    /// `pri`.
-    pub pri: Vec<String>,
-    /// The tags that hold the id of the note of a task. The default is
-    /// `note`.
-    pub note: Vec<String>,
-    /// The tags that hold a defer date. A repeating task moves these dates
-    /// with its due date. The default is `t`. To hide a deferred task from
-    /// a view, name the tag in `hide_tags` of that view too.
-    pub defer: Vec<String>,
-}
-
-impl Default for Tags {
-    fn default() -> Tags {
-        let key = |default: &str| vec![default.to_string()];
-        Tags {
-            due: key(DEFAULT_DUE_KEY),
-            rec: key(DEFAULT_RECURRENCE_KEY),
-            pri: key(DEFAULT_PRIORITY_KEY),
-            note: key(DEFAULT_NOTE_KEY),
-            defer: key(DEFAULT_DEFER_KEY),
-        }
-    }
-}
-
-impl Tags {
-    /// Returns the keys for `cairn-core`, without the `:`.
-    fn keys(&self) -> TagKeys {
-        let keys = |setting: &[String]| -> Vec<String> {
-            setting
-                .iter()
-                .map(|key| key.trim().trim_end_matches(TAG_SEPARATOR).to_string())
-                .filter(|key| !key.is_empty())
-                .collect()
-        };
-        TagKeys {
-            due: keys(&self.due),
-            recurrence: keys(&self.rec),
-            priority: keys(&self.pri),
-            note: keys(&self.note),
-            defer: keys(&self.defer),
-        }
-    }
 }
 
 /// The settings of the pomodoro timer. A setting that the config file
@@ -342,9 +279,6 @@ pub struct Config {
     /// The settings of the editor.
     #[serde(default)]
     pub editor: Editor,
-    /// The keys of the tags that have a meaning.
-    #[serde(default)]
-    pub tags: Tags,
     /// What `cairn task next` hides.
     #[serde(default)]
     pub next: View,
@@ -364,7 +298,6 @@ impl Config {
             next: self.next.hide(&standard.next),
             list: self.list.hide(&standard.list),
             agenda: self.agenda.hide(&standard.agenda),
-            tags: self.tags.keys(),
         }
     }
 
@@ -604,12 +537,6 @@ mod tests {
         for part in [
             "[calendar]",
             "ganzhi = false",
-            "[tags]",
-            "due = [\"due\"]",
-            "rec = [\"rec\"]",
-            "pri = [\"pri\"]",
-            "note = [\"note\"]",
-            "defer = [\"t\"]",
             "[tui]",
             "mouse = true",
             "color = true",
@@ -887,32 +814,10 @@ mod tests {
     }
 
     #[test]
-    fn tag_keys_come_from_the_config() {
-        let default = Config::parse("").unwrap().rules().tags;
-        assert_eq!(default, TagKeys::default());
-
-        let text = "[tags]\n\
-                    due = [\"截止\", \"due:\"]\n\
-                    rec = [\" 重复 \"]\n\
-                    pri = []\n";
-        let keys = Config::parse(text).unwrap().rules().tags;
-        assert_eq!(keys.due, strings(&["截止", "due"]));
-        assert_eq!(keys.recurrence, strings(&["重复"]));
-        // An empty list turns the meaning off.
-        assert!(keys.priority.is_empty());
-        // The setting that the file leaves out keeps its default.
-        assert_eq!(keys.note, strings(&["note"]));
-        assert_eq!(keys.defer, strings(&["t"]));
-
-        // The defer tags come from `[tags]`, and not from the tags that a
-        // view hides.
-        let text = "[tags]\n\
-                    defer = [\"start:\", \"t\"]\n\
-                    [next]\n\
-                    hide_tags = []\n";
-        let rules = Config::parse(text).unwrap().rules();
-        assert_eq!(rules.tags.defer, strings(&["start", "t"]));
-        assert!(rules.next.tags.is_empty());
+    fn the_tag_keys_are_not_a_setting() {
+        // The format fixes the keys, so a `[tags]` table is an unknown
+        // setting.
+        assert!(Config::parse("[tags]\ndue = [\"截止\"]\n").is_err());
     }
 
     #[test]

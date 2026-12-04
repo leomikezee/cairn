@@ -24,13 +24,6 @@ vault = "/home/you/vault"
 [calendar]
 ganzhi = false
 
-[tags]
-due = ["due"]
-rec = ["rec"]
-pri = ["pri"]
-note = ["note"]
-defer = ["t"]
-
 [tui]
 mouse = true
 color = true
@@ -71,44 +64,11 @@ A setting or a table that Cairn does not know is an error. A misspelled
 name, for example `[pomodoro]`, therefore stops every command with a
 message, and Cairn does not ignore it.
 
-No context and no tag has a meaning in the code of Cairn. The config file
-is the only place that gives one a meaning.
-
-## Tag keys
-
-The `[tags]` table names the tags that have a meaning. Each setting is a
-list of keys, so you can add keys in your own language.
-
-| Setting | Meaning of the tag | Default |
-|---|---|---|
-| `due` | The due date of a task. `cairn task agenda` uses it. | `due` |
-| `rec` | The interval of a repeating task | `rec` |
-| `pri` | The priority of a completed task | `pri` |
-| `note` | The id of the note that a task refers to | `note` |
-| `defer` | A defer date. When you complete a repeating task, the defer dates move with the due date. This setting does not hide a task. | `t` |
-
-- Write a key with or without the `:`.
-- A setting that the file leaves out takes its default. An empty list turns
-  the meaning off. For example, with `pri = []`, a completed task does not
-  keep its priority.
-- [Tags that have a meaning in Cairn](../specs/todo-format.md#tags-that-have-a-meaning-in-cairn)
-  has the rules for the key that Cairn reads and the key that Cairn writes
-  when a list has more than one key.
-  [Words in the body](../specs/todo-format.md#words-in-the-body) has the
-  characters that a key can have.
-
-For example, with these settings, both `due:2026-12-01` and
-`截止:2026-12-01` are due dates, and Cairn writes `截止:` on a task that has
-neither:
-
-```toml
-[tags]
-due = ["截止", "due"]
-rec = ["重复", "rec"]
-```
-
-Each `hide_contexts` setting is a list too, so you can add contexts in your
-own language, for example `hide_contexts = ["waiting", "等待"]`.
+Contexts have no meaning in the format. The settings of the views below
+give some of them a meaning. The keys of the five tags that have a meaning
+are fixed:
+[Tags that have a meaning in Cairn](../specs/todo-format.md#tags-that-have-a-meaning-in-cairn)
+lists them.
 
 ## Hidden tasks
 
@@ -133,12 +93,14 @@ has the rule for a value that is a date and for a value that is not a date.
 - `cairn task review` and `cairn task projects` use the `[next]` table.
 - These settings change only what a view shows. They never change what
   Cairn writes to a task.
+- Each setting is a list, so you can add contexts in your own language,
+  for example `hide_contexts = ["waiting", "等待"]`.
 
 With the defaults, `t:2026-12-15` defers a task. The task is not a next
 action before December 15, because `t` is in `hide_tags` of `[next]`. When
-the task repeats, the `t:` date moves with the due date, because `t` is in
-`defer` of `[tags]`. To use another tag, for example `start:`, put `start`
-in both settings. The
+the task repeats, the `t:` date moves with the due date. Another tag in
+`hide_tags`, for example `start:`, hides a task too, but its date does not
+move. The
 [todo file format](../specs/todo-format.md#repeating-tasks) has the rules
 for the dates of a repeating task.
 

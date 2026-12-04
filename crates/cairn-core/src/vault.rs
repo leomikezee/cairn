@@ -24,7 +24,7 @@ use crate::error::{Error, Result};
 use crate::query::Filter;
 use crate::recur::next_occurrence;
 use crate::storage::Storage;
-use crate::task::{TagKeys, Task};
+use crate::task::{Task, DEFER_KEY};
 use crate::todo_file::TodoFile;
 
 /// The file names of the three todo lists.
@@ -343,10 +343,6 @@ pub struct Rules {
     pub list: Hide,
     /// What [`Vault::agenda`] hides.
     pub agenda: Hide,
-    /// The keys of the tags for the due date, the interval of a repeating
-    /// task, the priority of a completed task, the note of a task, and the
-    /// defer dates. The default value has the usual keys of todo.txt tools.
-    pub tags: TagKeys,
 }
 
 /// The context of a task that waits for another person, in the standard
@@ -372,18 +368,16 @@ impl Rules {
     /// front end the same start as every other front end.
     pub fn standard() -> Rules {
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
-        let tags = TagKeys::default();
         Rules {
             next: Hide {
                 contexts: names(&[WAITING_CONTEXT, SOMEDAY_CONTEXT]),
-                tags: tags.defer.clone(),
+                tags: names(&[DEFER_KEY]),
             },
             list: Hide::default(),
             agenda: Hide {
                 contexts: names(&[SOMEDAY_CONTEXT]),
                 tags: Vec::new(),
             },
-            tags,
         }
     }
 }
@@ -545,7 +539,7 @@ impl Vault {
     pub fn query(&self, filter: &Filter) -> Vec<Entry<'_>> {
         self.entries()
             .into_iter()
-            .filter(|entry| filter.matches(entry, &self.rules.tags))
+            .filter(|entry| filter.matches(entry))
             .collect()
     }
 
@@ -597,7 +591,7 @@ impl Vault {
             .into_iter()
             .filter(|entry| *entry.list != ListKind::Done && !entry.task.is_completed())
             .filter(|entry| !self.rules.agenda.hides(entry.task, today))
-            .filter_map(|entry| entry.task.due(&self.rules.tags).map(|date| (date, entry)))
+            .filter_map(|entry| entry.task.due().map(|date| (date, entry)))
             .filter(|(date, _)| *date <= until)
             .collect();
         // `sort_by_key` is stable, so tasks with equal dates keep their
@@ -645,13 +639,12 @@ impl Vault {
     /// does. A task in another list stays on its line. Returns an error for
     /// an open task, as [`Vault::complete`] does for a completed task.
     pub fn uncomplete(&mut self, kind: &ListKind, index: usize) -> Result<TaskRef> {
-        let keys = self.rules.tags.clone();
         let list = self.list_mut(kind);
         let task = task_mut(list, index)?;
         if !task.is_completed() {
             return Err(Error::NotCompleted);
         }
-        task.uncomplete(&keys);
+        task.uncomplete();
         list.dirty = true;
         if *kind != ListKind::Done {
             return Ok(TaskRef { list: *kind, index });
@@ -733,17 +726,15 @@ impl Vault {
         if from == to {
             return Err(Error::SameList);
         }
-        let keys = self.rules.tags.clone();
         let task = task_mut(self.list_mut(from), index)?;
         let mut next = None;
         if *to == ListKind::Done && !task.is_completed() {
-            // Build the next task from the open task. A completed task keeps
-            // its priority only in the priority tag, and the settings can
-            // turn that tag off.
-            next = next_occurrence(task, today, &keys);
-            task.complete(today, &keys);
+            // Build the next task from the open task, which still has its
+            // priority at the start of the line.
+            next = next_occurrence(task, today);
+            task.complete(today);
         } else if *from == ListKind::Done && task.is_completed() {
-            task.uncomplete(&keys);
+            task.uncomplete();
         }
         let placed = self.relocate(from, index, to, position)?;
         let next = next.map(|next| {
@@ -1149,19 +1140,6 @@ mod tests {
             }),
             "File taxes due:2027-04-15 t:2027-04-01 start:2026-04-05 rec:+1y"
         );
-
-        // The defer keys of the tag settings decide what moves.
-        let start = TagKeys {
-            defer: vec!["start".to_string()],
-            ..TagKeys::default()
-        };
-        assert_eq!(
-            next_task(Rules {
-                tags: start,
-                ..Rules::default()
-            }),
-            "File taxes due:2027-04-15 t:2026-04-01 start:2027-04-05 rec:+1y"
-        );
     }
 
     #[test]
@@ -1206,7 +1184,6 @@ mod tests {
             next: hide(&["waiting"], &["t"]),
             list: hide(&["someday"], &[]),
             agenda: hide(&["waiting"], &["t"]),
-            ..Rules::default()
         };
         let vault = Vault::load(&sample()).unwrap().with_rules(rules);
         let today = d("2026-11-27");
@@ -1561,30 +1538,6 @@ mod tests {
     }
 
     #[test]
-    fn a_repeating_task_keeps_its_priority_without_a_priority_tag() {
-        let mut storage =
-            MemoryStorage::with_files(&[("todo.txt", "(A) Water plants due:2026-11-27 rec:1w\n")]);
-        let rules = Rules {
-            tags: TagKeys {
-                priority: Vec::new(),
-                ..TagKeys::default()
-            },
-            ..Rules::default()
-        };
-        let mut vault = Vault::load(&storage).unwrap().with_rules(rules);
-        vault.complete(&ListKind::Todo, 0, d("2026-11-27")).unwrap();
-        vault.save(&mut storage).unwrap();
-        assert_eq!(
-            storage.read("todo.txt").unwrap().unwrap(),
-            "(A) Water plants due:2026-12-04 rec:1w\n"
-        );
-        assert_eq!(
-            storage.read("done.txt").unwrap().unwrap(),
-            "x 2026-11-27 Water plants due:2026-11-27 rec:1w\n"
-        );
-    }
-
-    #[test]
     fn blank_lines_and_missing_lines_are_not_tasks() {
         let mut vault = Vault::load(&sample()).unwrap();
         assert!(vault.complete(&ListKind::Todo, 1, d("2026-11-27")).is_err());
@@ -1664,7 +1617,7 @@ mod tests {
         let mut vault = Vault::load(&sample()).unwrap();
         let result = vault.edit(&ListKind::Todo, 0, |task| {
             task.set_body("changed")?;
-            task.set_priority(Some('?'), &TagKeys::default())
+            task.set_priority(Some('?'))
         });
         assert!(result.is_err());
         let list = vault.list(&ListKind::Todo);
@@ -1675,9 +1628,7 @@ mod tests {
         assert!(!list.is_dirty());
 
         vault
-            .edit(&ListKind::Todo, 0, |task| {
-                task.set_priority(Some('B'), &TagKeys::default())
-            })
+            .edit(&ListKind::Todo, 0, |task| task.set_priority(Some('B')))
             .unwrap();
         let list = vault.list(&ListKind::Todo);
         assert_eq!(

@@ -949,11 +949,10 @@ impl NoteIndex {
     /// - An open task of the project in `vault` refers to the note with its
     ///   note tag.
     pub fn of_project(&self, vault: &Vault, name: &str) -> Vec<&Note> {
-        let keys = &vault.rules().tags;
         let referred: Vec<&Note> = vault
             .open_in_project(name)
             .iter()
-            .filter_map(|entry| entry.task.note_id(keys))
+            .filter_map(|entry| entry.task.note_id())
             .filter_map(|id| self.resolve(id))
             .collect();
         let tagged = self.tagged(name);
@@ -987,9 +986,8 @@ impl NoteIndex {
             }
         }
 
-        let keys = &vault.rules().tags;
         let refers = |task: &Task| {
-            let target = task.note_id(keys).and_then(|id| self.resolve(id));
+            let target = task.note_id().and_then(|id| self.resolve(id));
             target.is_some_and(|target| std::ptr::eq(target, note))
         };
         let tasks: Vec<Entry<'a>> = [ListKind::Inbox, ListKind::Todo]

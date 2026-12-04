@@ -556,7 +556,7 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     }
     let areas = Areas::for_app(frame.area(), app);
     let theme = app.theme();
-    let (today, due_keys) = (app.today(), app.due_keys());
+    let today = app.today();
     let selected_style = Theme::selected();
 
     let labels: Vec<Span> = Tab::ALL
@@ -600,7 +600,7 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
         .iter()
         .enumerate()
         .map(|(position, row)| {
-            let line = theme.row(row, today, due_keys);
+            let line = theme.row(row, today);
             if position == 0 {
                 line.patch_style(Theme::bold())
             } else {
@@ -636,7 +636,7 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
         let items: Vec<ListItem> = app
             .rows()
             .iter()
-            .map(|row| ListItem::new(theme.row(row, today, due_keys)))
+            .map(|row| ListItem::new(theme.row(row, today)))
             .enumerate()
             .map(|(index, item)| {
                 // While the mouse drags a task, the row under the mouse is
@@ -1036,7 +1036,7 @@ fn draw_parent(frame: &mut Frame, app: &App, area: Rect) {
     let theme = app.theme();
     let items: Vec<ListItem> = rows
         .iter()
-        .map(|row| ListItem::new(theme.row(row, app.today(), app.due_keys())))
+        .map(|row| ListItem::new(theme.row(row, app.today())))
         .collect();
     // While the column has the focus, the selected row is reversed, as in
     // a list. Without the focus, the folder that the list shows is bold.
@@ -1448,7 +1448,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
             // the text and not the question.
             let question = format!(" delete {}?  ", task_ref(kind, *index));
             let text = app.task_text(kind, *index).unwrap_or_default();
-            let mut line = theme.task(&text, app.today(), app.due_keys());
+            let mut line = theme.task(&text, app.today());
             line.spans.insert(0, Span::styled(question, Theme::bold()));
             frame.render_widget(Paragraph::new(line), first);
         }
