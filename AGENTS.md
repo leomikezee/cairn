@@ -5,7 +5,7 @@ technique. Before you change behavior, read these documents:
 
 - `README.md` for the overview.
 - `specs/` for the vault format.
-- `designs/` for the architecture, the sync design, and the roadmap.
+- `designs/` for the architecture and the roadmap.
 
 ## Commands
 
@@ -66,15 +66,14 @@ Keep the message short.
 - **The user owns the order of lines.** Do not re-sort a todo file. Sort
   only in views. Change the order only when the user moves a line.
 - **Do not lose a task.** When an operation can fail after the first
-  change, do all the checks before the first change. When a merge cannot
-  decide, keep both versions.
+  change, do all the checks before the first change.
 - **`cairn-core` has no side effects.** `cairn-core` does not read the
   clock, the environment, or the network. `cairn-core` reads and writes
   files only through the `Storage` trait. The caller passes the current
-  date as an argument. These limits make `cairn-core` testable, and they
-  let `cairn-core` build for the browser.
+  date as an argument. These limits make `cairn-core` testable and
+  portable across platforms.
 - **Every dependency of `cairn-core` must build on all targets.** The
-  targets are the desktop, iOS, Android, and `wasm32-unknown-unknown`.
+  targets are the desktop, iOS, and Android.
 - **Use an existing crate first.** Choose a well-maintained crate before
   you write a utility. Write your own code only when no crate meets a
   requirement in `specs/`, and give the reason in a comment. The todo.txt
@@ -99,16 +98,14 @@ Keep the message short.
 ## Front ends
 
 Each front end contains little logic.
-[Architecture](designs/architecture.md#one-core-library-and-five-front-ends)
+[Architecture](designs/architecture.md#one-core-library-and-four-front-ends)
 has the table of the front ends, with the UI of each one and its access to
 `cairn-core`.
 
 - Build the iOS app and the Android app with the UI framework of their own
-  platform. Do not use Tauri or another cross-platform UI framework on
-  phones.
-- Use Tauri only for the desktop GUI.
-- In the UI of the web app, call `cairn-core` only through the one
-  interface that has a WASM implementation and a Tauri implementation.
+  platform. Do not use a cross-platform UI framework on phones.
+- Serve the web app (and PWA) from `cairn serve`, calling `cairn-core` on
+  the server.
 - Put logic that two front ends need in `cairn-core`.
 
 ## Tests

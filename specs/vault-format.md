@@ -100,8 +100,6 @@ The order of lines in a todo list belongs to you.
   line in place.
 - When you archive, Cairn moves each completed task to the end of
   `done.txt`.
-- A sync merge keeps the order. The [sync design](../designs/sync.md)
-  describes the merge.
 
 ## Pomodoro log
 
@@ -147,7 +145,7 @@ line is one work session or one break that ran to its end.
 
 `attachments/` contains images and other files that notes refer to. Cairn
 does not read these files. Cairn does not support attachments yet. The
-[roadmap](../designs/roadmap.md) lists attachments in phase 8.
+[roadmap](../designs/roadmap.md) lists attachments in phase 7.
 
 ## Temporary files
 

@@ -11,16 +11,19 @@ the vault.
 
 - On a computer, you use Cairn in the terminal, as commands and as a
   full-screen interface.
-- On a phone and on the web, you use a graphical app to capture, view, and
-  make small edits.
+- On a phone, you use a native app to capture, view, and make small edits.
+- In a browser, or installed as a PWA, you can use a self-hosted web app.
 - Every front end uses the same core library, so the rules are the same
   everywhere.
 
 ## What exists now
 
 The core library, the `cairn` command, and the full-screen interface exist.
-Sync and the graphical apps do not exist yet. The
-[roadmap](designs/roadmap.md) lists the phases.
+The graphical apps do not exist yet. The [roadmap](designs/roadmap.md)
+lists the phases.
+
+Cairn does not sync vaults itself. Use git, Syncthing, or a cloud drive to
+sync the vault folder across devices.
 
 ## Try the command
 
@@ -29,7 +32,7 @@ cargo run -- init ~/vault
 cargo run -- task add Call Bob about the tiles @phone
 cargo run -- task inbox
 cargo run -- task next
-cargo run -- note new Sync design
+cargo run -- note new Kitchen plan
 ```
 
 The [command reference](docs/command-reference.md) lists every command.
@@ -59,7 +62,7 @@ These documents have the details:
 | `crates/cairn-core` | The core library, in Rust |
 | `crates/cairn-cli` | The `cairn` command |
 | `specs/` | The files in a vault and what Cairn reads from each one |
-| `designs/` | The architecture, the sync design, and the roadmap |
+| `designs/` | The architecture and the roadmap |
 | `docs/` | Guides and reference for people who work on Cairn |
 | `skills/cairn/` | A skill that teaches an LLM the vault format and the commands |
 | `scripts/` | The smoke test and the benchmark of the `cairn` command |

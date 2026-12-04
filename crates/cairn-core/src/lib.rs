@@ -1,7 +1,7 @@
 //! `cairn-core` is the library that every Cairn front end uses.
 //!
-//! The front ends are the terminal, the desktop GUI, the web app, the iOS
-//! app, and the Android app. This crate contains the vault format and all
+//! The front ends are the terminal, the web app, the iOS app, and the
+//! Android app. This crate contains the vault format and all
 //! the rules. The crate does not read the clock. The crate reads and writes
 //! files only through [`storage::Storage`].
 //!
@@ -39,10 +39,7 @@ pub use ganzhi::{GanZhi, GanZhiMonth, GanZhiYear, LunarDate, StemBranch};
 pub use note::{Link, NewNote, Note, NoteIndex, Related};
 pub use query::{Filter, Show};
 pub use review::{Review, Section, SectionKind};
-pub use storage::{MemoryStorage, Storage};
+pub use storage::{DirStorage, MemoryStorage, Storage};
 pub use task::{TagKeys, Task, Word};
 pub use todo_file::TodoFile;
 pub use vault::{Entry, Hide, ListKind, Position, ProjectSummary, Rules, TaskRef, TodoList, Vault};
-
-#[cfg(not(target_family = "wasm"))]
-pub use storage::DirStorage;

@@ -5,20 +5,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Every dependency must also build for iOS, Android, and
-# wasm32-unknown-unknown, because all front ends use this crate.
+# Every dependency must also build for desktop, iOS, and Android, because
+# all native front ends use this crate.
 [dependencies]
 # This crate uses only calendar dates, so it does not need the time zone
 # database.
 jiff = { version = "1", default-features = false, features = ["std"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_yaml_ng = "0.10"
+tempfile = "3"
 thiserror = "2"
 # The 干支 calendar and the solar terms. `ganzhi.rs` is the only module
 # that uses this crate.
 tyme4rs = "1.5"
-
-# A browser has no direct file access. A WASM build therefore omits the
-# directory storage and this dependency.
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-tempfile = "3"

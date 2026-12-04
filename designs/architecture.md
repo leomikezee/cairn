@@ -2,27 +2,32 @@
 
 ## What Cairn must do
 
+Cairn has five goals:
+
 - Combine GTD, a Zettelkasten, and the pomodoro technique in one tool.
 - Keep all data as plain text in a folder that you own. Tasks are todo.txt
   files and notes are Markdown files. Other tools can read and edit the
   same files.
 - Work in the terminal on a computer.
-- Offer a graphical app on a phone and on the web. The app captures,
-  displays, and makes small edits. Large edits happen in the terminal.
-- Let you choose how the vault syncs.
+- Offer a self-hosted web app that you can install as a PWA on a computer
+  or a phone, and native apps on iOS and Android. The graphical apps
+  capture, display, and make small edits. Large edits happen in the
+  terminal.
+- Work cleanly with external sync tools, such as git, Syncthing, and cloud
+  drives. Cairn does not sync.
 
-## One core library and five front ends
+## One core library and four front ends
 
 ```
-             ┌───────────── cairn-core (Rust) ─────────────┐
-             │ todo.txt lists · GTD views · repeating tasks│
-             │ note index · pomodoro · agenda · sync merge │
-             └─────────────────────────────────────────────┘
-    direct     Tauri commands      WASM          UniFFI         UniFFI
-┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐
-│ Terminal   │ │ Desktop GUI│ │ Web app    │ │ iOS app    │ │ Android app│
-│ Rust       │ │ TypeScript │ │ TypeScript │ │ SwiftUI    │ │ Compose    │
-└────────────┘ └────────────┘ └────────────┘ └────────────┘ └────────────┘
+           ┌───────────── cairn-core (Rust) ─────────────┐
+           │ todo.txt lists · GTD views · repeating tasks│
+           │         note index · pomodoro · agenda      │
+           └─────────────────────────────────────────────┘
+    direct          HTTP to cairn serve          UniFFI         UniFFI
+┌────────────┐  ┌─────────────────────────┐  ┌────────────┐ ┌────────────┐
+│ Terminal   │  │ Web app and PWA         │  │ iOS app    │ │ Android app│
+│ Rust       │  │ TypeScript              │  │ SwiftUI    │ │ Compose    │
+└────────────┘  └─────────────────────────┘  └────────────┘ └────────────┘
 ```
 
 `cairn-core` contains every rule. Each front end contains little logic.
@@ -30,8 +35,7 @@
 | Platform | UI | Access to `cairn-core` |
 |---|---|---|
 | Terminal | Rust. `clap` for commands and `ratatui` for the full-screen interface. | Direct |
-| Desktop GUI | The UI of the web app in a Tauri window, on Linux, macOS, and Windows | Tauri commands that call `cairn-core` as native Rust |
-| Web | TypeScript. You can install the app as a PWA, a web app that runs like an installed app. | WASM through `wasm-bindgen` |
+| Web and PWA | TypeScript. You can install the app as a PWA, a web app that runs like an installed app on a computer or a phone. | Over HTTP to `cairn serve`, which calls `cairn-core` directly as native Rust |
 | iOS | Swift and SwiftUI | UniFFI, a tool that generates Swift and Kotlin bindings for Rust |
 | Android | Kotlin and Jetpack Compose | UniFFI |
 
@@ -40,43 +44,64 @@
 The iOS app and the Android app each use the UI framework of their own
 platform. A native framework gives each app the share sheet, the widgets,
 and the file picker of its platform, and capture on a phone depends on all
-three. One shared library already prevents duplicate logic.
+three. Each phone app opens a local vault folder that an external tool
+syncs. One shared library already prevents duplicate logic.
 
-### The desktop GUI reuses the web UI
+### The web app is self-hosted and installable as a PWA
 
-Tauri is a framework that shows an HTML interface in the web view of the
-operating system and runs Rust code behind it. The desktop GUI is the UI of
-the web app in a Tauri window, so three desktop platforms need no second
-UI.
+`cairn serve` runs `cairn-core` directly against a local vault folder and
+serves a TypeScript web UI over HTTP. You can open the web app in a
+browser or install it as a PWA on a computer or a phone.
 
-Behind the window, `cairn-core` runs as native Rust with direct file
-access. The desktop GUI can therefore open a vault folder and work in
-folder mode, and the web app in a browser cannot.
+The PWA fills the role of a desktop GUI without a separate framework.
+Tauri and the Rust GUI frameworks (gpui, iced, egui, and Freya) were the
+alternatives. Each alternative adds another front end to build, package,
+and maintain on Linux, macOS, and Windows.
 
-The UI of the web app calls `cairn-core` through one interface with two
-implementations. In a browser, the implementation calls the WASM build. In
-the Tauri window, the implementation sends Tauri commands.
+Because `cairn-core` runs on the server inside `cairn serve`, `cairn-core`
+does not build for WebAssembly and the browser keeps no local copy of the
+vault. The cost is that the web app needs a connection to `cairn serve`.
+The terminal and the phone apps work offline on a local folder.
 
-The Rust GUI frameworks gpui, iced, egui, and Freya were the alternatives.
-Each one needs a second UI that Cairn would build and maintain. The cost of
-Tauri is a UI in TypeScript and not in Rust, and a web view on Linux,
-WebKitGTK, that is slower than the web views on macOS and Windows.
+## Sync stays outside Cairn
+
+Cairn does not sync files between devices. External tools such as git,
+Syncthing, iCloud Drive, Dropbox, and Nextcloud already solve file sync,
+conflict handling, and transport encryption. Building a sync engine,
+remote adapters, and merge rules into Cairn would duplicate those tools
+and lock Cairn to their edge cases.
+
+Instead, Cairn stays friendly to external sync tools:
+
+- **Atomic file writes.** Cairn writes a temporary file in the same folder
+  and renames it into place. A sync tool never reads a partial file.
+- **File watching.** Long-running front ends (the full-screen terminal
+  interface, `cairn serve`, and the phone apps) watch the vault folder and
+  reload when another program changes a file.
+- **Minimal diffs.** Lossless parsing and stable line order ensure that an
+  edit touches only the line that you changed. Git history stays readable,
+  and external three-way merges hit fewer conflicts.
+- **No hidden database.** Every piece of vault data lives in the plain-text
+  files, and device state lives outside the vault.
+
+When two devices edit the same file at once, your sync tool handles the
+conflict. You resolve git merge conflicts or conflict copies in your
+editor or merge tool.
 
 ## `cairn-core` has no side effects
 
 `cairn-core` does not read the clock, the environment, or the network.
 `cairn-core` reads and writes files only through the `Storage` trait. Each
-platform supplies three things:
+platform supplies two things:
 
-- **Storage.** A directory on a computer, a folder that you pick on a
-  phone, or browser storage on the web.
+- **Storage.** A directory on a computer or a server, or a folder that you
+  pick on a phone.
 - **The current date.** The caller passes the date to every function that
   needs it.
-- **HTTP.** The sync adapters will need HTTP in phase 4.
 
-Because the platform supplies all three, the same code runs as a native
-program and in a browser. You can also test every rule without a file
-system and without a clock.
+Because the platform supplies both, you can test every rule without a file
+system and without a clock, and every native platform shares the same core
+code.
 
 ## The vault files hold all the data
 
@@ -109,14 +134,14 @@ Cairn uses an existing, well-maintained crate where one fits:
 The todo.txt parser is the exception. Cairn must not change a line that you
 did not edit, for three reasons:
 
-- **The sync merge compares lines.** The merge finds a task that moved, or
-  a task that the other device did not change, by the exact text of the
-  line. Suppose that Cairn changed the spacing of every line on each save.
-  Each of those lines would then look like an edit. Those false edits would
-  conflict with real edits from another device.
+- **Clean diffs and external merges.** When you sync a vault with git,
+  Syncthing, or a cloud drive, every rewritten line looks like a real edit.
+  Suppose that Cairn normalized spacing or moved tags on every save. Each
+  save would pollute `git diff` and trigger false merge conflicts with
+  edits from another device.
 - **Other tools use the same files.** You can edit a vault by hand and with
-  other todo.txt apps. If Cairn rewrote your lines on each save, the git
-  history of the vault would show changes that you did not make.
+  other todo.txt apps. Blank lines, spacing, and line endings that you set
+  in another editor stay intact.
 - **Cairn must keep text that it does not understand.** A line can contain
   an extension from another tool. Cairn must write that line back
   unchanged.
@@ -151,8 +176,8 @@ give every command access to that index. Cairn uses neither.
 - **Shared memory needs an owner.** Some process must create the segment,
   keep it current, and guard it with locks. That process is a daemon. Every
   version of Cairn must also agree on the binary layout of the segment.
-- **Phones and browsers cannot use a daemon or shared memory.** Each app
-  keeps its own index in memory while the app is open.
+- **Phones cannot use a daemon or shared memory.** Each phone app keeps
+  its own index in memory while the app is open.
 
 The time of a note command grows in proportion to the number of notes. At
 5000 notes, a note command is at the limit of what feels instant, about
@@ -169,7 +194,7 @@ needs no owner process. If you delete the cache, Cairn builds it again.
 Two parts of Cairn do run for a long time. The full-screen terminal
 interface keeps its index in memory and watches the vault for changes.
 `cairn serve` will do the same when phase 4 of the [roadmap](roadmap.md)
-adds it. The other commands do not need either of them.
+adds the web app. The other commands do not need either of them.
 
 ## State that belongs to one device
 
@@ -177,7 +202,6 @@ Some state belongs to a device and not to the vault:
 
 - The path of the vault to open.
 - A pomodoro timer that is in progress.
-- The base copies that the sync engine keeps.
 
 Cairn stores device state outside the vault, in the directory that the
 platform provides for application state. If you lose device state, you do
@@ -204,13 +228,9 @@ show their own notifications while they are open.
 
 ## Planned features that affect the design now
 
-- **End-to-end encryption.** Cairn will encrypt the files that it uploads
-  to a sync remote. Cairn will not encrypt the local vault. The
-  [sync design](sync.md) has the details.
 - **AI features.** Planned features help you process the inbox, reflect,
   and find missing links between notes. These features will use the same
   `cairn-core` operations as the commands. The AI proposes a change, and
-  you approve it. Your device sends each AI request. A hosted Cairn service
-  never sends one, so the AI features work with end-to-end encryption.
+  you approve it. Your device sends each AI request.
 - **Reminders.** Each phone will schedule local notifications from the
   `due:` tags. Reminders need no server.

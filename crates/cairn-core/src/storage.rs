@@ -1,8 +1,8 @@
 //! Access to the files of a vault.
 //!
 //! `cairn-core` does not open files directly. Each platform supplies a
-//! [`Storage`]: a directory on a computer, a security-scoped folder on iOS,
-//! or browser storage on the web. Tests use [`MemoryStorage`].
+//! [`Storage`]: a directory on a computer or server, or a folder that the
+//! user picks on a phone. Tests use [`MemoryStorage`].
 //!
 //! A vault path is relative to the vault root and uses `/` as the separator.
 //! A vault path does not start with `/` and does not contain `..`.
@@ -190,10 +190,8 @@ impl Storage for MemoryStorage {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub use dir::DirStorage;
 
-#[cfg(not(target_family = "wasm"))]
 mod dir {
     use std::fmt;
     use std::fs;
