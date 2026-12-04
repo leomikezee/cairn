@@ -49,7 +49,7 @@ and writes the path of the vault to the config file.
 | `done.txt` | `done` | Completed tasks. A move to `done` completes a task. |
 | `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
 | `notes/` | | Notes. Subfolders are allowed. |
-| `journal/` | | One note for each day, named `YYYY-MM-DD.md` |
+| `journal/` | | One note for each day, named `YYYY-MM-DD.md`. Subfolders such as `journal/2026/` are allowed. |
 | `notes/templates/` | | Handlebars Markdown templates for new notes. Subfolders are allowed. Not indexed as notes. |
 
 There are no other todo files. Words in a task say what the task belongs
@@ -58,7 +58,10 @@ to.
 ## Projects and contexts
 
 A project is the word `+name` in a task. The name is one word. No command
-creates a project, and a project exists while an open task has its word.
+creates a project, and a project exists while an open task in `todo.txt`
+has its word. A task in `inbox.txt` does not count. A note belongs to a
+project if it has a tag with the project's name, or if an open task of the
+project refers to it.
 
 A context is the word `@name` in a task. No context has a meaning in
 Cairn. The user chooses the names.
@@ -95,8 +98,10 @@ hide_tags = []
 ```
 
 - Each setting in `[tags]` is a list of keys. The user can add keys in
-  another language, for example `due = ["截止", "due"]`. Every key in the
-  list has the meaning.
+  another language, for example `due = ["截止", "due"]`. Cairn reads the
+  first key of the list that the task has. If that value is not valid, as
+  in `截止:soon`, the task has no due date, even with a `due:` tag after
+  it.
 - When you write one of these tags on a task, use the key that the task
   already has. If the task has none, use the first key of the list.
 - `defer` names the tags that hold a defer date. When a repeating task
@@ -150,16 +155,16 @@ x 2026-11-28 2026-11-27 Call Bob about the tiles +kitchen @phone pri:A
 
 | Part | Meaning |
 |---|---|
-| `x ` at the start | The task is completed. The completion date follows. |
+| `x ` at the start | The task is completed. The completion date usually follows. On a completed task, the creation date comes after the completion date. |
 | `(A) ` at the start | The priority, `A` to `Z`. Only an open task has it. |
 | `YYYY-MM-DD ` | The creation date |
 | `+name` | The task belongs to the project `name` |
 | `@name` | The context, such as `@phone` or `@home` |
 | `due:YYYY-MM-DD` | The due date |
 | `t:YYYY-MM-DD` | With the default config, the defer date. See "Hidden tasks". |
-| `rec:2w` | The task repeats 2 weeks after completion. Units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, and skips ahead to the first date after the completion. |
-| `pri:A` | The priority that a completed task had |
-| `note:<id>` | The task refers to the note with this id |
+| `rec:2w` | The task repeats 2 weeks after completion. The number is 1 or more, and the units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, or from the defer date if there is no due date, and skips ahead to the first date after the completion. The next task keeps the text and the priority, and its defer dates move with the new date. |
+| `pri:A` | The priority that a completed task had. Reopening the task makes it the priority again. With an empty `pri` key list, completing a task drops the priority. |
+| `note:<id>` | The task refers to the note with this id. A file name, a title, or an alias without spaces also works, but write the id. |
 
 Every context is the user's own. See "Hidden tasks" for the contexts and
 the tags that hide a task from a view.
@@ -206,7 +211,7 @@ A new note is `notes/<id>-<slug>.md`, or `notes/<DIR>/<id>-<slug>.md` with
 
 ```markdown
 ---
-id: 202611271030
+id: '202611271030'
 title: Sync design
 type: permanent
 tags: [sync, design]
@@ -230,7 +235,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | Command | Effect |
 |---|---|
 | `cairn note add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Always pass `--no-edit`, then write the body into the file. |
-| `cairn note journal [DATE] --no-edit` | Creates the journal note of a day, `journal/YYYY-MM-DD.md`, if the day has none, and prints its path. The default day is today. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note journal [DATE] --no-edit` | Prints the path of the journal note of a day. If the day has no note in `journal/` or a subfolder of it, creates `journal/YYYY-MM-DD.md` first. The default day is today. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note list [-t TAG] [WORD...]` | Shows the id and the title of each note. Words and a tag narrow the list to the notes that contain every word and have the tag. |
 | `cairn note show NOTE` | Prints a note |
 | `cairn note related NOTE` | Shows the links of a note, the notes that link to it, its projects, and the open tasks that refer to it |
@@ -244,7 +249,8 @@ Handlebars variables: `{{id}}`, `{{title}}`, `{{slug}}`, `{{date}}`,
 `{{time}}`, `{{type}}`, `{{tags}}`, and `{{folder}}`. In front matter,
 write a text with the `yaml` helper, as in `title: {{yaml title}}`, so that
 a quote in the title keeps the YAML valid. If the template has no front
-matter, Cairn adds the `id` and the `title` above it.
+matter, Cairn adds the `id` and the `title` above it, and the `type` and
+the `tags` when they are given.
 
 To edit a note, edit its file. Keep the front matter and the `id`.
 

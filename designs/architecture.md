@@ -95,7 +95,11 @@ editor or merge tool.
 platform supplies two things:
 
 - **Storage.** A directory on a computer or a server, or a folder that you
-  pick on a phone.
+  pick on a phone. `cairn-core` has two implementations of the trait:
+  `MemoryStorage` for tests, and `DirStorage` for a directory, which the
+  desktop and the server use. `DirStorage` is the one place in
+  `cairn-core` that calls `std::fs`. A phone app supplies its own
+  implementation for the folder that the platform gives it.
 - **The current date.** The caller passes the date to every function that
   needs it.
 

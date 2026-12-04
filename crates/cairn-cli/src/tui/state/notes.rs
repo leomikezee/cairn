@@ -1,7 +1,7 @@
 //! The Notes tab: the folders, the preview of a note, and the things that
 //! belong to a note.
 
-use cairn_core::note::{create_template, list_templates, NOTES_DIR, TEMPLATES_DIR};
+use cairn_core::note::{edit_template, list_templates, NOTES_DIR, TEMPLATES_DIR};
 use cairn_core::{Link, NewNote};
 
 use super::*;
@@ -115,15 +115,20 @@ impl App {
         Ok(note.path)
     }
 
-    /// Creates a new template in `notes/templates/` and returns its vault
-    /// path.
-    pub(super) fn create_template<S: Storage + ?Sized>(
+    /// Returns the vault path of a template in `notes/templates/` to open
+    /// in the editor. Creates the template if it does not exist, as
+    /// `cairn note template edit` does.
+    pub(super) fn edit_template<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,
         name: &str,
     ) -> CliResult<String> {
-        let path = create_template(storage, name)?;
-        self.message = format!("created {path}");
+        let (path, created) = edit_template(storage, name)?;
+        self.message = if created {
+            format!("created {path}")
+        } else {
+            format!("opened {path}")
+        };
         Ok(path)
     }
 

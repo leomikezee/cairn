@@ -9,11 +9,25 @@ use std::fmt;
 
 use crate::task::Task;
 
+/// The line ending of most todo.txt files.
+pub const LF: &str = "\n";
+/// The line ending that Windows editors write.
+pub const CRLF: &str = "\r\n";
+/// The character that a CRLF line ending has before the line feed.
+pub(crate) const CR: char = '\r';
+/// The character that ends a line.
+const LINE_FEED: char = '\n';
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoFile {
     tasks: Vec<Task>,
-    /// Lines end in `\r\n` instead of `\n`.
-    crlf: bool,
+    /// For each line in `tasks`, the line ends in `\r\n` instead of `\n`.
+    /// Each line keeps its own line ending, so a file with mixed line
+    /// endings prints back unchanged, and no `\r` stays in a body.
+    crlf: Vec<bool>,
+    /// A new line ends in `\r\n`. True when every line ending that the file
+    /// had was `\r\n`.
+    new_crlf: bool,
     /// The last line has a line ending.
     final_newline: bool,
 }
@@ -29,7 +43,8 @@ impl TodoFile {
     pub fn new() -> TodoFile {
         TodoFile {
             tasks: Vec::new(),
-            crlf: false,
+            crlf: Vec::new(),
+            new_crlf: false,
             final_newline: true,
         }
     }
@@ -38,37 +53,44 @@ impl TodoFile {
         if text.is_empty() {
             return TodoFile::new();
         }
-        let final_newline = text.ends_with('\n');
-        let content = if final_newline {
-            &text[..text.len() - 1]
-        } else {
-            text
-        };
-        let lines: Vec<&str> = content.split('\n').collect();
+        let final_newline = text.ends_with(LINE_FEED);
+        let content = text.strip_suffix(LINE_FEED).unwrap_or(text);
+        let lines: Vec<&str> = content.split(LINE_FEED).collect();
         // The number of lines that have a line ending in the file.
         let terminated = if final_newline {
             lines.len()
         } else {
             lines.len() - 1
         };
-        // Treat the file as CRLF only when every line ending is `\r\n`. In a
-        // file with mixed line endings, each `\r` stays in the body of its
-        // line. The file still prints back unchanged.
-        let crlf = terminated > 0 && lines[..terminated].iter().all(|line| line.ends_with('\r'));
-        let tasks = lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| {
-                if crlf && index < terminated {
-                    Task::parse(&line[..line.len() - 1])
-                } else {
-                    Task::parse(line)
+        // New lines get `\r\n` only when every line ending is `\r\n`.
+        let new_crlf = terminated > 0 && lines[..terminated].iter().all(|line| line.ends_with(CR));
+        let mut tasks = Vec::with_capacity(lines.len());
+        let mut crlf = Vec::with_capacity(lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            // A `\r` at the end of the last line, with no `\n` after it, is
+            // not a line ending, so it stays in the body.
+            let ending = if index < terminated {
+                line.strip_suffix(CR)
+            } else {
+                None
+            };
+            match ending {
+                Some(body) => {
+                    tasks.push(Task::parse(body));
+                    crlf.push(true);
                 }
-            })
-            .collect();
+                None => {
+                    tasks.push(Task::parse(line));
+                    // The last line without an ending gets the ending of a
+                    // new line if another line comes after it.
+                    crlf.push(index >= terminated && new_crlf);
+                }
+            }
+        }
         TodoFile {
             tasks,
             crlf,
+            new_crlf,
             final_newline,
         }
     }
@@ -90,6 +112,7 @@ impl TodoFile {
         self.tasks.get(index)
     }
 
+    /// Returns a line to change. The line keeps its line ending.
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Task> {
         self.tasks.get_mut(index)
     }
@@ -100,6 +123,7 @@ impl TodoFile {
         // new line would join the last line.
         self.final_newline = true;
         self.tasks.push(task);
+        self.crlf.push(self.new_crlf);
     }
 
     /// Adds a line before `index`. If `index` is past the end, adds the line
@@ -109,6 +133,7 @@ impl TodoFile {
             self.push(task);
         } else {
             self.tasks.insert(index, task);
+            self.crlf.insert(index, self.new_crlf);
         }
     }
 
@@ -116,6 +141,7 @@ impl TodoFile {
     /// index.
     pub fn remove(&mut self, index: usize) -> Option<Task> {
         if index < self.tasks.len() {
+            self.crlf.remove(index);
             Some(self.tasks.remove(index))
         } else {
             None
@@ -123,25 +149,27 @@ impl TodoFile {
     }
 
     /// Moves the line at index `from` to index `to`. If either index is out
-    /// of range, changes nothing and returns false.
+    /// of range, changes nothing and returns false. The line keeps its line
+    /// ending.
     pub fn move_task(&mut self, from: usize, to: usize) -> bool {
         if from >= self.tasks.len() || to >= self.tasks.len() {
             return false;
         }
         let task = self.tasks.remove(from);
         self.tasks.insert(to, task);
+        let crlf = self.crlf.remove(from);
+        self.crlf.insert(to, crlf);
         true
     }
 }
 
 impl fmt::Display for TodoFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ending = if self.crlf { "\r\n" } else { "\n" };
         let last = self.tasks.len().saturating_sub(1);
-        for (index, task) in self.tasks.iter().enumerate() {
+        for (index, (task, crlf)) in self.tasks.iter().zip(&self.crlf).enumerate() {
             write!(f, "{task}")?;
             if index < last || self.final_newline {
-                f.write_str(ending)?;
+                f.write_str(if *crlf { CRLF } else { LF })?;
             }
         }
         Ok(())
@@ -165,6 +193,9 @@ mod tests {
             "one\r\ntwo\r\n",
             "one\r\ntwo",
             "one\r\ntwo\nthree\n",
+            "one\ntwo\r\nthree",
+            "one\r",
+            "one\rtwo\n",
             "\r\n",
             "(A) 2026-11-27 Call Bob @phone\nx 2026-11-27 Done thing\n",
         ];
@@ -182,10 +213,47 @@ mod tests {
     }
 
     #[test]
+    fn crlf_is_not_part_of_the_task_in_a_file_with_mixed_line_endings() {
+        let file = TodoFile::parse("one\r\ntwo\nthree\r\n");
+        assert_eq!(file.tasks()[0].body(), "one");
+        assert_eq!(file.tasks()[1].body(), "two");
+        assert_eq!(file.tasks()[2].body(), "three");
+    }
+
+    #[test]
+    fn a_line_from_a_file_with_mixed_line_endings_moves_without_its_ending() {
+        let mut mixed = TodoFile::parse("one\r\ntwo\n");
+        let task = mixed.remove(0).unwrap();
+        assert_eq!(mixed.to_string(), "two\n");
+
+        let mut done = TodoFile::parse("old\r\n");
+        done.push(task);
+        assert_eq!(done.to_string(), "old\r\none\r\n");
+    }
+
+    #[test]
+    fn a_changed_line_keeps_its_line_ending_in_a_file_with_mixed_line_endings() {
+        let mut file = TodoFile::parse("one\r\ntwo\n");
+        *file.get_mut(0).unwrap() = Task::parse("uno");
+        assert_eq!(file.to_string(), "uno\r\ntwo\n");
+    }
+
+    #[test]
+    fn a_new_line_in_a_file_with_mixed_line_endings_ends_in_lf() {
+        let mut file = TodoFile::parse("one\r\ntwo\n");
+        file.push(Task::parse("three"));
+        assert_eq!(file.to_string(), "one\r\ntwo\nthree\n");
+    }
+
+    #[test]
     fn pushing_keeps_the_file_line_ending() {
         let mut file = TodoFile::parse("one\r\n");
         file.push(Task::parse("two"));
         assert_eq!(file.to_string(), "one\r\ntwo\r\n");
+
+        let mut unterminated = TodoFile::parse("one\r\ntwo");
+        unterminated.push(Task::parse("three"));
+        assert_eq!(unterminated.to_string(), "one\r\ntwo\r\nthree\r\n");
 
         let mut empty = TodoFile::parse("");
         empty.push(Task::parse("one"));

@@ -1,7 +1,7 @@
 //! The `cairn` command.
 //!
-//! This file reads everything that `cairn-core` must not read: the
-//! arguments, the clock, the environment, and the config file. The modules
+//! This file reads the arguments, the environment, and the config file,
+//! which `cairn-core` must not read. [`app`] reads the clock. The modules
 //! [`task`], [`note`], [`pomo`], and [`tui`] run the commands.
 
 mod app;

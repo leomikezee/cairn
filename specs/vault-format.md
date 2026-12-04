@@ -48,8 +48,14 @@ Words in a task say what the task belongs to. `+name` is a project and
 A project has no file. A task belongs to the project `name` if the task
 contains the word `+name`. A task can belong to more than one project.
 
-A project exists while an open task in `todo.txt` has its word. To record
-more about a project, write a note.
+A project exists while an open task in `todo.txt` has its word. A task in
+`inbox.txt` does not make a project, because you have not processed it
+yet.
+
+To record more about a project, write a note. A note belongs to the
+project `name` if one of the note's tags is `name`, without regard to
+case, or if an open task of the project refers to the note with a note
+tag.
 
 ### Contexts
 
@@ -132,14 +138,24 @@ line is one work session or one break that ran to its end.
 | Length | A whole number of minutes and the letter `m` |
 | Text | For a work session, the text of the task, without the priority and the dates at the start of its line. A work session without a task has no text here. For a break, `phase:short-break` or `phase:long-break`. |
 
-- One space separates the parts.
+- One space separates the parts. Cairn writes the length without leading
+  zeros.
 - A line is a break only if its text is exactly one of the two `phase:`
-  words. Every other line is a work session.
+  words. Every other line is a work session. A work session cannot have
+  one of these words as its task.
+- When Cairn reads a line, it ignores the whitespace around the text, and
+  it reads leading zeros in the length, as in `025m`. A line typed by hand
+  then still counts.
 - Breaks count as working time. A total of the log adds the minutes of the
   work sessions and of the breaks.
-- Only work sessions count toward the next long break.
+- Only work sessions count toward the next long break. The count is the
+  number of work sessions that started on the current day, so it starts
+  again each day. A long break follows when the count is a multiple of the
+  setting for the long break. A session that runs past midnight counts for
+  the day it started.
 - Cairn adds a session at the end of the file and does not change the
-  other lines.
+  other lines. The new line gets the line ending of the first line of the
+  file, `\n` or `\r\n`.
 - Cairn ignores a line in another form and keeps it.
 - A work session or a break that you stop before its end is not in the
   log.
@@ -149,7 +165,14 @@ line is one work session or one break that ran to its end.
 
 - `notes/` contains notes. `notes/` can contain subfolders.
 - `journal/` contains one note for each day. The file name is
-  `YYYY-MM-DD.md`.
+  `YYYY-MM-DD.md`. `journal/` can contain subfolders, such as
+  `journal/2026/`. A file named `YYYY-MM-DD.md` in a subfolder is the
+  journal note of that day too. Cairn creates a new journal note in
+  `journal/` itself, and only for a day that has no journal note in any
+  folder.
+- If two folders hold a note for the same day, the note that comes first
+  in index order is the journal note of the day. See
+  [Order of notes](note-format.md#order-of-notes).
 - Only a file with a name that ends in `.md` is a note.
 - Cairn ignores files and folders with names that start with a dot.
 
@@ -174,7 +197,8 @@ does not read these files. Cairn does not support attachments yet. The
 ## Temporary files
 
 To write a file, Cairn first writes a temporary file in the same folder.
-The name of the temporary file is `.cairn-<random>.tmp`. Cairn then renames
+If the file is a symbolic link, the folder is the folder of the file that
+the link points to, which can be outside the vault. The name of the temporary file is `.cairn-<random>.tmp`. Cairn then renames
 the temporary file to the final name. A crash can leave a temporary file
 behind. You can delete it.
 

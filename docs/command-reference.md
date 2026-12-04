@@ -194,8 +194,8 @@ config file.
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
 
-`cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `notes/`, and
-`journal/`. It keeps every file and folder that already exists, so you can
+`cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `notes/`,
+`notes/templates/`, and `journal/`. It keeps every file and folder that already exists, so you can
 run it on a vault that has data.
 
 ## The skill
@@ -257,12 +257,12 @@ writes nothing and reports the name of the file. Run the command again.
 | `list [-l LIST]... [QUERY...]` | Shows the tasks of the inbox and the todo list, open and completed. `-l` names the lists to show in their place; `-l done` shows the archive. Leaves out the tasks that the `[list]` table hides. |
 | `next [QUERY...]` | Shows the next actions. The next actions are the open tasks in the todo list that the `[next]` table does not hide. |
 | `move TASK LIST [--top]` | Moves the task to the end of another list, or to the top with `--top`. A move to `done` completes the task: it adds the completion mark and the date, and moves the priority into the `pri:` tag. For a repeating task, the next task takes the line of the task and the command prints it. A move out of `done` reopens the task. A move between `inbox` and `todo` keeps the mark. |
-| `edit TASK` | Opens the file of the list in the editor, with the cursor on the line of the task. Waits for the editor to exit. Cairn does not read or write the file. [Editor settings](#editor-settings) says how the editor gets the line. |
+| `edit TASK` | Opens the file of the list in the editor, with the cursor on the line of the task. Waits for the editor to exit. Cairn reads the file first to check the line, and does not write it. [Editor settings](#editor-settings) says how the editor gets the line. |
 | `rm TASK` | Deletes the task. |
 | `archive` | Moves the completed tasks of `inbox.txt` and `todo.txt` to the end of `done.txt`. These are tasks that you or another program completed on their lines. |
 | `agenda [--days N]` | Shows the open tasks that are due within `N` days, with the earliest first. The default is 7. Marks each overdue task. Leaves out the tasks that the `[agenda]` table hides. |
 | `review` | Shows the groups that a weekly review needs, each with its count and its tasks, in the order of a GTD review. First to get clear: the open tasks of the inbox, and the completed tasks that are not archived yet (`cairn task archive` moves them). Then to get current: the overdue tasks, the tasks due in the next 7 days (today and the 6 days after it), the open tasks that each context and each tag of the `[next]` table hides, and the projects with no next action. Last, to look back: the tasks completed in the last 7 days (today and the 6 days before it), the latest first, also from `done.txt`. |
-| `projects` | Shows each project with its number of open tasks and its number of next actions. |
+| `projects` | Shows each project with its number of open tasks and its number of next actions. A project comes from the open tasks of `todo.txt`. A task in the inbox does not make a project and does not count. |
 
 To bring tasks from another todo.txt file, add its lines to the end of a
 list, for example with `cat old-todo.txt >> vault/inbox.txt`. Cairn reads
@@ -320,7 +320,7 @@ note.
 | Command | Effect |
 |---|---|
 | `add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Adds a note in `notes/`, prints its path, and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
-| `journal [DATE] [--no-edit]` | Opens the journal note of a day, `journal/YYYY-MM-DD.md`, in the editor. Creates the note first if the day has none, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
+| `journal [DATE] [--no-edit]` | Opens the journal note of a day in the editor. The note is `YYYY-MM-DD.md` in `journal/` or in a subfolder of it. If the day has none, creates `journal/YYYY-MM-DD.md` first, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
 | `list [-t TAG] [WORD...]` | Shows the id and the title of each note. With words, shows only the notes that contain every word in the title or in the text. Case does not matter. With a tag, shows only the notes that have the tag. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `show NOTE` | Prints the note. |
 | `edit NOTE` | Opens the note in the editor. |
@@ -338,7 +338,10 @@ To give ids to these notes, use the [Cairn skill](../skills/cairn/SKILL.md)
 with an LLM, or edit the notes by hand.
 
 The editor is the value of `$VISUAL`. If `$VISUAL` is not set, the editor
-is the value of `$EDITOR`.
+is the value of `$EDITOR`. If neither is set, a command that opens the
+editor prints `Set $EDITOR to open files from cairn.` and exits with status
+0. A command that creates a note, a journal note, or a template still
+creates it first.
 
 ## `cairn pomo`
 
@@ -349,9 +352,9 @@ One timer runs at a time on a device.
 |---|---|
 | `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE`. |
 | `break [--long] [--minutes N]` | Starts a break. With the default settings, Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
-| `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. After the end of the timer, it prints that the phase is over, for example `work is over`. It prints nothing if no timer is stored. |
+| `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. After the end of the timer, it prints that the phase is over, for example `work is over`. If no timer is stored, it prints `no timer runs`, or nothing with `--short`. |
 | `stop` | Stops the timer. A work session or a break that ran to its end goes to `pomodoro.txt` of the vault that the timer started in, also when `stop` runs with another vault. |
-| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. It reads the clock and the timer every few seconds, so the bell rings on time after the computer sleeps. If another command stops the timer, `wait` ends without the bell. If another command starts a new timer, `wait` waits for the new one. A failed `on_finish` command is an error. |
+| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. It reads the clock and the timer every few seconds, so the bell rings on time after the computer sleeps. If another command stops the timer, `wait` ends without the bell. If another command starts a new timer, `wait` waits for the new one. A failed `on_finish` command is an error. If no timer runs, `wait` prints an error and exits with status 1. |
 | `log [--days N]` | Shows the work sessions and the breaks of the last `N` days, their counts, and the total of their minutes. The default is 1, which is today. |
 
 - A work session or a break that runs to its end goes to `pomodoro.txt` in
@@ -386,7 +389,7 @@ Next tab.
 | Top row | The tabs: Inbox, Next, Agenda, Projects, Notes, and Review |
 | Left | The list of the tab |
 | Right | The details of the selected row. A terminal with fewer than 80 columns shows only the list, and the keys and the clicks that go to another pane do nothing there. |
-| Bottom rows | The first row has the pomodoro timer, the filter, and a message about the last action. The message goes away after 3 seconds. An error starts with `!`, is bold, has the color of an overdue task, and stays until the next message. The rows below it have every key that works now. |
+| Bottom rows | The first row has the pomodoro timer, the filter, and a message about the last action. The message goes away after 3 seconds. An error starts with `!`, is bold, has the color of an overdue task, and stays until the next message. The rows below it have the keys that work now, except the keys that show only on the help screen. See [the keys in the bottom rows](#the-keys-in-the-bottom-rows). |
 
 Each pane has a border with a title. The title of the list has the name of
 the tab and the number of its tasks, notes, or projects. The number does
@@ -418,7 +421,7 @@ focus and work in it. The border of the pane that has the focus is bold.
 | `O` | Gives the focus to the pane before. From a pane next to the list, `o` or `O` gives the focus back to the list. |
 | Enter | From the list and from the preview, gives the focus to the next pane. In a grid of days and on a folder, Enter opens the day or the folder. |
 | `j`, `k` | Move the selection in the pane that has the focus. In the details pane, the selection steps over the lines that are not tasks, notes, folders, or projects. The preview of a note has no selection, so `j` and `k` scroll it. |
-| `e`, `x`, `X`, `d`, `p` | Work on the selected task of the details pane, as in a list |
+| `e`, `x`, `X`, `d`, `p`, `m`, `M` | Work on the selected task of the details pane, as in a list. `J` and `K` work only in the list, because they follow the order of the file. |
 | Enter | In the details pane, goes to the selected note or folder in the Notes tab, or to the selected project in the Projects tab |
 
 With the mouse, a click on a row of the details pane selects it, and a
@@ -493,6 +496,8 @@ These things belong to a note:
 - The projects of those tasks, and each project whose name is a tag of
   the note.
 
+### The keys in the bottom rows
+
 The bottom rows are the one place for the keys. Two keys that undo each
 other share one entry: `x/X done`
 completes a task and reopens it, and `o/O pane` goes to the next pane and
@@ -507,11 +512,19 @@ opens a folder shows only on a folder. The keys change with the tab, the
 view of the Agenda tab, the pane that has the focus, the selected row, and
 an open question. The keys take at most 4 rows.
 
-To save room, some keys work but show only on the help screen (`?`): the
-tab keys (Tab, `1` to `6`), `r` reload, Ctrl+, config, `o/O` where `h`
-and `l` already show a pane to go to, Enter where it only goes to the next
-pane, Esc where `h` already goes to the folder above, `M` on a task of the
-inbox (where `m` shows), and `A` outside the Inbox, Next, and Review tabs.
+To save room, some keys work but show only on the help screen (`?`):
+
+- the tab keys (Tab, `1` to `6`), `r` reload, and Ctrl+, config
+- `o/O` where `h` and `l` already show a pane to go to
+- Enter where it only goes to the next pane
+- Esc where `h` already goes to the folder above
+- `M` on a task of the inbox, where `m` shows
+- `A` outside the Inbox, Next, and Review tabs
+- `n`, `t`, and `T` outside the Notes tab
+- Ctrl+N outside the Agenda tab
+- `p` while a timer runs, and `P` and `b` while no timer runs
+
+### Tabs and keys
 
 The inbox, the next actions, and the review together show every open task.
 The review shows the tasks that the next actions hide.
@@ -539,11 +552,11 @@ The review shows the tasks that the next actions hide.
 | `d` | Deletes the selected task after you press `y`. The question shows the text of the task. |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task edit`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
-| `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `x` for `done.txt`. The task goes to the end of that list. A move to `done.txt` completes the task, and a move out of it reopens the task. Another key cancels. |
+| `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `x` for `done.txt`. The task goes to the end of that list. A move to `done.txt` completes the task, and a move out of it reopens the task. The key of the list that the task is in has no action there, so it cancels like any other key. |
 | `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab; the bottom rows show it in the Inbox, Next, and Review tabs. |
 | `n` | Asks for the title of a new note, creates it (in the shown `notes/` subfolder on the Notes tab, or in `notes/` elsewhere), and opens it in the editor. |
 | `t` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
-| `T` | Asks for a template name, creates a starter Handlebars template in `notes/templates/`, and opens it in the editor. |
+| `T` | Asks for a template name and opens the template `notes/templates/NAME.md` in the editor. If the template does not exist, creates it first with a starter Handlebars text, as `cairn note template edit` does. |
 | Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |
 | Ctrl+, | Opens Cairn's config file in the editor and reloads settings when the editor exits. Needs a terminal that reports Ctrl+, (such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2). |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |

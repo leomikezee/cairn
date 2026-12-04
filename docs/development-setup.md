@@ -5,8 +5,8 @@ the tests. You need Nix with flakes enabled. direnv is optional.
 
 ## Load the tools
 
-`flake.nix` pins the tools: `cargo`, `rustc`, `clippy`, `rustfmt`, and
-`rust-analyzer`.
+`flake.nix` names the tools, and `flake.lock` pins their versions:
+`cargo`, `rustc`, `clippy`, `rustfmt`, `rust-analyzer`, and `git`.
 
 If you use direnv, do these steps:
 

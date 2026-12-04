@@ -18,6 +18,11 @@ use jiff::Span;
 
 pub use jiff::civil::Weekday;
 
+/// The character between the year, the month, and the day of a date.
+pub const DATE_SEPARATOR: char = '-';
+/// The length of a date in the form `YYYY-MM-DD`, in bytes.
+pub const DATE_LEN: usize = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date(civil::Date);
 
@@ -41,7 +46,8 @@ impl Date {
     /// accepts forms that do not print back unchanged.
     pub fn parse(text: &str) -> Option<Date> {
         let bytes = text.as_bytes();
-        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        let separator = DATE_SEPARATOR as u8;
+        if bytes.len() != DATE_LEN || bytes[4] != separator || bytes[7] != separator {
             return None;
         }
         let year = digits(&bytes[0..4])?;
@@ -140,7 +146,7 @@ impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{:04}-{:02}-{:02}",
+            "{:04}{DATE_SEPARATOR}{:02}{DATE_SEPARATOR}{:02}",
             self.0.year(),
             self.0.month(),
             self.0.day()

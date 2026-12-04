@@ -3,7 +3,7 @@
 //! A row is one line of a list with the thing that the line shows. The
 //! state builds rows for the list of each tab and for the details pane.
 
-use cairn_core::pomodoro::Session;
+use cairn_core::pomodoro::{totals, Session, Totals};
 use cairn_core::{Entry, ListKind, Note};
 
 use crate::app::task_ref;
@@ -99,11 +99,7 @@ pub(super) fn heading(text: String) -> Row {
 /// Returns the count of the pomodoro sessions of a day in words. The
 /// minutes include the breaks.
 pub(super) fn session_count(sessions: &[&Session]) -> String {
-    let minutes: u32 = sessions.iter().map(|session| session.minutes).sum();
-    let work = sessions
-        .iter()
-        .filter(|session| !session.phase.is_break())
-        .count();
+    let Totals { work, minutes, .. } = totals(sessions.iter().copied());
     format!("{work} work sessions, {minutes} minutes")
 }
 

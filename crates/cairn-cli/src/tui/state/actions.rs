@@ -108,7 +108,7 @@ impl App {
                 return Ok(Some(path));
             }
             Prompt::NewTemplate => {
-                let path = self.create_template(storage, &text)?;
+                let path = self.edit_template(storage, &text)?;
                 return Ok(Some(path));
             }
             Prompt::Filter => {}

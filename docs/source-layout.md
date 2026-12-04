@@ -14,11 +14,11 @@ The repository has two crates. `cairn-core` is the core library, and
 | `task.rs` | One line of a todo file |
 | `todo_file.rs` | One todo file |
 | `recur.rs` | Repeating tasks |
-| `vault.rs` | The todo lists of a vault and the operations on them |
+| `vault.rs` | The todo lists of a vault and the operations on them, the default rules of the views (`Rules::standard`), and the task references that check the text of a line (`CheckedRef`) |
 | `query.rs` | The task filter |
 | `review.rs` | The lists of a weekly review |
-| `note.rs` | Notes, wikilinks, backlinks, and search |
-| `pomodoro.rs` | The pomodoro timer and the log of work sessions |
+| `note.rs` | Notes, wikilinks, backlinks, search, journal notes, the things that belong to a note, and the Handlebars templates |
+| `pomodoro.rs` | The pomodoro timer, the log of work sessions, the totals of a group of sessions, and the rules of the cycle: which break comes next, and what a stop or a new phase does with the running timer |
 | `storage.rs` | The `Storage` trait, with storage in memory and in a directory |
 | `error.rs` | The error type |
 
@@ -32,9 +32,9 @@ ls crates/cairn-core/src
 
 | File | Contents |
 |---|---|
-| `main.rs` | The entry point. Reads the arguments, the clock, and the environment. |
+| `main.rs` | The entry point. Reads the arguments and the environment, and runs the command. |
 | `cli.rs` | The command-line grammar |
-| `app.rs` | The context of one run, the error type, and the names of lists and tasks |
+| `app.rs` | The context of one run, the clock, the error type, and the names of lists and tasks |
 | `task.rs` | The `cairn task` commands |
 | `note.rs` | The `cairn note` commands |
 | `pomo.rs` | The `cairn pomo` commands |

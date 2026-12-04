@@ -29,7 +29,9 @@ pub const JOURNAL_DIR: &str = "journal";
 /// The folder name for note templates below `notes/`.
 pub const TEMPLATES_SUBDIR: &str = "templates";
 /// The directory that contains Markdown note templates, relative to the
-/// vault root.
+/// vault root. It is [`NOTES_DIR`] and [`TEMPLATES_SUBDIR`] joined. Rust
+/// cannot join two constants into a third one without a macro crate, so
+/// the test `the_templates_dir_is_below_the_notes_dir` checks the text.
 pub const TEMPLATES_DIR: &str = "notes/templates";
 /// The starter contents written when creating a new template.
 const DEFAULT_TEMPLATE: &str = "---\nid: \"{{id}}\"\ntitle: {{yaml title}}\n---\n\n# {{title}}\n";
@@ -54,6 +56,8 @@ fn yaml_scalar(text: &str) -> String {
 pub const NOTE_EXTENSION: &str = ".md";
 /// The line that starts and ends the front matter.
 const FENCE: &str = "---";
+/// The other line that can end the front matter, as in YAML.
+const CLOSING_FENCE: &str = "...";
 /// The character before the heading in a wikilink, as in `[[note#heading]]`.
 const HEADING_MARK: char = '#';
 /// The characters that the text of a wikilink cannot contain. The
@@ -248,7 +252,7 @@ impl Note {
             lines.next();
             // Skip to the line after the fence that ends the front matter.
             for line in lines.by_ref() {
-                if line.trim_end() == FENCE {
+                if is_closing_fence(line) {
                     break;
                 }
             }
@@ -416,6 +420,17 @@ pub fn create_template<S: Storage + ?Sized>(storage: &mut S, name: &str) -> Resu
     Ok(path)
 }
 
+/// Returns the vault path of a template to edit. Keeps a template that
+/// exists, and creates a missing one with the starter text. The second
+/// value is true if the call created the template.
+pub fn edit_template<S: Storage + ?Sized>(storage: &mut S, name: &str) -> Result<(String, bool)> {
+    match read_template(storage, name) {
+        Ok((path, _)) => Ok((path, false)),
+        Err(Error::NoTemplate(_)) => Ok((create_template(storage, name)?, true)),
+        Err(error) => Err(error),
+    }
+}
+
 /// Deletes an existing template from `notes/templates/` and returns its
 /// vault path.
 pub fn remove_template<S: Storage + ?Sized>(storage: &mut S, name: &str) -> Result<String> {
@@ -442,8 +457,16 @@ struct TemplateVars<'a> {
     folder: &'a str,
 }
 
-/// Returns the YAML between the two `---` lines at the start of `text`, or
-/// `None` if the text does not start with front matter.
+/// Returns true if `line` ends the front matter: `---`, or `...` as YAML
+/// also allows. `pulldown-cmark` accepts the same two lines.
+fn is_closing_fence(line: &str) -> bool {
+    let line = line.trim_end();
+    line == FENCE || line == CLOSING_FENCE
+}
+
+/// Returns the YAML between the `---` line at the start of `text` and the
+/// line that ends the front matter, or `None` if the text does not start
+/// with front matter.
 fn front_matter_of(text: &str) -> Option<String> {
     let mut lines = text.lines();
     if lines.next()?.trim_end() != FENCE {
@@ -451,7 +474,7 @@ fn front_matter_of(text: &str) -> Option<String> {
     }
     let mut yaml = Vec::new();
     for line in lines {
-        if line.trim_end() == FENCE {
+        if is_closing_fence(line) {
             return Some(yaml.join("\n"));
         }
         yaml.push(line);
@@ -515,11 +538,15 @@ pub fn file_name(id: &str, title: &str) -> String {
     }
 }
 
+/// The characters other than letters and digits that the id of a new note
+/// can have.
+const ID_EXTRA_CHARS: [char; 2] = ['-', '_'];
+
 fn is_note_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+            .all(|c| c.is_alphanumeric() || ID_EXTRA_CHARS.contains(&c))
 }
 
 /// Tables that find a note by a wikilink target without a scan of every
@@ -838,15 +865,21 @@ impl NoteIndex {
         Ok(note)
     }
 
-    /// Returns the journal note of a day, `journal/YYYY-MM-DD.md`. If no
-    /// file has that path, creates the file with one heading, the date,
-    /// and adds the note to the index. A journal note that exists stays as
-    /// it is.
+    /// Returns the journal note of a day. That is the first note in index
+    /// order whose file is `YYYY-MM-DD.md` in `journal/` or in a subfolder
+    /// of it, such as `journal/2026/2026-11-27.md`. If the day has no
+    /// journal note, creates `journal/YYYY-MM-DD.md` with one heading, the
+    /// date, and adds the note to the index. A journal note that exists
+    /// stays as it is.
     pub fn journal<S: Storage + ?Sized>(&mut self, storage: &mut S, day: Date) -> Result<Note> {
-        let path = join(JOURNAL_DIR, &format!("{day}{NOTE_EXTENSION}"));
-        if let Some(note) = self.notes.iter().find(|note| note.path == path) {
+        if let Some(note) = self
+            .notes
+            .iter()
+            .find(|note| note.journal_date() == Some(day))
+        {
             return Ok(note.clone());
         }
+        let path = join(JOURNAL_DIR, &format!("{day}{NOTE_EXTENSION}"));
         // Another program can create the file after the index read the
         // vault. Then the file is not in the index, and it must not change.
         let text = match storage.read(&path)? {
@@ -1182,6 +1215,12 @@ mod tests {
         let plain = Note::parse("notes/b.md", "\n# B\ntext\n");
         let body: Vec<&str> = plain.body_lines().collect();
         assert_eq!(body, vec!["# B", "text"]);
+
+        // Front matter can end with `...`, as in YAML.
+        let dots = Note::parse("notes/c.md", "---\ntitle: C\n...\nFirst line.\n");
+        assert_eq!(dots.title, "C");
+        let body: Vec<&str> = dots.body_lines().collect();
+        assert_eq!(body, vec!["First line."]);
     }
 
     #[test]
@@ -1380,6 +1419,23 @@ mod tests {
             storage.read("journal/2026-11-28.md").unwrap().as_deref(),
             Some("# Saturday\n")
         );
+    }
+
+    #[test]
+    fn the_templates_dir_is_below_the_notes_dir() {
+        assert_eq!(TEMPLATES_DIR, join(NOTES_DIR, TEMPLATES_SUBDIR));
+    }
+
+    #[test]
+    fn finds_the_journal_note_of_a_day_in_a_subfolder() {
+        let mut storage =
+            MemoryStorage::with_files(&[("journal/2026/2026-11-26.md", "# Thursday\n")]);
+        let mut index = NoteIndex::load(&storage).unwrap();
+        let before = storage.clone();
+        let thursday = index.journal(&mut storage, d("2026-11-26")).unwrap();
+        assert_eq!(thursday.path, "journal/2026/2026-11-26.md");
+        assert_eq!(storage, before);
+        assert_eq!(index.notes().len(), 1);
     }
 
     #[test]

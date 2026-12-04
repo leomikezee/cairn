@@ -4,10 +4,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cairn_core::note::{create_template, list_templates, read_template};
+use cairn_core::note::{edit_template, list_templates};
 use cairn_core::storage::SEPARATOR;
 use cairn_core::task::PROJECT_PREFIX;
-use cairn_core::{Error, Link, NewNote, Note, NoteIndex, Related, Vault};
+use cairn_core::{Link, NewNote, Note, NoteIndex, Related, Vault};
 
 use crate::app::{command_line, fail, join_words, listed_ref, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
@@ -106,13 +106,7 @@ fn run_template(command: TemplateCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             }
         }
         TemplateCommand::Edit { name } => {
-            // Keep a template that exists, and create a missing one with
-            // the starter text.
-            let path = match read_template(&ctx.storage, &name) {
-                Ok((path, _)) => path,
-                Err(Error::NoTemplate(_)) => create_template(&mut ctx.storage, &name)?,
-                Err(error) => return Err(error.into()),
-            };
+            let (path, _) = edit_template(&mut ctx.storage, &name)?;
             writeln!(ctx.out, "{path}")?;
             open_in_editor(ctx, &path)?;
         }

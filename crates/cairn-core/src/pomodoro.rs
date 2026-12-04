@@ -15,6 +15,7 @@ use crate::date::Date;
 use crate::error::{Error, Result};
 use crate::storage::Storage;
 use crate::task::Task;
+use crate::todo_file::{CR, CRLF, LF};
 
 /// The file in the vault root that holds the log of work sessions.
 pub const LOG_FILE: &str = "pomodoro.txt";
@@ -28,6 +29,12 @@ const MINUTES_SUFFIX: char = 'm';
 const PHASE_PREFIX: &str = "phase:";
 /// The character between the hour and the minute of a time.
 const TIME_SEPARATOR: char = ':';
+/// The character between the parts of a line of the log, and between the
+/// date and the time of a stored timer.
+const PART_SEPARATOR: char = ' ';
+/// The number of parts before the text in a line of the log: the date, the
+/// time, and the length.
+const HEAD_PARTS: usize = 3;
 /// The character between the key and the value of a line of a stored timer.
 const STATE_SEPARATOR: char = '=';
 
@@ -129,7 +136,7 @@ impl LocalTime {
     /// Returns the time as `YYYY-MM-DD HH:MM`.
     fn to_text(self) -> String {
         format!(
-            "{} {:02}{TIME_SEPARATOR}{:02}",
+            "{}{PART_SEPARATOR}{:02}{TIME_SEPARATOR}{:02}",
             self.date, self.hour, self.minute
         )
     }
@@ -186,6 +193,12 @@ impl Timer {
                 return Err(Error::Invalid(
                     "the task of a timer must be a single line".into(),
                 ))
+            }
+            // The log would read this text back as a break.
+            Some(text) if phase == Phase::Work && break_phase(text).is_some() => {
+                return Err(Error::Invalid(format!(
+                    "{text} marks a break in the log, so it cannot be the task of a work session"
+                )))
             }
             Some("") | None => None,
             Some(text) => Some(text.to_string()),
@@ -258,7 +271,7 @@ impl Timer {
             .filter(|seconds| *seconds > 0)
             .ok_or_else(broken)?;
         let started_local = value(KEY_STARTED_LOCAL)
-            .and_then(|value| value.split_once(' '))
+            .and_then(|value| value.split_once(PART_SEPARATOR))
             .and_then(|(date, time)| LocalTime::parse(date, time))
             .ok_or_else(broken)?;
         let task = value(KEY_TASK)
@@ -306,29 +319,33 @@ pub struct Session {
 
 impl Session {
     pub fn to_line(&self) -> String {
-        let head = format!("{} {}{MINUTES_SUFFIX}", self.start.to_text(), self.minutes);
+        let head = format!(
+            "{}{PART_SEPARATOR}{}{MINUTES_SUFFIX}",
+            self.start.to_text(),
+            self.minutes
+        );
         if self.phase.is_break() {
-            format!("{head} {PHASE_PREFIX}{}", self.phase.name())
+            format!("{head}{PART_SEPARATOR}{PHASE_PREFIX}{}", self.phase.name())
         } else if self.task.is_empty() {
             head
         } else {
-            format!("{head} {}", self.task)
+            format!("{head}{PART_SEPARATOR}{}", self.task)
         }
     }
 
     /// Parses a line of the log. Returns `None` for a line in another form.
+    ///
+    /// The reader is lenient where a person can type a line by hand: the
+    /// spaces around the text do not matter, and the length is any number
+    /// that `u32` reads, such as `025`.
     pub fn parse(line: &str) -> Option<Session> {
-        let mut parts = line.trim_end().splitn(4, ' ');
+        let mut parts = line.trim_end().splitn(HEAD_PARTS + 1, PART_SEPARATOR);
         let start = LocalTime::parse(parts.next()?, parts.next()?)?;
         let minutes: u32 = parts.next()?.strip_suffix(MINUTES_SUFFIX)?.parse().ok()?;
         let text = parts.next().unwrap_or("").trim();
         // A text that is the phase tag of a break marks a break. Any other
         // text is the task of a work session.
-        let rest = text
-            .strip_prefix(PHASE_PREFIX)
-            .and_then(Phase::parse)
-            .filter(Phase::is_break);
-        Some(match rest {
+        Some(match break_phase(text) {
             Some(phase) => Session {
                 phase,
                 start,
@@ -345,6 +362,14 @@ impl Session {
     }
 }
 
+/// Returns the break that a text of the log marks, as in
+/// `phase:short-break`. Returns `None` for any other text.
+fn break_phase(text: &str) -> Option<Phase> {
+    text.strip_prefix(PHASE_PREFIX)
+        .and_then(Phase::parse)
+        .filter(Phase::is_break)
+}
+
 /// Reads the sessions of the log, in file order. Skips a line in another
 /// form.
 pub fn read_log<S: Storage + ?Sized>(storage: &S) -> Result<Vec<Session>> {
@@ -353,19 +378,53 @@ pub fn read_log<S: Storage + ?Sized>(storage: &S) -> Result<Vec<Session>> {
 }
 
 /// Adds a session at the end of the log. Keeps every line that the log
-/// already has, including a line in another form.
+/// already has, including a line in another form. The new line gets the
+/// line ending of the first line of the log, so a log with CRLF line
+/// endings keeps them.
 pub fn append_session<S: Storage + ?Sized>(storage: &mut S, session: &Session) -> Result<()> {
     let mut text = storage.read(LOG_FILE)?.unwrap_or_default();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
+    let ending = match text.find(LF) {
+        Some(end) if text[..end].ends_with(CR) => CRLF,
+        _ => LF,
+    };
+    if !text.is_empty() && !text.ends_with(LF) {
+        text.push_str(ending);
     }
     text.push_str(&session.to_line());
-    text.push('\n');
+    text.push_str(ending);
     storage.write(LOG_FILE, &text)
 }
 
+/// The totals of a group of sessions, such as the sessions of one day.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    /// The number of work sessions.
+    pub work: usize,
+    /// The number of breaks.
+    pub breaks: usize,
+    /// The minutes of all the sessions. The breaks count as working time,
+    /// because a break is part of the pomodoro cycle.
+    pub minutes: u32,
+}
+
+/// Adds up a group of sessions. Every front end shows these totals.
+pub fn totals<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Totals {
+    let mut totals = Totals::default();
+    for session in sessions {
+        if session.phase.is_break() {
+            totals.breaks += 1;
+        } else {
+            totals.work += 1;
+        }
+        totals.minutes = totals.minutes.saturating_add(session.minutes);
+    }
+    totals
+}
+
 /// Returns the number of work sessions that started on a date. Breaks do not
-/// count, because this number decides when a long break follows.
+/// count, because this number decides when a long break follows. The count
+/// starts again each day: a session that runs past midnight counts for the
+/// day it started, and a long break does not reset the count.
 pub fn sessions_on(sessions: &[Session], date: Date) -> usize {
     sessions
         .iter()
@@ -680,6 +739,49 @@ mod tests {
         assert!(read_log(&empty).unwrap().is_empty());
         append_session(&mut empty, &session).unwrap();
         assert_eq!(read_log(&empty).unwrap(), vec![session]);
+    }
+
+    #[test]
+    fn a_log_with_crlf_line_endings_keeps_them() {
+        let mut storage =
+            MemoryStorage::with_files(&[(LOG_FILE, "2026-11-26 16:00 25m Old\r\na comment")]);
+        append_session(&mut storage, &work(None).session()).unwrap();
+        assert_eq!(
+            storage.read(LOG_FILE).unwrap().unwrap(),
+            "2026-11-26 16:00 25m Old\r\na comment\r\n2026-11-27 10:30 25m\r\n"
+        );
+    }
+
+    #[test]
+    fn the_totals_count_work_sessions_breaks_and_all_minutes() {
+        let sessions: Vec<Session> = [
+            "2026-11-27 10:30 25m Order the tiles",
+            "2026-11-27 10:55 5m phase:short-break",
+            "2026-11-27 11:00 25m",
+        ]
+        .into_iter()
+        .filter_map(Session::parse)
+        .collect();
+        assert_eq!(
+            totals(&sessions),
+            Totals {
+                work: 2,
+                breaks: 1,
+                minutes: 55,
+            }
+        );
+        assert_eq!(totals(&[]), Totals::default());
+    }
+
+    #[test]
+    fn a_work_session_cannot_have_the_text_of_a_break() {
+        let local = LocalTime {
+            date: Date::new(2026, 11, 27).unwrap(),
+            hour: 10,
+            minute: 30,
+        };
+        assert!(Timer::start(Phase::Work, 25, START, local, Some("phase:short-break")).is_err());
+        assert!(Timer::start(Phase::Work, 25, START, local, Some("phase:work")).is_ok());
     }
 
     #[test]

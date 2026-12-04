@@ -11,11 +11,16 @@
 
 use std::fmt;
 
-use crate::date::Date;
+use crate::date::{Date, DATE_LEN};
 use crate::error::{Error, Result};
 
 /// The text at the start of a completed task.
 const COMPLETION_MARKER: &str = "x ";
+/// The characters around the letter of a priority, as in `(A)`.
+const PRIORITY_OPEN: char = '(';
+const PRIORITY_CLOSE: char = ')';
+/// The characters that end a line. A task never contains them.
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 /// The first character of a project word, as in `+kitchen`.
 pub const PROJECT_PREFIX: char = '+';
 /// The first character of a context word, as in `@phone`.
@@ -122,7 +127,7 @@ impl Task {
     /// Parses text that a person typed. Returns an error if the text
     /// contains a line break, because a task is exactly one line.
     pub fn new(text: &str) -> Result<Task> {
-        if text.contains('\n') || text.contains('\r') {
+        if text.contains(LINE_BREAKS) {
             return Err(Error::NotOneLine);
         }
         Ok(Task::parse(text))
@@ -205,7 +210,7 @@ impl Task {
 
     /// Replaces the body. Returns an error if `body` contains a line break.
     pub fn set_body(&mut self, body: &str) -> Result<()> {
-        if body.contains('\n') || body.contains('\r') {
+        if body.contains(LINE_BREAKS) {
             return Err(Error::NotOneLine);
         }
         self.body.clear();
@@ -334,10 +339,11 @@ impl Task {
         }
     }
 
-    /// Returns the due date. The date comes from the first due key whose tag
-    /// has a valid date. Returns `None` if the task has no such tag.
+    /// Returns the due date. The date comes from the first due key that the
+    /// task has. Returns `None` if the task has no due tag, or if the value
+    /// of that tag is not a valid date, as in `due:soon`.
     pub fn due(&self, keys: &TagKeys) -> Option<Date> {
-        keys.due.iter().find_map(|key| self.date_tag(key))
+        self.value_in(&keys.due).and_then(Date::parse)
     }
 
     pub fn set_due(&mut self, date: Option<Date>, keys: &TagKeys) {
@@ -462,21 +468,33 @@ impl Task {
         self.body.split_whitespace().map(Word::parse)
     }
 
+    /// Sets the value of the first tag with this key, or adds the tag. With
+    /// `None`, removes every tag with this key, as [`Task::remove_word`]
+    /// removes every copy of a word.
     fn write_tag(&mut self, key: &str, value: Option<&str>) {
-        let found = word_spans(&self.body).into_iter().find(|&(start, end)| {
-            match split_tag(&self.body[start..end]) {
-                Some((k, _)) => k == key,
-                None => false,
+        let find = |body: &str| {
+            word_spans(body)
+                .into_iter()
+                .find(|&(start, end)| match split_tag(&body[start..end]) {
+                    Some((k, _)) => k == key,
+                    None => false,
+                })
+        };
+        match value {
+            Some(value) => {
+                let word = format!("{key}{TAG_SEPARATOR}{value}");
+                match find(&self.body) {
+                    Some((start, end)) => self.body.replace_range(start..end, &word),
+                    None => self.append_word(&word),
+                }
             }
-        });
-        match (found, value) {
-            (Some((start, end)), Some(value)) => {
-                self.body
-                    .replace_range(start..end, &format!("{key}{TAG_SEPARATOR}{value}"));
+            None => {
+                // Each removal changes the byte ranges, so find the next tag
+                // again.
+                while let Some((start, end)) = find(&self.body) {
+                    self.remove_span(start, end);
+                }
             }
-            (Some((start, end)), None) => self.remove_span(start, end),
-            (None, Some(value)) => self.append_word(&format!("{key}{TAG_SEPARATOR}{value}")),
-            (None, None) => {}
         }
     }
 
@@ -526,24 +544,23 @@ impl fmt::Display for Task {
 /// Reads `YYYY-MM-DD ` from the start of `text`. Returns the date and the
 /// rest of the text.
 fn take_date(text: &str) -> Option<(Date, &str)> {
-    let date = Date::parse(text.get(0..10)?)?;
-    if text.as_bytes().get(10) != Some(&b' ') {
-        return None;
-    }
-    Some((date, &text[11..]))
+    let date = Date::parse(text.get(..DATE_LEN)?)?;
+    let rest = text[DATE_LEN..].strip_prefix(HEAD_SPACE)?;
+    Some((date, rest))
 }
 
 /// Reads `(A) ` from the start of `text`. Returns the letter and the rest of
 /// the text.
 fn take_priority(text: &str) -> Option<(char, &str)> {
-    let bytes = text.as_bytes();
-    if bytes.len() < 4 || bytes[0] != b'(' || bytes[2] != b')' || bytes[3] != b' ' {
+    let mut chars = text.chars();
+    if chars.next() != Some(PRIORITY_OPEN) {
         return None;
     }
-    if !bytes[1].is_ascii_uppercase() {
+    let letter = chars.next().filter(char::is_ascii_uppercase)?;
+    if chars.next() != Some(PRIORITY_CLOSE) || chars.next() != Some(HEAD_SPACE) {
         return None;
     }
-    Some((char::from(bytes[1]), &text[4..]))
+    Some((letter, chars.as_str()))
 }
 
 fn is_tag_key(key: &str) -> bool {
@@ -692,7 +709,7 @@ const HEAD_SPACE: char = ' ';
 
 /// Returns the text of a priority, such as `(A)`.
 fn priority_text(letter: char) -> String {
-    format!("({letter})")
+    format!("{PRIORITY_OPEN}{letter}{PRIORITY_CLOSE}")
 }
 
 /// Returns the runs of a text: each run is whitespace or a word, with true
@@ -783,6 +800,13 @@ mod tests {
         );
         assert_eq!(Task::parse("Send report 期限:2026-12-03").due(&keys), None);
 
+        // The first key that the task has decides, even when its value is
+        // not a date. A later key does not take its place.
+        let mut unclear = Task::parse("交报告 截止:soon due:2026-12-01");
+        assert_eq!(unclear.due(&keys), None);
+        unclear.set_due(Some(d("2026-12-09")), &keys);
+        assert_eq!(unclear.to_string(), "交报告 截止:2026-12-09 due:2026-12-01");
+
         // Cairn changes the key that the task has, and adds the first key
         // of the list to a task that has none.
         let mut english = Task::parse("Send report due:2026-12-02");
@@ -809,11 +833,15 @@ mod tests {
             priority: Vec::new(),
             ..TagKeys::default()
         };
+        // With no priority key, a completed task does not keep its priority,
+        // and the reopened task has none.
         let mut task = Task::parse("(A) Send report due:2026-12-02");
         assert_eq!(task.due(&keys), None);
         task.set_due(Some(d("2026-12-09")), &keys);
         task.complete(d("2026-11-28"), &keys);
         assert_eq!(task.to_string(), "x 2026-11-28 Send report due:2026-12-02");
+        task.uncomplete(&keys);
+        assert_eq!(task.to_string(), "Send report due:2026-12-02");
         assert_eq!(task.note_id(&TagKeys::default()), None);
         assert_eq!(
             Task::parse("Read note:202611271030").note_id(&TagKeys::default()),
@@ -844,6 +872,10 @@ mod tests {
             "  (A) leading spaces",
             "(A)  two spaces after priority",
             "x 2026-11-28 ",
+            "x 2026-11-28",
+            "x 2026-11-28 2026-02-30 impossible creation date stays in the body",
+            "2026-02-30 impossible creation date",
+            "(É) not an ASCII letter",
             "x (A) 2026-11-27 priority after x stays in the body",
             "Übung macht den Meister +größe @büro",
             "tab\tseparated\twords\t",
@@ -985,6 +1017,18 @@ mod tests {
         let mut empty = Task::parse("");
         empty.set_due(Some(d("2026-12-01")), &keys());
         assert_eq!(empty.to_string(), "due:2026-12-01");
+
+        // Removing a tag removes every copy of it.
+        let mut twice = Task::parse("Pay due:2026-12-01 rent due:2026-12-02 @home");
+        twice.set_due(None, &keys());
+        assert_eq!(twice.to_string(), "Pay rent @home");
+    }
+
+    #[test]
+    fn reopening_removes_every_priority_tag() {
+        let mut task = Task::parse("x 2026-11-28 foo pri:A pri:B");
+        task.uncomplete(&keys());
+        assert_eq!(task.to_string(), "(A) foo");
     }
 
     #[test]

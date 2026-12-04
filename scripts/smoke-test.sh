@@ -196,6 +196,30 @@ fi
 steps=$((steps + 1))
 echo "ok  a new task does not go to the archive"
 
+# `--top` puts a task on the first line. The task goes away again, so the
+# line numbers below stay as they are.
+"$cairn" task add -l todo --top Top task >/dev/null
+has "add --top puts the task on the first line" "$(line_of "$vault/todo.txt" 1)" "Top task"
+"$cairn" task move todo:1 inbox --top >/dev/null
+has "move --top puts the task on the first line" "$(line_of "$vault/inbox.txt" 1)" "Top task"
+"$cairn" task rm inbox:1 >/dev/null
+lacks "rm removes the task" "$(cat "$vault/inbox.txt" "$vault/todo.txt")" "Top task"
+
+echo
+echo "== another vault =="
+# `--vault` and CAIRN_VAULT choose a vault other than the one in the config
+# file.
+other="$work/other"
+mkdir -p "$other/notes" "$other/journal"
+touch "$other/inbox.txt" "$other/todo.txt" "$other/done.txt"
+"$cairn" --vault "$other" task add Other vault task >/dev/null
+has "--vault writes to the other vault" "$(cat "$other/inbox.txt")" "Other vault task"
+lacks "--vault leaves the config vault alone" "$(cat "$vault/inbox.txt")" "Other vault task"
+out="$(CAIRN_VAULT="$other" "$cairn" task list)"
+has "CAIRN_VAULT reads the other vault" "$out" "Other vault task"
+out="$("$cairn" task list)"
+lacks "without them, the config file chooses the vault" "$out" "Other vault task"
+
 echo
 echo "== edit and next =="
 # `task edit` runs the editor with the line number and the path. `echo` as
@@ -328,6 +352,9 @@ out="$("$cairn" note list no-such-word)"
 lines "note list with words leaves out the other notes" "$out" 0
 out="$("$cairn" note show "sync design")"
 has "note show finds a note by its title" "$out" "title: Sync design"
+# `echo` as the editor prints the file that the editor gets.
+out="$(EDITOR=echo "$cairn" note edit "sync design")"
+has "note edit passes the note to the editor" "$out" "-sync-design.md"
 printf 'See [[Sync design]] and [[missing note]].\n' >"$vault/notes/other.md"
 out="$("$cairn" note related "Sync design")"
 has "note related shows the linking note" "$out" "Linked from: 1"
@@ -388,8 +415,18 @@ has "stop reports a session that stopped early" "$out" "The log does not get a s
 out="$("$cairn" pomo break --long)"
 has "break --long starts a long break" "$out" "long-break 15:00"
 "$cairn" pomo stop >/dev/null
+out="$("$cairn" pomo start --minutes 1)"
+has "start --minutes sets the length" "$out" "work 01:00"
+"$cairn" pomo stop >/dev/null
 out="$("$cairn" pomo log)"
 has "log counts the sessions" "$out" "work sessions: 0, breaks: 0, minutes: 0"
+out="$("$cairn" pomo log --days 7)"
+has "log --days counts the sessions of more days" "$out" "work sessions: 0, breaks: 0, minutes: 0"
+if "$cairn" pomo wait >/dev/null 2>&1; then
+    fail "wait must fail when no timer runs" ""
+fi
+steps=$((steps + 1))
+echo "ok  wait fails when no timer runs"
 
 echo
 echo "== skill =="

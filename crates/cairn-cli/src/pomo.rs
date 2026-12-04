@@ -328,14 +328,11 @@ fn log(ctx: &mut Ctx<'_>, days: u32) -> CliResult<()> {
     for session in &sessions {
         writeln!(ctx.out, "{}", session.to_line())?;
     }
-    // The total counts the breaks as working time, because a break is part
-    // of the pomodoro cycle.
-    let minutes: u32 = sessions.iter().map(|session| session.minutes).sum();
-    let breaks = sessions
-        .iter()
-        .filter(|session| session.phase.is_break())
-        .count();
-    let work = sessions.len() - breaks;
+    let pomodoro::Totals {
+        work,
+        breaks,
+        minutes,
+    } = pomodoro::totals(&sessions);
     writeln!(
         ctx.out,
         "work sessions: {work}, breaks: {breaks}, minutes: {minutes}"

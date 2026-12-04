@@ -1537,3 +1537,21 @@ fn creates_a_template_through_the_new_template_prompt() {
         Some("---\nid: \"{{id}}\"\ntitle: {{yaml title}}\n---\n\n# {{title}}\n")
     );
 }
+
+#[test]
+fn the_new_template_prompt_opens_a_template_that_exists() {
+    let mut storage = MemoryStorage::with_files(&[("notes/templates/meeting.md", "# {{title}}\n")]);
+    let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+    app.ask(Prompt::NewTemplate);
+    *app.input_mut().unwrap() = Input::new("meeting".to_string());
+    let path = app.submit_at(&mut storage, 10, 30).unwrap();
+    assert_eq!(path.as_deref(), Some("notes/templates/meeting.md"));
+    assert_eq!(app.message, "opened notes/templates/meeting.md");
+    assert_eq!(
+        storage
+            .read("notes/templates/meeting.md")
+            .unwrap()
+            .as_deref(),
+        Some("# {{title}}\n")
+    );
+}

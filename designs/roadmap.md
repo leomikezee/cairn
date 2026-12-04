@@ -39,8 +39,13 @@ The `cairn` command is the crate `cairn-cli`, and it uses the `clap` crate.
 The commands are in three groups:
 
 - `cairn task` has every task command.
-- `cairn note` has every note command.
+- `cairn note` has every note command, and `cairn note template` has the
+  template commands.
 - `cairn pomo` has every pomodoro command. Phase 3 added it.
+
+Three commands are outside the groups: `cairn init` creates a vault,
+`cairn skill` prints the skill for an LLM, and `cairn tui` opens the
+full-screen interface.
 
 `scripts/bench-index.sh` measured the commands on a large vault. Cairn does
 not need the index cache yet.
@@ -56,8 +61,9 @@ exist:
 
 - The tabs, the list, the details pane, and the bottom rows with the
   timer.
-- The keys to move the selection and to add, complete, edit, tag, delete,
-  and move a task.
+- The keys to move the selection and to add, complete, edit, delete, and
+  move a task. The edit key changes every word of a task, including its
+  tags.
 - The input line and the filter.
 - The keys to start and stop the timer.
 - The mouse for tabs, rows, days, and the wheel.
