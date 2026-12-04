@@ -156,14 +156,6 @@ pub enum TaskCommand {
     },
     /// Show what a weekly review needs
     Review,
-    /// Add the tasks of a todo.txt file to a list
-    Import {
-        /// The todo.txt file
-        file: PathBuf,
-        /// The list: inbox or todo
-        #[arg(short, long, default_value = INBOX_NAME, value_name = "LIST", value_parser = parse_open_list)]
-        list: ListKind,
-    },
     /// Show the projects, with the number of open tasks and of next actions
     /// in each one
     Projects,
@@ -240,11 +232,6 @@ pub enum NoteCommand {
     /// Manage note templates in notes/templates/
     #[command(subcommand)]
     Template(TemplateCommand),
-    /// Copy the Markdown files of a folder into notes/
-    Import {
-        /// The folder that contains the Markdown files
-        dir: PathBuf,
-    },
 }
 
 #[derive(Debug, Subcommand)]

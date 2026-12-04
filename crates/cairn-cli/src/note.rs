@@ -4,12 +4,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cairn_core::note::{
-    create_template, list_templates, read_template, remove_template, NOTES_DIR, NOTE_EXTENSION,
-};
-use cairn_core::storage::{join, walk, SEPARATOR, VAULT_ROOT};
+use cairn_core::note::{create_template, list_templates, read_template, remove_template};
+use cairn_core::storage::SEPARATOR;
 use cairn_core::task::PROJECT_PREFIX;
-use cairn_core::{DirStorage, Link, NewNote, Note, NoteIndex, Related, Storage, Vault};
+use cairn_core::{Link, NewNote, Note, NoteIndex, Related, Vault};
 
 use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
@@ -94,33 +92,6 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             }
         }
         NoteCommand::Template(command) => run_template(command, ctx)?,
-        NoteCommand::Import { dir } => {
-            if !dir.is_dir() {
-                return fail(format!("{} is not a folder", dir.display()));
-            }
-            let source = DirStorage::new(&dir);
-            let mut copied = 0;
-            let mut skipped = 0;
-            for path in walk(&source, VAULT_ROOT)? {
-                if !path.ends_with(NOTE_EXTENSION) {
-                    continue;
-                }
-                let target = join(NOTES_DIR, &path);
-                // Never replace a note that is already in the vault.
-                if ctx.storage.exists(&target)? {
-                    skipped += 1;
-                    continue;
-                }
-                if let Some(text) = source.read(&path)? {
-                    ctx.storage.write(&target, &text)?;
-                    copied += 1;
-                }
-            }
-            writeln!(
-                ctx.out,
-                "imported {copied} notes, skipped {skipped} that already exist"
-            )?;
-        }
     }
     Ok(())
 }
@@ -482,38 +453,6 @@ mod tests {
             "Links to: 0\nLinked from: 0\nProjects: 0\nTasks: 0\n"
         );
         assert!(cairn(dir, &["note", "related", "nothing"]).is_err());
-    }
-
-    #[test]
-    fn imports_markdown_files_and_keeps_existing_notes() {
-        let vault = tempfile::tempdir().unwrap();
-        let dir = vault.path();
-        std::fs::create_dir_all(dir.join("notes")).unwrap();
-        std::fs::write(dir.join("notes/keep.md"), "mine\n").unwrap();
-
-        let source = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(source.path().join("deep")).unwrap();
-        std::fs::write(source.path().join("keep.md"), "theirs\n").unwrap();
-        std::fs::write(source.path().join("new.md"), "new\n").unwrap();
-        std::fs::write(source.path().join("deep/nested.md"), "nested\n").unwrap();
-        std::fs::write(source.path().join("image.png"), "png").unwrap();
-
-        let import = ["note", "import", source.path().to_str().unwrap()];
-        assert_eq!(
-            cairn(dir, &import).unwrap(),
-            "imported 2 notes, skipped 1 that already exist\n"
-        );
-        // The copies have the same paths and the same text as the sources.
-        assert_eq!(file(dir, "notes/keep.md"), "mine\n");
-        assert_eq!(file(dir, "notes/new.md"), "new\n");
-        assert_eq!(file(dir, "notes/deep/nested.md"), "nested\n");
-        assert_eq!(file(dir, "notes/image.png"), "");
-
-        // A second import adds nothing.
-        assert_eq!(
-            cairn(dir, &import).unwrap(),
-            "imported 0 notes, skipped 3 that already exist\n"
-        );
     }
 
     #[test]

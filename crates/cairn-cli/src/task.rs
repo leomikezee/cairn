@@ -1,6 +1,6 @@
 //! The `cairn task` commands.
 
-use cairn_core::{Entry, Error, Filter, ListKind, Position, Section, Show, Task, TodoFile, Vault};
+use cairn_core::{Entry, Error, Filter, ListKind, Position, Section, Show, Task, Vault};
 
 use crate::app::{fail, join_words, print_entries, task_ref, CliResult, Ctx};
 use crate::cli::TaskCommand;
@@ -93,17 +93,6 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             }
         }
         TaskCommand::Review => review(&vault, ctx)?,
-        TaskCommand::Import { file, list } => {
-            let text = std::fs::read_to_string(&file)?;
-            let mut count = 0;
-            for task in TodoFile::parse(&text).tasks() {
-                if !task.is_blank() {
-                    vault.add(&list, &task.to_string(), None, Position::Bottom)?;
-                    count += 1;
-                }
-            }
-            report.push(format!("imported {count} tasks into {list}"));
-        }
         TaskCommand::Projects => {
             for summary in vault.project_summaries(ctx.today) {
                 writeln!(ctx.out, "{summary}")?;
@@ -419,30 +408,9 @@ mod tests {
     }
 
     #[test]
-    fn imports_a_todo_file() {
-        let vault = tempfile::tempdir().unwrap();
-        let dir = vault.path();
-        let source = tempfile::tempdir().unwrap();
-        let path = source.path().join("old.txt");
-        std::fs::write(&path, "(A) 2025-01-01 Old task\n\nx 2025-02-02 Old done\n").unwrap();
-        assert_eq!(
-            cairn(dir, &["task", "import", path.to_str().unwrap()]).unwrap(),
-            "imported 2 tasks into inbox\n"
-        );
-        assert_eq!(
-            file(dir, "inbox.txt"),
-            "(A) 2025-01-01 Old task\nx 2025-02-02 Old done\n"
-        );
-    }
-
-    #[test]
     fn a_new_task_does_not_go_to_the_archive() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        let source = tempfile::tempdir().unwrap();
-        let path = source.path().join("old.txt");
-        std::fs::write(&path, "Old task\n").unwrap();
-        let path = path.to_str().unwrap();
 
         // The grammar refuses the list, so its error has the reason after
         // the name of the option.
@@ -455,11 +423,9 @@ mod tests {
             ),
             "{message}"
         );
-        assert!(cairn(dir, &["task", "import", path, "-l", "done"]).is_err());
         assert!(!dir.join("done.txt").exists());
-        // The todo list still takes both.
+        // The todo list still takes the task.
         cairn(dir, &["task", "add", "-l", "todo", "Buy milk"]).unwrap();
-        cairn(dir, &["task", "import", path, "-l", "todo"]).unwrap();
-        assert_eq!(file(dir, "todo.txt"), "2026-11-27 Buy milk\nOld task\n");
+        assert_eq!(file(dir, "todo.txt"), "2026-11-27 Buy milk\n");
     }
 }

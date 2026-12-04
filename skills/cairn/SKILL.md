@@ -179,7 +179,6 @@ the start of each line.
 | `cairn task archive` | Moves the tasks that were completed by hand in `inbox.txt` and `todo.txt` to `done.txt` |
 | `cairn task agenda [--days N]` | Shows tasks that are due within `N` days, and overdue tasks |
 | `cairn task review` | Shows the counts for a weekly review |
-| `cairn task import FILE [-l LIST]` | Adds the tasks of a todo.txt file. `LIST` is `inbox` or `todo`. |
 | `cairn task projects` | Shows each project with its open tasks and its next actions |
 
 `QUERY` words narrow the result: `@home` for a context, `+kitchen` for a
@@ -237,7 +236,6 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | `cairn note template new --no-edit NAME` | Creates a Handlebars template in `notes/templates/` and prints its path. Always pass `--no-edit`. |
 | `cairn note template show NAME` | Prints a template from `notes/templates/` |
 | `cairn note template rm NAME` | Deletes a template from `notes/templates/` |
-| `cairn note import DIR` | Copies the Markdown files of a folder into `notes/`, unchanged |
 
 Do not run `cairn note open`. It starts an editor and waits for it.
 
@@ -266,9 +264,10 @@ A line of `pomodoro.txt` is the start, the length, and the task:
 count as working time in a total. Read the file to answer questions about
 past work. Do not edit it.
 
-## Convert imported notes
+## Convert notes from another tool
 
-`cairn note import` only copies files. If a copied note has no id,
+A user can copy Markdown files from another tool into `notes/`. The copies
+keep their file names. If a copied note has no id,
 `cairn note list` shows its file name in the id column. Convert the notes
 only when the user asks. Do one note at a time.
 

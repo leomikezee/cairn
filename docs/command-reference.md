@@ -249,8 +249,11 @@ writes nothing and reports the name of the file. Run the command again.
 | `archive` | Moves the completed tasks of `inbox.txt` and `todo.txt` to the end of `done.txt`. These are tasks that you or another program completed on their lines. |
 | `agenda [--days N]` | Shows the open tasks that are due within `N` days, with the earliest first. The default is 7. Marks each overdue task. Leaves out the tasks that the `[agenda]` table hides. |
 | `review` | Shows the groups that a weekly review needs, each with its count and its tasks, in the order of a GTD review. First to get clear: the open tasks of the inbox, and the completed tasks that are not archived yet (`cairn task archive` moves them). Then to get current: the overdue tasks, the tasks due in the next 7 days (today and the 6 days after it), the open tasks that each context and each tag of the `[next]` table hides, and the projects with no next action. Last, to look back: the tasks completed in the last 7 days (today and the 6 days before it), the latest first, also from `done.txt`. |
-| `import FILE [-l LIST]` | Adds the tasks of a todo.txt file to a list. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
 | `projects` | Shows each project with its number of open tasks and its number of next actions. |
+
+To bring tasks from another todo.txt file, add its lines to the end of a
+list, for example with `cat old-todo.txt >> vault/inbox.txt`. Cairn reads
+any todo.txt line.
 
 ### Projects
 
@@ -317,12 +320,12 @@ note.
 | `template show NAME` | Prints a template from `notes/templates/`. |
 | `template open NAME` | Opens a template in `notes/templates/` in the editor. |
 | `template rm NAME` | Deletes a template from `notes/templates/`. |
-| `import DIR` | Copies the Markdown files of a folder into `notes/`, with the same paths and the same text. Does not replace a file that exists. |
 
-`import` does not change the notes. A copied note keeps its file name, and
-its id is the file name unless the note already has an id. To give ids to
-imported notes, use the [Cairn skill](../skills/cairn/SKILL.md) with an LLM,
-or edit the notes by hand.
+To bring notes from another tool, copy their Markdown files into `notes/`,
+for example with `cp -rn old-notes/. vault/notes/`. A copied note keeps its
+file name, and its id is the file name unless the note already has an id.
+To give ids to these notes, use the [Cairn skill](../skills/cairn/SKILL.md)
+with an LLM, or edit the notes by hand.
 
 The editor is the value of `$VISUAL`. If `$VISUAL` is not set, the editor
 is the value of `$EDITOR`.
