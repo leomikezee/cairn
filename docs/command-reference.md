@@ -308,11 +308,9 @@ note.
 |---|---|
 | `new [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
 | `journal [DATE] [--no-edit]` | Opens the journal note of a day, `journal/YYYY-MM-DD.md`, in the editor. Creates the note first if the day has none, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
-| `list [-t TAG]` | Shows the id and the title of each note. A journal note with the date as its title shows the first line of its text in place of the title. |
-| `find WORD...` | Shows the notes that contain every word in the title or in the text. |
+| `list [-t TAG] [WORD...]` | Shows the id and the title of each note. With words, shows only the notes that contain every word in the title or in the text. Case does not matter. With a tag, shows only the notes that have the tag. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `show NOTE` | Prints the note. |
 | `open NOTE` | Opens the note in the editor. |
-| `backlinks NOTE` | Shows the notes that link to the note. |
 | `related NOTE` | Shows what belongs to the note in four groups: the notes that it links to, the notes that link to it, its projects, and the open tasks that refer to it with a `note:` tag. Each group starts with its name and its count. |
 | `check` | Shows each wikilink that matches no note. |
 | `template list` | Lists the Markdown note templates in `notes/templates/`. |

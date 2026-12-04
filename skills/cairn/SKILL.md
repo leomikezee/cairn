@@ -226,10 +226,8 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 |---|---|
 | `cairn note new [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note journal [DATE] --no-edit` | Creates the journal note of a day, `journal/YYYY-MM-DD.md`, if the day has none, and prints its path. The default day is today. Always pass `--no-edit`, then write the body into the file. |
-| `cairn note list [-t TAG]` | Shows the id and the title of each note |
-| `cairn note find WORD...` | Shows the notes that contain every word |
+| `cairn note list [-t TAG] [WORD...]` | Shows the id and the title of each note. Words and a tag narrow the list to the notes that contain every word and have the tag. |
 | `cairn note show NOTE` | Prints a note |
-| `cairn note backlinks NOTE` | Shows the notes that link to a note |
 | `cairn note related NOTE` | Shows the links of a note, the notes that link to it, its projects, and the open tasks that refer to it |
 | `cairn note check` | Shows the wikilinks that match no note |
 | `cairn note template list` | Lists the Handlebars templates in `notes/templates/` |

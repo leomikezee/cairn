@@ -185,15 +185,12 @@ pub enum NoteCommand {
         #[arg(required = true)]
         title: Vec<String>,
     },
-    /// Show all notes
+    /// Show the notes. Narrow the result with words and a tag.
     List {
         /// Show only the notes that have this tag
         #[arg(short, long, value_name = "TAG")]
         tag: Option<String>,
-    },
-    /// Show the notes that contain every word
-    Find {
-        #[arg(required = true)]
+        /// Words that the title or the text of each note contains
         query: Vec<String>,
     },
     /// Print a note
@@ -203,11 +200,6 @@ pub enum NoteCommand {
     },
     /// Open a note in the editor of $VISUAL or $EDITOR
     Open {
-        /// The id, the file name, the title, or an alias of the note
-        note: String,
-    },
-    /// Show the notes that link to a note
-    Backlinks {
         /// The id, the file name, the title, or an alias of the note
         note: String,
     },

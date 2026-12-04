@@ -49,15 +49,17 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 open_in_editor(ctx, &note.path)?;
             }
         }
-        NoteCommand::List { tag } => {
-            let notes: Vec<&Note> = match &tag {
-                Some(tag) => index.tagged(tag),
-                None => index.notes().iter().collect(),
+        NoteCommand::List { tag, query } => {
+            let mut notes: Vec<&Note> = if query.is_empty() {
+                index.notes().iter().collect()
+            } else {
+                index.search(&join_words(&query))
             };
+            if let Some(tag) = &tag {
+                let tagged = index.tagged(tag);
+                notes.retain(|note| tagged.iter().any(|other| other.path == note.path));
+            }
             print_notes(ctx, &notes)?;
-        }
-        NoteCommand::Find { query } => {
-            print_notes(ctx, &index.search(&join_words(&query)))?;
         }
         NoteCommand::Show { note } => {
             let note = find(&index, &note)?;
@@ -66,10 +68,6 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         NoteCommand::Open { note } => {
             let path = find(&index, &note)?.path.clone();
             open_in_editor(ctx, &path)?;
-        }
-        NoteCommand::Backlinks { note } => {
-            let note = find(&index, &note)?;
-            print_notes(ctx, &index.backlinks(note))?;
         }
         NoteCommand::Journal { date, no_edit } => {
             let day = date.unwrap_or(ctx.today);
@@ -327,9 +325,19 @@ mod tests {
             cairn(dir, &["note", "list", "--tag", "sync"]).unwrap(),
             "202611271030  Sync design\n"
         );
+        // Words narrow the list to the notes that contain every word, and a
+        // tag narrows it further.
         assert_eq!(
-            cairn(dir, &["note", "find", "merge"]).unwrap(),
+            cairn(dir, &["note", "list", "merge"]).unwrap(),
             "202611271031  Merge\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "list", "design", "--tag", "sync"]).unwrap(),
+            "202611271030  Sync design\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "list", "merge", "--tag", "sync"]).unwrap(),
+            ""
         );
         let shown = cairn(dir, &["note", "show", "sync design"]).unwrap();
         assert_eq!(shown, file(dir, "notes/202611271030-sync-design.md"));
@@ -348,8 +356,8 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("notes/b.md"), "# Beta\n").unwrap();
         assert_eq!(
-            cairn(dir, &["note", "backlinks", "Beta"]).unwrap(),
-            "a  Alpha\n"
+            cairn(dir, &["note", "related", "Beta"]).unwrap(),
+            "Links to: 0\nLinked from: 1\n  a  Alpha\nProjects: 0\nTasks: 0\n"
         );
         assert_eq!(
             cairn(dir, &["note", "check"]).unwrap(),

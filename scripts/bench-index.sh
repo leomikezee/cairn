@@ -200,9 +200,9 @@ echo
 echo "Notes. These commands read and parse every note."
 measure "cairn note list" "$cairn" note list
 measure "cairn note list --tag sync" "$cairn" note list --tag sync
-measure "cairn note find merge conflict" "$cairn" note find merge conflict
+measure "cairn note list merge conflict" "$cairn" note list merge conflict
 measure "cairn note show <id>" "$cairn" note show "$some_id"
-measure "cairn note backlinks <id>" "$cairn" note backlinks "$some_id"
+measure "cairn note related <id>" "$cairn" note related "$some_id"
 measure "cairn note check" "$cairn" note check
 echo
 echo "A command feels instant below about 100 ms. If the note commands are"
