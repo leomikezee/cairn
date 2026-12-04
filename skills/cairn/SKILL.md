@@ -11,10 +11,16 @@ Read the files directly when a command does not show what you need.
 
 ## Rules
 
-- Use `cairn` commands to add, complete, move, and edit tasks. The commands
-  keep the format valid.
-- If you edit a todo file by hand, change only the lines that the user
-  asked about. Do not re-sort, reformat, or remove blank lines.
+- Use `cairn` commands to add, complete, reopen, move, and delete tasks.
+  The commands keep the format valid. Completing a repeating task with
+  `cairn task done` also adds its next task, and typing `x` by hand does
+  not.
+- To change the words of a task, such as a project, a context, a due date,
+  or the text, edit its line in the todo file directly. `cairn task edit`
+  opens the user's editor, so do not run it yourself.
+- When you edit a todo file, change only the lines that the user asked
+  about. Do not re-sort, reformat, or remove blank lines, and keep the line
+  endings of the file.
 - The order of lines in a todo file belongs to the user. Do not change the
   order unless the user asks.
 - One task is one line.
@@ -117,13 +123,17 @@ With the default config, use these words:
 | `@someday` | The user has not committed to the task |
 | `t:YYYY-MM-DD` | The user wants to defer the task. The task is not a next action before this date. |
 
+To hide a task, add the word at the end of its line in the todo file. To
+show it again, remove the word. For example, line 3 of `todo.txt` changes
+like this:
+
+```
+Order the tiles +kitchen                              # before
+Order the tiles +kitchen @waiting                     # hidden from next
+Order the tiles +kitchen due:2026-12-05 t:2026-12-01  # due, and deferred
+```
+
 ```sh
-cairn task add -l todo Order the tiles +kitchen
-cairn task tag todo:3 @waiting         # hide the task from next
-cairn task untag todo:3 @waiting       # show the task in next again
-cairn task tag todo:3 +kitchen due:2026-12-05
-cairn task tag todo:4 t:2026-12-15     # defer the task
-cairn task untag todo:4 t              # remove the defer date
 cairn task list @waiting
 cairn task list +kitchen
 ```
@@ -165,10 +175,7 @@ the start of each line.
 | `cairn task done TASK...` | Completes tasks. A repeating task gets its next task. |
 | `cairn task reopen TASK` | Reopens a completed task |
 | `cairn task move TASK LIST [--top]` | Moves a task to another list |
-| `cairn task tag TASK WORD...` | Adds words to a task: `+project`, `@context`, or `key:value`. A tag that the task has gets the new value. |
-| `cairn task untag TASK WORD...` | Removes words from a task: `+project`, `@context`, or a tag key such as `due` |
-| `cairn task reorder TASK LINE` | Moves a task to another line of its list |
-| `cairn task edit TASK TEXT...` | Replaces the whole line |
+| `cairn task edit TASK` | Opens the file of the list in the user's editor, at the line of the task. For the user to run. |
 | `cairn task rm TASK` | Deletes a task |
 | `cairn task archive` | Moves completed tasks to `done.txt` |
 | `cairn task agenda [--days N]` | Shows tasks that are due within `N` days, and overdue tasks |
@@ -179,17 +186,14 @@ the start of each line.
 `QUERY` words narrow the result: `@home` for a context, `+kitchen` for a
 project, and any other word for text in the task.
 
-`cairn task inbox` asks questions on the terminal. Do not run it yourself.
 To process the inbox for the user, run `cairn task list -l inbox`. Then,
 for each capture, start with the last line so that the earlier line numbers
 stay valid:
 
-1. If the capture needs a project, a context, or a due date, run
-   `cairn task tag inbox:N` with the words, for example
-   `cairn task tag inbox:2 +kitchen @waiting`.
-2. If the text of the capture needs a change, run `cairn task edit` with
-   the full new text.
-3. Run `cairn task move inbox:N todo`, or `cairn task rm inbox:N` if the
+1. If the capture needs a project, a context, a due date, or other text,
+   edit its line in `inbox.txt`, for example by adding `+kitchen @waiting`
+   at the end.
+2. Run `cairn task move inbox:N todo`, or `cairn task rm inbox:N` if the
    user does not want the capture.
 
 ## Notes

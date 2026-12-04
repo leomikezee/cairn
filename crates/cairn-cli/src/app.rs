@@ -1,7 +1,7 @@
 //! The parts that the commands and the full-screen interface share: the
 //! context of one run, the error type, and the names of lists and tasks.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,7 +13,7 @@ use crate::cli::Command;
 use crate::tui::theme::Theme;
 
 /// Everything that a command needs from outside `cairn-core`. Tests supply
-/// a fixed date, a buffer for the output, and a string for the input.
+/// a fixed date and a buffer for the output.
 pub struct Ctx<'a> {
     pub storage: DirStorage,
     pub today: Date,
@@ -21,6 +21,9 @@ pub struct Ctx<'a> {
     pub minute: u32,
     /// The editor command, from `$VISUAL` or `$EDITOR`.
     pub editor: Option<String>,
+    /// The arguments that open a file at a line in the editor, from the
+    /// `[editor]` table of the config file.
+    pub line_arg: String,
     /// The path of the config file (`config.toml`). `None` if the platform
     /// has no config directory.
     pub config_path: Option<PathBuf>,
@@ -55,7 +58,6 @@ pub struct Ctx<'a> {
     /// interface, from the `[tui]` table of the config file.
     pub preview_command: Option<String>,
     pub out: &'a mut dyn Write,
-    pub input: &'a mut dyn BufRead,
 }
 
 /// One reading of the system clock, in the local time zone.
@@ -216,16 +218,6 @@ pub fn print_entries(out: &mut dyn Write, entries: &[Entry<'_>]) -> CliResult<()
     Ok(())
 }
 
-/// Reads one line of input. Returns `None` at the end of the input.
-pub fn read_answer(input: &mut dyn BufRead) -> CliResult<Option<String>> {
-    let mut line = String::new();
-    if input.read_line(&mut line)? == 0 {
-        Ok(None)
-    } else {
-        Ok(Some(line.trim().to_string()))
-    }
-}
-
 #[cfg(test)]
 pub mod testing {
     use std::path::Path;
@@ -244,28 +236,29 @@ pub mod testing {
 
     /// Runs one `cairn` command in the vault `dir` on 2026-11-27 at 10:30,
     /// with no editor. Returns the output.
-    pub fn cairn(dir: &Path, args: &[&str], input: &str) -> CliResult<String> {
-        cairn_at(dir, args, input, NOW)
+    pub fn cairn(dir: &Path, args: &[&str]) -> CliResult<String> {
+        cairn_at(dir, args, NOW)
     }
 
     /// Runs one `cairn` command as [`cairn`] does, at the time `now` in
     /// seconds. The date and the time of day stay 2026-11-27 at 10:30.
-    pub fn cairn_at(dir: &Path, args: &[&str], input: &str, now: i64) -> CliResult<String> {
+    pub fn cairn_at(dir: &Path, args: &[&str], now: i64) -> CliResult<String> {
         let mut argv = vec!["cairn"];
         argv.extend_from_slice(args);
         let cli =
             Cli::try_parse_from(argv).map_err(|error| CliError::Message(error.to_string()))?;
         let mut out = Vec::new();
-        let mut input = input.as_bytes();
+        let config = crate::config::Config::default();
         let mut ctx = Ctx {
             storage: DirStorage::new(dir),
             today: Date::new(2026, 11, 27).unwrap(),
             hour: 10,
             minute: 30,
             editor: None,
+            line_arg: config.line_arg(),
             config_path: None,
             no_color: false,
-            rules: crate::config::Config::default().rules(),
+            rules: config.rules(),
             now,
             state_dir: dir.join(STATE_DIR),
             lengths: Lengths::default(),
@@ -275,7 +268,6 @@ pub mod testing {
             theme: Theme::default(),
             preview_command: None,
             out: &mut out,
-            input: &mut input,
         };
         run(cli.command, &mut ctx)?;
         Ok(String::from_utf8(out).unwrap())
@@ -313,19 +305,16 @@ mod tests {
             vec!["task", "done", "todo"],
             vec!["task", "done", "todo:0"],
             vec!["task", "rm", "kitchen:1"],
-            vec!["task", "reorder", "todo:1", "0"],
+            vec!["task", "edit", "todo:0"],
             vec!["pomo", "start", "todo:x"],
         ] {
-            assert!(
-                testing::cairn(dir, &arguments, "").is_err(),
-                "{arguments:?}"
-            );
+            assert!(testing::cairn(dir, &arguments).is_err(), "{arguments:?}");
         }
         assert_eq!(testing::file(dir, "todo.txt"), "one\ntwo\n");
         // The same commands work with a list and a task that exist.
         assert_eq!(
-            testing::cairn(dir, &["task", "reorder", "todo:1", "2"], "").unwrap(),
-            "todo:2  one\n"
+            testing::cairn(dir, &["task", "list", "-l", "todo"]).unwrap(),
+            "todo:1  one\ntodo:2  two\n"
         );
     }
 
@@ -363,7 +352,7 @@ mod tests {
     #[test]
     fn prints_the_skill() {
         let vault = tempfile::tempdir().unwrap();
-        let output = testing::cairn(vault.path(), &["skill"], "").unwrap();
+        let output = testing::cairn(vault.path(), &["skill"]).unwrap();
         assert!(output.starts_with("---\nname: cairn\n"), "{output}");
         assert!(output.contains("cairn task add"), "{output}");
         assert!(output.contains("cairn note new"), "{output}");

@@ -46,6 +46,9 @@ long_break = 15
 long_break_every = 4
 on_finish = ""
 
+[editor]
+line_arg = "+{line}"
+
 [next]
 hide_contexts = ["waiting", "someday"]
 hide_tags = ["t"]
@@ -161,6 +164,28 @@ For example, this setting shows a desktop notification on Linux:
 on_finish = "notify-send Cairn"
 ```
 
+## Editor settings
+
+Cairn opens a file in the editor of `$VISUAL`, or of `$EDITOR` if
+`$VISUAL` is not set. The `[editor]` table says how `cairn task edit`
+gives the editor the line of the task.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `line_arg` | The arguments that open a file at a line. `{line}` is the line number and `{file}` is the path of the file. Without `{file}`, the path follows the arguments. An empty text opens the file at its start. | `+{line}` |
+
+The default works with vi, vim, neovim, nano, emacs, micro, and kakoune.
+Other editors need another value:
+
+| Editor | `line_arg` |
+|---|---|
+| Helix | `"{file}:{line}"` |
+| VS Code, with `EDITOR="code --wait"` | `"-g {file}:{line}"` |
+| Sublime Text, with `EDITOR="subl --wait"` | `"{file}:{line}"` |
+
+A placeholder that Cairn does not know, such as `{row}`, is an error of the
+config file.
+
 ## Commands without a group
 
 | Command | Effect |
@@ -210,7 +235,6 @@ the tasks again before you use an old reference.
 Before a command writes a todo file, the command reads the file again. If
 another program changed the file after the command read it, the command
 writes nothing and reports the name of the file. Run the command again.
-`cairn task inbox` keeps the answers that it saved before the change.
 
 ## `cairn task`
 
@@ -219,14 +243,10 @@ writes nothing and reports the name of the file. Run the command again.
 | `add [-l LIST] [--top] TEXT...` | Adds a task with the current date as its creation date. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
 | `list [-l LIST]... [--all \| --done] [QUERY...]` | Shows the open tasks. `--all` adds the completed tasks, and `--done` shows only the completed tasks. Leaves out the tasks that the `[list]` table hides. The tasks of the `done` list are completed, so `-l done` needs `--done` or `--all`. |
 | `next [QUERY...]` | Shows the next actions. The next actions are the open tasks in the todo list that the `[next]` table does not hide. |
-| `inbox` | Shows each capture in the inbox and asks for its destination. |
 | `done TASK...` | Completes the tasks. For a repeating task, adds the next task on the following line. |
 | `reopen TASK` | Reopens a completed task. |
 | `move TASK LIST [--top]` | Moves the task to another list. |
-| `tag TASK WORD...` | Adds words to the task. A word is a `+project`, an `@context`, or a `key:value` tag. A tag that the task already has gets the new value. |
-| `untag TASK WORD...` | Removes words from the task. A word is a `+project`, an `@context`, or a tag key such as `due`. |
-| `reorder TASK LINE` | Moves the task to another line of the same list. |
-| `edit TASK TEXT...` | Replaces the whole line with the new text. |
+| `edit TASK` | Opens the file of the list in the editor, with the cursor on the line of the task. Waits for the editor to exit. Cairn does not read or write the file. [Editor settings](#editor-settings) says how the editor gets the line. |
 | `rm TASK` | Deletes the task. |
 | `archive` | Moves all completed tasks to `done.txt`. |
 | `agenda [--days N]` | Shows the open tasks that are due within `N` days, with the earliest first. The default is 7. Marks each overdue task. Leaves out the tasks that the `[agenda]` table hides. |
@@ -247,16 +267,14 @@ cairn task projects
 
 ### Words on a task
 
-`tag` and `untag` change the words of a task. The task keeps its line.
+To change the words of a task, or the order of the lines, edit the todo
+file. `cairn task edit todo:3` opens `todo.txt` with the cursor on line 3.
+Add or remove a word such as `+kitchen`, `@waiting`, or `due:2026-12-05`
+at the end of the line.
 
-```sh
-cairn task tag todo:3 +kitchen            # put the task in a project
-cairn task tag todo:3 @waiting            # blocked until another person acts
-cairn task tag todo:3 due:2026-12-05      # set or change the due date
-cairn task untag todo:3 @waiting          # the other person has acted
-cairn task untag todo:3 due               # remove the due date
-cairn task list @waiting
-```
+Complete a task with `cairn task done`, not with an `x` that you type. For
+a repeating task, `done` adds the next task, and it moves the priority into
+the `pri:` tag.
 
 With the default config, a task with `@waiting`, `@someday`, or a `t:` date
 in the future is not in `cairn task next`, and `cairn task review` shows
@@ -274,19 +292,6 @@ it. [Hidden tasks](#hidden-tasks) has the settings.
 
 For example, `cairn task list @waiting +kitchen` shows the open tasks that
 have both words.
-
-### Answers in `cairn task inbox`
-
-| Answer | Effect |
-|---|---|
-| `t` | Moves the capture to the todo list |
-| Words such as `+kitchen @waiting` | Adds the words and moves the capture to the todo list. Every word is a `+project` or an `@context`. |
-| `d` | Deletes the capture |
-| `k`, or an empty answer | Keeps the capture in the inbox |
-| `q` | Stops |
-
-A capture that moves goes to the end of the todo list. Cairn saves after
-each answer.
 
 ## `cairn note`
 
@@ -516,7 +521,7 @@ The review shows the tasks that the next actions hide.
 | `x` | Completes the selected task |
 | `X` | Reopens the selected completed task. The views of the Agenda tab show the tasks that were completed on a day. |
 | `d` | Deletes the selected task after you press `y`. The question shows the text of the task. |
-| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task reorder`. |
+| `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task edit`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
 | `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `x` for `done.txt`. The task goes to the end of that list. Another key cancels. |
 | `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab; the bottom rows show it in the Inbox, Next, and Review tabs. |

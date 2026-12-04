@@ -30,7 +30,7 @@ sync the vault folder across devices.
 ```sh
 cargo run -- init ~/vault
 cargo run -- task add Call Bob about the tiles @phone
-cargo run -- task inbox
+cargo run -- task list -l inbox
 cargo run -- task next
 cargo run -- note new Kitchen plan
 ```

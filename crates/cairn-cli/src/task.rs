@@ -1,11 +1,12 @@
 //! The `cairn task` commands.
 
 use cairn_core::{
-    Entry, Filter, ListKind, Position, Section, Show, TaskRef, TodoFile, Vault, Word,
+    Entry, Error, Filter, ListKind, Position, Section, Show, Task, TaskRef, TodoFile, Vault,
 };
 
-use crate::app::{fail, join_words, print_entries, read_answer, task_ref, CliResult, Ctx};
+use crate::app::{fail, join_words, print_entries, task_ref, CliResult, Ctx};
 use crate::cli::TaskCommand;
+use crate::note::open_in_editor_at;
 
 /// The label for an overdue task in the agenda.
 const OVERDUE_LABEL: &str = "overdue";
@@ -46,7 +47,6 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 .collect();
             print_entries(ctx.out, &entries)?;
         }
-        TaskCommand::Inbox => return process_inbox(vault, ctx),
         TaskCommand::Done { mut tasks } => {
             // Complete the later lines first. A repeating task adds a line
             // after itself, and that new line would shift the lines below.
@@ -67,27 +67,16 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let placed = vault.move_to(&task.list, task.index, &list, position(top))?;
             report.extend(task_line(&vault, &list, placed));
         }
-        TaskCommand::Tag { task, words } => {
-            vault.edit(&task.list, task.index, |task| {
-                words.iter().try_for_each(|word| task.apply_word(word))
-            })?;
-            report.extend(task_line(&vault, &task.list, task.index));
-        }
-        TaskCommand::Untag { task, words } => {
-            vault.edit(&task.list, task.index, |task| {
-                words.iter().try_for_each(|word| task.strip_word(word))
-            })?;
-            report.extend(task_line(&vault, &task.list, task.index));
-        }
-        TaskCommand::Reorder { task, line } => {
-            // The grammar refuses the line 0, so the subtraction is safe.
-            let to = line.get() - 1;
-            vault.reorder(&task.list, task.index, to)?;
-            report.extend(task_line(&vault, &task.list, to));
-        }
-        TaskCommand::Edit { task, text } => {
-            vault.replace(&task.list, task.index, &join_words(&text))?;
-            report.extend(task_line(&vault, &task.list, task.index));
+        TaskCommand::Edit { task } => {
+            // The editor changes the file, so this command writes nothing.
+            // It only checks that the line is a task, as the other commands
+            // do.
+            let line = vault.list(&task.list).file().get(task.index);
+            if line.is_none_or(Task::is_blank) {
+                return Err(Error::NoTask(task).into());
+            }
+            // The line number in the file starts at 1.
+            return open_in_editor_at(ctx, task.list.file_name(), task.index + 1);
         }
         TaskCommand::Rm { task } => {
             let removed = vault.remove(&task.list, task.index)?;
@@ -151,103 +140,6 @@ fn task_line(vault: &Vault, kind: &ListKind, index: usize) -> Option<String> {
     Some(format!("{}  {task}", task_ref(kind, index)))
 }
 
-/// The answers that `cairn task inbox` accepts for a capture.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum InboxAnswer {
-    /// Move the capture to the todo list.
-    Todo,
-    /// Add these words, such as `+kitchen @phone`, and move the capture to
-    /// the todo list.
-    Words(Vec<String>),
-    Delete,
-    Keep,
-    Quit,
-}
-
-impl InboxAnswer {
-    /// Returns the answer for the text that a person typed. An empty text
-    /// keeps the capture. A text in which every word is a `+project` or an
-    /// `@context` adds those words.
-    fn parse(text: &str) -> Option<InboxAnswer> {
-        match text {
-            "t" => Some(InboxAnswer::Todo),
-            "d" => Some(InboxAnswer::Delete),
-            "k" | "" => Some(InboxAnswer::Keep),
-            "q" => Some(InboxAnswer::Quit),
-            words if words.split_whitespace().all(is_project_or_context) => Some(
-                InboxAnswer::Words(words.split_whitespace().map(str::to_string).collect()),
-            ),
-            _ => None,
-        }
-    }
-}
-
-/// Returns true if a word is a `+project` or an `@context`. A `+` or an `@`
-/// alone is neither.
-fn is_project_or_context(word: &str) -> bool {
-    Word::parse(word).is_project_or_context()
-}
-
-/// Shows each capture in the inbox and asks where it goes. The answer `t`
-/// and an answer of words move the capture to the end of the todo list.
-/// Saves after each answer, so an interrupted session keeps the work that
-/// is done.
-fn process_inbox(mut vault: Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let inbox = ListKind::Inbox;
-    let mut index = 0;
-    loop {
-        let text = match vault.list(&inbox).file().get(index) {
-            Some(task) if task.is_blank() => {
-                index += 1;
-                continue;
-            }
-            Some(task) => task.to_string(),
-            None => break,
-        };
-        writeln!(ctx.out, "{text}")?;
-        write!(
-            ctx.out,
-            "[t]odo  [d]elete  s[k]ip  [q]uit, or +project @context > "
-        )?;
-        ctx.out.flush()?;
-        let Some(answer) = read_answer(ctx.input)? else {
-            break;
-        };
-        let Some(answer) = InboxAnswer::parse(&answer) else {
-            writeln!(
-                ctx.out,
-                "{answer:?} is not t, d, k, q, or words such as +kitchen @waiting"
-            )?;
-            continue;
-        };
-        match answer {
-            InboxAnswer::Todo => to_todo(&mut vault, index)?,
-            InboxAnswer::Words(words) => {
-                vault.edit(&inbox, index, |task| {
-                    words.iter().try_for_each(|word| task.apply_word(word))
-                })?;
-                to_todo(&mut vault, index)?;
-            }
-            InboxAnswer::Delete => {
-                vault.remove(&inbox, index)?;
-            }
-            InboxAnswer::Keep => index += 1,
-            InboxAnswer::Quit => break,
-        }
-        vault.save(&mut ctx.storage)?;
-    }
-    vault.save(&mut ctx.storage)?;
-    let left = vault.open_in(&inbox).len();
-    writeln!(ctx.out, "{left} left in the inbox")?;
-    Ok(())
-}
-
-/// Moves a capture from the inbox to the end of the todo list.
-fn to_todo(vault: &mut Vault, index: usize) -> CliResult<()> {
-    vault.move_to(&ListKind::Inbox, index, &ListKind::Todo, Position::Bottom)?;
-    Ok(())
-}
-
 /// Prints the lists that a weekly review goes through.
 fn review(vault: &Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let Some(review) = vault.review(ctx.today) else {
@@ -297,14 +189,13 @@ mod tests {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
         assert_eq!(
-            cairn(dir, &["task", "add", "Call", "Bob", "@phone"], "").unwrap(),
+            cairn(dir, &["task", "add", "Call", "Bob", "@phone"]).unwrap(),
             "inbox:1  2026-11-27 Call Bob @phone\n"
         );
-        cairn(dir, &["task", "add", "--top", "(A) Buy milk"], "").unwrap();
+        cairn(dir, &["task", "add", "--top", "(A) Buy milk"]).unwrap();
         cairn(
             dir,
             &["task", "add", "-l", "todo", "Water plants @home +garden"],
-            "",
         )
         .unwrap();
         assert_eq!(
@@ -312,17 +203,17 @@ mod tests {
             "(A) 2026-11-27 Buy milk\n2026-11-27 Call Bob @phone\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "list"], "").unwrap(),
+            cairn(dir, &["task", "list"]).unwrap(),
             "inbox:1  (A) 2026-11-27 Buy milk\n\
              inbox:2  2026-11-27 Call Bob @phone\n\
              todo:1   2026-11-27 Water plants @home +garden\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "list", "@phone"], "").unwrap(),
+            cairn(dir, &["task", "list", "@phone"]).unwrap(),
             "inbox:2  2026-11-27 Call Bob @phone\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "list", "-l", "todo", "+garden"], "").unwrap(),
+            cairn(dir, &["task", "list", "-l", "todo", "+garden"]).unwrap(),
             "todo:1  2026-11-27 Water plants @home +garden\n"
         );
     }
@@ -331,7 +222,7 @@ mod tests {
     fn a_project_is_a_word_and_not_a_list() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        let error = cairn(dir, &["task", "add", "-l", "kitchen", "Buy tiles"], "").unwrap_err();
+        let error = cairn(dir, &["task", "add", "-l", "kitchen", "Buy tiles"]).unwrap_err();
         assert!(error.to_string().contains("+kitchen"), "{error}");
         assert_eq!(file(dir, "todo.txt"), "");
 
@@ -344,7 +235,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            cairn(dir, &["task", "projects"], "").unwrap(),
+            cairn(dir, &["task", "projects"]).unwrap(),
             "kitchen  2 open, 1 next\nlearn-rust  1 open, 0 next\n"
         );
     }
@@ -359,13 +250,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            cairn(dir, &["task", "done", "todo:1", "todo:2"], "").unwrap(),
+            cairn(dir, &["task", "done", "todo:1", "todo:2"]).unwrap(),
             "done  todo:2  x 2026-11-27 Water plants due:2026-11-27 rec:1w\n\
              next  todo:3  Water plants due:2026-12-04 rec:1w\n\
              done  todo:1  x 2026-11-27 Call Bob\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "archive"], "").unwrap(),
+            cairn(dir, &["task", "archive"]).unwrap(),
             "archived 2 completed tasks\n"
         );
         assert_eq!(
@@ -393,126 +284,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            cairn(dir, &["task", "next"], "").unwrap(),
+            cairn(dir, &["task", "next"]).unwrap(),
             "todo:1  Call Bob @phone\ntodo:3  Measure wall +kitchen @home\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "next", "+kitchen"], "").unwrap(),
+            cairn(dir, &["task", "next", "+kitchen"]).unwrap(),
             "todo:3  Measure wall +kitchen @home\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "list", "@waiting"], "").unwrap(),
+            cairn(dir, &["task", "list", "@waiting"]).unwrap(),
             "todo:4  Quote from Ann +kitchen @waiting\n"
         );
     }
 
     #[test]
-    fn tags_and_untags_a_task_in_place() {
-        let vault = tempfile::tempdir().unwrap();
-        let dir = vault.path();
-        std::fs::write(
-            dir.join("todo.txt"),
-            "Order tiles\nQuote from Ann @waiting due:2026-12-01\n",
-        )
-        .unwrap();
-        assert_eq!(
-            cairn(
-                dir,
-                &[
-                    "task",
-                    "tag",
-                    "todo:1",
-                    "+kitchen",
-                    "@waiting",
-                    "due:2026-12-05"
-                ],
-                ""
-            )
-            .unwrap(),
-            "todo:1  Order tiles +kitchen @waiting due:2026-12-05\n"
-        );
-        // A word that the task has is not added again. A tag gets its new
-        // value.
-        assert_eq!(
-            cairn(
-                dir,
-                &["task", "tag", "todo:1", "+kitchen", "due:2026-12-09"],
-                ""
-            )
-            .unwrap(),
-            "todo:1  Order tiles +kitchen @waiting due:2026-12-09\n"
-        );
-        assert_eq!(
-            cairn(dir, &["task", "untag", "todo:2", "@waiting", "due"], "").unwrap(),
-            "todo:2  Quote from Ann\n"
-        );
-        // A plain word is not a tag, and a failed command changes nothing.
-        assert!(cairn(dir, &["task", "tag", "todo:2", "@home", "urgent"], "").is_err());
-        assert!(cairn(dir, &["task", "tag", "todo:9", "@home"], "").is_err());
-        assert_eq!(
-            file(dir, "todo.txt"),
-            "Order tiles +kitchen @waiting due:2026-12-09\nQuote from Ann\n"
-        );
-    }
-
-    #[test]
-    fn moves_reorders_edits_and_removes() {
+    fn moves_and_removes() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
         std::fs::write(dir.join("todo.txt"), "one\ntwo\nthree\n").unwrap();
 
         assert_eq!(
-            cairn(dir, &["task", "reorder", "todo:3", "1"], "").unwrap(),
-            "todo:1  three\n"
-        );
-        assert_eq!(
-            cairn(dir, &["task", "move", "todo:2", "inbox"], "").unwrap(),
+            cairn(dir, &["task", "move", "todo:1", "inbox"]).unwrap(),
             "inbox:1  one\n"
         );
         assert_eq!(
-            cairn(dir, &["task", "edit", "todo:2", "(B)", "two", "again"], "").unwrap(),
-            "todo:2  (B) two again\n"
-        );
-        assert_eq!(
-            cairn(dir, &["task", "rm", "todo:1"], "").unwrap(),
+            cairn(dir, &["task", "rm", "todo:2"]).unwrap(),
             "removed  three\n"
         );
-        assert!(cairn(dir, &["task", "rm", "todo:9"], "").is_err());
-        assert_eq!(file(dir, "todo.txt"), "(B) two again\n");
+        assert!(cairn(dir, &["task", "rm", "todo:9"]).is_err());
+        assert_eq!(file(dir, "todo.txt"), "two\n");
         assert_eq!(file(dir, "inbox.txt"), "one\n");
     }
 
     #[test]
-    fn processes_the_inbox_from_answers() {
+    fn edit_opens_only_a_line_that_is_a_task() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        std::fs::write(
-            dir.join("inbox.txt"),
-            "to todo\nto project\nto waiting\nto delete\nto keep\nnever reached\n",
-        )
-        .unwrap();
-        // The answers: todo, a project, an answer that is not valid, two
-        // words at one time, delete, skip, quit.
-        let answers = "t\n+kitchen\nlater\n@waiting +kitchen\nd\nk\nq\n";
-        let output = cairn(dir, &["task", "inbox"], answers).unwrap();
-        assert!(output.ends_with("2 left in the inbox\n"), "{output}");
-        assert!(output.contains("\"later\" is not t, d, k, q"), "{output}");
+        std::fs::write(dir.join("todo.txt"), "one\n\nthree\n").unwrap();
 
-        assert_eq!(file(dir, "inbox.txt"), "to keep\nnever reached\n");
+        // A blank line and a line past the end are not tasks.
+        for task in ["todo:2", "todo:4", "inbox:1"] {
+            let error = cairn(dir, &["task", "edit", task]).unwrap_err();
+            assert_eq!(error.to_string(), format!("no task at {task}"));
+        }
+        // The tests have no editor, so the command prints the hint. It
+        // writes nothing, because the editor changes the file.
         assert_eq!(
-            file(dir, "todo.txt"),
-            "to todo\nto project +kitchen\nto waiting @waiting +kitchen\n"
+            cairn(dir, &["task", "edit", "todo:3"]).unwrap(),
+            "Set $EDITOR to open notes from cairn.\n"
         );
-    }
-
-    #[test]
-    fn the_inbox_keeps_finished_work_when_the_input_ends() {
-        let vault = tempfile::tempdir().unwrap();
-        let dir = vault.path();
-        std::fs::write(dir.join("inbox.txt"), "first\nsecond\n").unwrap();
-        cairn(dir, &["task", "inbox"], "t\n").unwrap();
-        assert_eq!(file(dir, "todo.txt"), "first\n");
-        assert_eq!(file(dir, "inbox.txt"), "second\n");
+        assert_eq!(file(dir, "todo.txt"), "one\n\nthree\n");
     }
 
     #[test]
@@ -538,14 +359,14 @@ mod tests {
             "2026-11-20  overdue  todo:3  Late due:2026-11-20\n2026-11-30  {:7}  todo:2  Soon due:2026-11-30\n",
             ""
         );
-        assert_eq!(cairn(dir, &["task", "agenda"], "").unwrap(), expected);
-        let all = cairn(dir, &["task", "agenda", "--days", "30"], "").unwrap();
+        assert_eq!(cairn(dir, &["task", "agenda"]).unwrap(), expected);
+        let all = cairn(dir, &["task", "agenda", "--days", "30"]).unwrap();
         assert_eq!(all.lines().count(), 4, "{all}");
         assert!(all.contains("Quote due:2026-12-25"), "{all}");
         assert!(!all.contains("Sail"), "{all}");
 
         // `list` hides nothing with the default config.
-        let listed = cairn(dir, &["task", "list"], "").unwrap();
+        let listed = cairn(dir, &["task", "list"]).unwrap();
         assert_eq!(listed.lines().count(), 5, "{listed}");
     }
 
@@ -570,7 +391,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            cairn(dir, &["task", "review"], "").unwrap(),
+            cairn(dir, &["task", "review"]).unwrap(),
             "Inbox: 1\n  inbox:1  An idea\n\
              Completed, not archived: 1\n  todo:2  x 2026-11-26 Finished\n\
              Overdue: 1\n  todo:1  Late due:2026-11-20\n\
@@ -593,7 +414,7 @@ mod tests {
         let path = source.path().join("old.txt");
         std::fs::write(&path, "(A) 2025-01-01 Old task\n\nx 2025-02-02 Old done\n").unwrap();
         assert_eq!(
-            cairn(dir, &["task", "import", path.to_str().unwrap()], "").unwrap(),
+            cairn(dir, &["task", "import", path.to_str().unwrap()]).unwrap(),
             "imported 2 tasks into inbox\n"
         );
         assert_eq!(
@@ -613,7 +434,7 @@ mod tests {
 
         // The grammar refuses the list, so its error has the reason after
         // the name of the option.
-        let error = cairn(dir, &["task", "add", "-l", "done", "Buy milk"], "").unwrap_err();
+        let error = cairn(dir, &["task", "add", "-l", "done", "Buy milk"]).unwrap_err();
         let message = error.to_string();
         assert!(
             message.contains(
@@ -622,11 +443,11 @@ mod tests {
             ),
             "{message}"
         );
-        assert!(cairn(dir, &["task", "import", path, "-l", "done"], "").is_err());
+        assert!(cairn(dir, &["task", "import", path, "-l", "done"]).is_err());
         assert!(!dir.join("done.txt").exists());
         // The todo list still takes both.
-        cairn(dir, &["task", "add", "-l", "todo", "Buy milk"], "").unwrap();
-        cairn(dir, &["task", "import", path, "-l", "todo"], "").unwrap();
+        cairn(dir, &["task", "add", "-l", "todo", "Buy milk"]).unwrap();
+        cairn(dir, &["task", "import", path, "-l", "todo"]).unwrap();
         assert_eq!(file(dir, "todo.txt"), "2026-11-27 Buy milk\nOld task\n");
     }
 }

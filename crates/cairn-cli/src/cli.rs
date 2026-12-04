@@ -2,7 +2,6 @@
 //! every note command is under `cairn note`, and every timer command is
 //! under `cairn pomo`.
 
-use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use cairn_core::vault::INBOX_NAME;
@@ -125,8 +124,6 @@ pub enum TaskCommand {
         /// Words such as @home, +kitchen, or tiles
         query: Vec<String>,
     },
-    /// Process the inbox one capture at a time
-    Inbox,
     /// Complete tasks
     Done {
         /// Tasks in the form LIST:LINE, such as todo:3
@@ -148,37 +145,11 @@ pub enum TaskCommand {
         #[arg(long)]
         top: bool,
     },
-    /// Add words to a task: +project, @context, or key:value
-    Tag {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
-        /// Words such as +kitchen, @waiting, or due:2026-12-05
-        #[arg(required = true, value_name = "WORD")]
-        words: Vec<String>,
-    },
-    /// Remove words from a task: +project, @context, or a tag key
-    Untag {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
-        /// Words such as +kitchen, @waiting, or due
-        #[arg(required = true, value_name = "WORD")]
-        words: Vec<String>,
-    },
-    /// Move a task to another line of the same list
-    Reorder {
-        /// The task in the form LIST:LINE
-        task: TaskRef,
-        /// The new line number
-        line: NonZeroUsize,
-    },
-    /// Replace the whole line of a task. The new text sets the priority, the
-    /// dates, and the completion mark too.
+    /// Open the file of the task's list in the editor of $VISUAL or $EDITOR,
+    /// with the cursor on the line of the task
     Edit {
         /// The task in the form LIST:LINE
         task: TaskRef,
-        /// The new text of the task
-        #[arg(required = true)]
-        text: Vec<String>,
     },
     /// Delete a task
     Rm {

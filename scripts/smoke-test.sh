@@ -88,6 +88,34 @@ lines() {
     echo "ok  $1"
 }
 
+# Prints one line of a file. The first line is 1.
+#   line_of <file> <line number>
+line_of() {
+    local number=0 line
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        if [ "$number" -eq "$2" ]; then
+            printf '%s\n' "$line"
+            return
+        fi
+    done <"$1"
+}
+
+# Replaces one line of a file, as a person does in an editor.
+#   edit_line <file> <line number> <new text>
+edit_line() {
+    local number=0 line edited="$work/edited.txt"
+    : >"$edited"
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        if [ "$number" -eq "$2" ]; then
+            line="$3"
+        fi
+        printf '%s\n' "$line" >>"$edited"
+    done <"$1"
+    mv "$edited" "$1"
+}
+
 # Checks that a path exists.
 #   exists <path>
 exists() {
@@ -107,7 +135,7 @@ for name in inbox.txt todo.txt done.txt notes journal notes/templates; do
 done
 exists "$config"
 settings="$(cat "$config")"
-for part in "[calendar]" "ganzhi = false" "[tags]" 'due = ["due"]' 'defer = ["t"]' "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[pomo]" "work = 25" "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
+for part in "[calendar]" "ganzhi = false" "[tags]" 'due = ["due"]' 'defer = ["t"]' "[tui]" "mouse = true" "color = true" 'preview_command = ""' "[pomo]" "work = 25" "[editor]" 'line_arg = "+{line}"' "[next]" "[list]" "[agenda]" "hide_contexts" "hide_tags"; do
     has "the config file has $part" "$settings" "$part"
 done
 
@@ -160,11 +188,23 @@ steps=$((steps + 1))
 echo "ok  a new task does not go to the archive"
 
 echo
-echo "== tag, untag, and next =="
-out="$("$cairn" task tag todo:2 @waiting)"
-has "tag adds a context" "$out" "Quote from Ann +kitchen @waiting"
-out="$("$cairn" task tag todo:3 t:2099-01-01)"
-has "tag adds a defer date" "$out" "t:2099-01-01"
+echo "== edit and next =="
+# `task edit` runs the editor with the line number and the path. `echo` as
+# the editor prints them.
+out="$(EDITOR=echo "$cairn" task edit todo:2)"
+has "edit passes the line to the editor" "$out" "+2 "
+has "edit passes the todo file to the editor" "$out" "todo.txt"
+if EDITOR=echo "$cairn" task edit todo:99 >/dev/null 2>&1; then
+    fail "edit of a line past the end must fail" ""
+fi
+steps=$((steps + 1))
+echo "ok  edit refuses a line that is not a task"
+
+# Edit the lines as a person does in the editor.
+quote="$(line_of "$vault/todo.txt" 2)"
+renew="$(line_of "$vault/todo.txt" 3)"
+edit_line "$vault/todo.txt" 2 "$quote @waiting"
+edit_line "$vault/todo.txt" 3 "$renew t:2099-01-01"
 
 out="$("$cairn" task next)"
 lines "next hides the waiting task and the deferred task" "$out" 1
@@ -172,20 +212,9 @@ has "next shows the active task" "$out" "Order the tiles"
 out="$("$cairn" task list)"
 lines "list still shows every task" "$out" 4
 
-out="$("$cairn" task untag todo:2 @waiting)"
-lacks "untag removes the context" "$out" "@waiting"
+edit_line "$vault/todo.txt" 2 "$quote"
 out="$("$cairn" task next)"
 lines "next shows the task again" "$out" 2
-
-out="$("$cairn" task tag todo:2 due:2026-12-20)"
-has "tag sets a due date" "$out" "due:2026-12-20"
-out="$("$cairn" task untag todo:2 due)"
-lacks "untag removes a tag by its key" "$out" "due:"
-if "$cairn" task tag todo:2 + >/dev/null 2>&1; then
-    fail "tag with a + alone must fail, because the project has no name" ""
-fi
-steps=$((steps + 1))
-echo "ok  a prefix alone is not a project"
 
 echo
 echo "== settings change what next hides =="
@@ -241,12 +270,6 @@ has "archive moves the completed tasks" "$out" "archived 2 completed tasks"
 lines "done.txt has the completed tasks" "$(cat "$vault/done.txt")" 2
 has "todo.txt keeps the next repeating task" "$(cat "$vault/todo.txt")" "Water plants"
 lacks "todo.txt has no completed task" "$(cat "$vault/todo.txt")" "x 20"
-
-echo
-echo "== inbox answers =="
-out="$(printf '+kitchen @errands\n' | "$cairn" task inbox)"
-has "inbox reports what is left" "$out" "0 left in the inbox"
-has "an answer of words adds them" "$(cat "$vault/todo.txt")" "@phone +kitchen @errands"
 
 echo
 echo "== notes =="

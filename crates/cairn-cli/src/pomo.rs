@@ -296,40 +296,37 @@ mod tests {
         )
         .unwrap();
 
+        assert_eq!(cairn(dir, &["pomo", "status"]).unwrap(), "no timer runs\n");
+        assert_eq!(cairn(dir, &["pomo", "status", "--short"]).unwrap(), "");
         assert_eq!(
-            cairn(dir, &["pomo", "status"], "").unwrap(),
-            "no timer runs\n"
-        );
-        assert_eq!(cairn(dir, &["pomo", "status", "--short"], "").unwrap(), "");
-        assert_eq!(
-            cairn(dir, &["pomo", "start", "todo:1"], "").unwrap(),
+            cairn(dir, &["pomo", "start", "todo:1"]).unwrap(),
             "work 25:00  Order the tiles +kitchen\n"
         );
 
         let later = NOW + minutes(6) + 18;
         assert_eq!(
-            cairn_at(dir, &["pomo", "status"], "", later).unwrap(),
+            cairn_at(dir, &["pomo", "status"], later).unwrap(),
             "work 18:42  Order the tiles +kitchen\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "status", "--short"], "", later).unwrap(),
+            cairn_at(dir, &["pomo", "status", "--short"], later).unwrap(),
             "18:42\n"
         );
         // A second timer cannot start while one runs.
-        let error = cairn_at(dir, &["pomo", "start"], "", later).unwrap_err();
+        let error = cairn_at(dir, &["pomo", "start"], later).unwrap_err();
         assert!(error.to_string().contains("18:42 left"), "{error}");
 
         let after = NOW + minutes(27);
         assert_eq!(
-            cairn_at(dir, &["pomo", "status"], "", after).unwrap(),
+            cairn_at(dir, &["pomo", "status"], after).unwrap(),
             "work is over, 02:00 ago  Order the tiles +kitchen\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "status", "--short"], "", after).unwrap(),
+            cairn_at(dir, &["pomo", "status", "--short"], after).unwrap(),
             "work is over\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", after).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], after).unwrap(),
             "logged  2026-11-27 10:30 25m Order the tiles +kitchen\n"
         );
         assert_eq!(
@@ -337,11 +334,11 @@ mod tests {
             "2026-11-27 10:30 25m Order the tiles +kitchen\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "status"], "", after).unwrap(),
+            cairn_at(dir, &["pomo", "status"], after).unwrap(),
             "no timer runs\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", after).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], after).unwrap(),
             "no timer runs\n"
         );
     }
@@ -351,33 +348,30 @@ mod tests {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
         assert_eq!(
-            cairn(dir, &["pomo", "start", "--minutes", "50"], "").unwrap(),
+            cairn(dir, &["pomo", "start", "--minutes", "50"]).unwrap(),
             "work 50:00\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", NOW + minutes(12) + 3).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], NOW + minutes(12) + 3).unwrap(),
             "stopped the work timer after 12:03. The log does not get a session.\n"
         );
         assert_eq!(file(dir, "pomodoro.txt"), "");
-        assert_eq!(
-            cairn(dir, &["pomo", "status"], "").unwrap(),
-            "no timer runs\n"
-        );
+        assert_eq!(cairn(dir, &["pomo", "status"]).unwrap(), "no timer runs\n");
     }
 
     #[test]
     fn a_length_of_zero_minutes_changes_nothing() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        cairn(dir, &["pomo", "start"], "").unwrap();
+        cairn(dir, &["pomo", "start"]).unwrap();
         // The work session is over. The command fails before it logs the
         // session, so the next command still logs it.
         let later = NOW + minutes(25);
-        assert!(cairn_at(dir, &["pomo", "break", "--minutes", "0"], "", later).is_err());
-        assert!(cairn_at(dir, &["pomo", "start", "--minutes", "0"], "", later).is_err());
+        assert!(cairn_at(dir, &["pomo", "break", "--minutes", "0"], later).is_err());
+        assert!(cairn_at(dir, &["pomo", "start", "--minutes", "0"], later).is_err());
         assert!(!dir.join("pomodoro.txt").exists());
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", later).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], later).unwrap(),
             "logged  2026-11-27 10:30 25m\n"
         );
     }
@@ -386,28 +380,28 @@ mod tests {
     fn the_next_phase_logs_the_session_that_is_over() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        cairn(dir, &["pomo", "start"], "").unwrap();
+        cairn(dir, &["pomo", "start"]).unwrap();
         // A break that starts after the end of the work logs the work.
         assert_eq!(
-            cairn_at(dir, &["pomo", "break"], "", NOW + minutes(25)).unwrap(),
+            cairn_at(dir, &["pomo", "break"], NOW + minutes(25)).unwrap(),
             "logged  2026-11-27 10:30 25m\nshort-break 05:00\n"
         );
         // The break is over, so the next work session can start. The break
         // goes to the log too.
         assert_eq!(
-            cairn_at(dir, &["pomo", "start"], "", NOW + minutes(31)).unwrap(),
+            cairn_at(dir, &["pomo", "start"], NOW + minutes(31)).unwrap(),
             "logged  2026-11-27 10:30 5m phase:short-break\nwork 25:00\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", NOW + minutes(60)).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], NOW + minutes(60)).unwrap(),
             "logged  2026-11-27 10:30 25m\n"
         );
         assert_eq!(
-            cairn(dir, &["pomo", "break", "--long"], "").unwrap(),
+            cairn(dir, &["pomo", "break", "--long"]).unwrap(),
             "long-break 15:00\n"
         );
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", NOW + minutes(20)).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], NOW + minutes(20)).unwrap(),
             "logged  2026-11-27 10:30 15m phase:long-break\n"
         );
         assert_eq!(
@@ -419,7 +413,7 @@ mod tests {
         );
         // The total counts the breaks as working time.
         assert_eq!(
-            cairn(dir, &["pomo", "log"], "").unwrap(),
+            cairn(dir, &["pomo", "log"]).unwrap(),
             "2026-11-27 10:30 25m\n\
              2026-11-27 10:30 5m phase:short-break\n\
              2026-11-27 10:30 25m\n\
@@ -432,9 +426,9 @@ mod tests {
     fn a_break_that_stops_early_is_not_in_the_log() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        cairn(dir, &["pomo", "break"], "").unwrap();
+        cairn(dir, &["pomo", "break"]).unwrap();
         assert_eq!(
-            cairn_at(dir, &["pomo", "stop"], "", NOW + minutes(2)).unwrap(),
+            cairn_at(dir, &["pomo", "stop"], NOW + minutes(2)).unwrap(),
             "stopped the short-break timer after 02:00. The log does not get a session.\n"
         );
         assert_eq!(file(dir, "pomodoro.txt"), "");
@@ -452,30 +446,30 @@ mod tests {
              2026-11-27 09:00 25m Three\n",
         )
         .unwrap();
-        cairn(dir, &["pomo", "start"], "").unwrap();
+        cairn(dir, &["pomo", "start"]).unwrap();
         assert_eq!(
-            cairn_at(dir, &["pomo", "break"], "", NOW + minutes(25)).unwrap(),
+            cairn_at(dir, &["pomo", "break"], NOW + minutes(25)).unwrap(),
             "logged  2026-11-27 10:30 25m\nlong-break 15:00\n"
         );
         assert_eq!(
-            cairn(dir, &["pomo", "log"], "").unwrap(),
+            cairn(dir, &["pomo", "log"]).unwrap(),
             "2026-11-27 08:00 25m One\n\
              2026-11-27 08:30 25m Two\n\
              2026-11-27 09:00 25m Three\n\
              2026-11-27 10:30 25m\n\
              work sessions: 4, breaks: 0, minutes: 100\n"
         );
-        let two_days = cairn(dir, &["pomo", "log", "--days", "2"], "").unwrap();
+        let two_days = cairn(dir, &["pomo", "log", "--days", "2"]).unwrap();
         assert!(
             two_days.ends_with("work sessions: 5, breaks: 0, minutes: 125\n"),
             "{two_days}"
         );
 
         // A break in the log does not count toward the next long break.
-        cairn_at(dir, &["pomo", "stop"], "", NOW + minutes(45)).unwrap();
-        cairn(dir, &["pomo", "start"], "").unwrap();
+        cairn_at(dir, &["pomo", "stop"], NOW + minutes(45)).unwrap();
+        cairn(dir, &["pomo", "start"]).unwrap();
         assert_eq!(
-            cairn_at(dir, &["pomo", "break"], "", NOW + minutes(25)).unwrap(),
+            cairn_at(dir, &["pomo", "break"], NOW + minutes(25)).unwrap(),
             "logged  2026-11-27 10:30 25m\nshort-break 05:00\n"
         );
     }
@@ -484,10 +478,10 @@ mod tests {
     fn wait_returns_when_the_timer_is_over() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        assert!(cairn(dir, &["pomo", "wait"], "").is_err());
-        cairn(dir, &["pomo", "start"], "").unwrap();
+        assert!(cairn(dir, &["pomo", "wait"]).is_err());
+        cairn(dir, &["pomo", "start"]).unwrap();
         assert_eq!(
-            cairn_at(dir, &["pomo", "wait"], "", NOW + minutes(25)).unwrap(),
+            cairn_at(dir, &["pomo", "wait"], NOW + minutes(25)).unwrap(),
             "\u{7}work is over\n"
         );
     }
@@ -496,10 +490,7 @@ mod tests {
     fn a_missing_task_is_an_error_and_starts_nothing() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        assert!(cairn(dir, &["pomo", "start", "todo:9"], "").is_err());
-        assert_eq!(
-            cairn(dir, &["pomo", "status"], "").unwrap(),
-            "no timer runs\n"
-        );
+        assert!(cairn(dir, &["pomo", "start", "todo:9"]).is_err());
+        assert_eq!(cairn(dir, &["pomo", "status"]).unwrap(), "no timer runs\n");
     }
 }

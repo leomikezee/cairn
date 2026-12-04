@@ -286,6 +286,64 @@ impl Default for Tui {
     }
 }
 
+/// The text in a word of `line_arg` that becomes the line number.
+pub const LINE_PLACEHOLDER: &str = "{line}";
+/// The text in a word of `line_arg` that becomes the path of the file.
+pub const FILE_PLACEHOLDER: &str = "{file}";
+/// The character before a line number in the arguments of vi, vim, nano,
+/// and emacs, as in `vim +3 todo.txt`.
+const VI_LINE_PREFIX: char = '+';
+/// The characters that start and end a placeholder.
+const PLACEHOLDER_MARKS: [char; 2] = ['{', '}'];
+
+/// The settings of the editor in `$VISUAL` or `$EDITOR`. A setting that the
+/// config file leaves out takes its default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Editor {
+    /// The arguments that open a file at a line. `{line}` is the line
+    /// number and `{file}` is the path of the file. Without `{file}`, the
+    /// path follows the arguments. The default is `+{line}`, which vi, vim,
+    /// nano, emacs, micro, and kakoune read. Helix reads `{file}:{line}`,
+    /// and VS Code reads `-g {file}:{line}`. An empty value opens the file
+    /// at its start.
+    pub line_arg: String,
+}
+
+impl Default for Editor {
+    fn default() -> Editor {
+        Editor {
+            line_arg: format!("{VI_LINE_PREFIX}{LINE_PLACEHOLDER}"),
+        }
+    }
+}
+
+impl Editor {
+    /// Returns an error if `line_arg` has a quote without its end, or a
+    /// placeholder that Cairn does not know.
+    fn check(&self) -> CliResult<()> {
+        let invalid = || {
+            fail(format!(
+                "the config file is not valid: line_arg {:?} is not a list of arguments \
+                 with {LINE_PLACEHOLDER} and {FILE_PLACEHOLDER}",
+                self.line_arg
+            ))
+        };
+        let Some(words) = shlex::split(&self.line_arg) else {
+            return invalid();
+        };
+        for word in words {
+            let rest = word
+                .replace(LINE_PLACEHOLDER, "")
+                .replace(FILE_PLACEHOLDER, "");
+            if rest.contains(PLACEHOLDER_MARKS) {
+                return invalid();
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The config file. A setting that Cairn does not know is an error in
 /// every table, so that a misspelled name does not go unnoticed.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +360,9 @@ pub struct Config {
     /// The settings of the pomodoro timer.
     #[serde(default)]
     pub pomo: Pomo,
+    /// The settings of the editor.
+    #[serde(default)]
+    pub editor: Editor,
     /// The keys of the tags that have a meaning.
     #[serde(default)]
     pub tags: Tags,
@@ -360,6 +421,11 @@ impl Config {
         non_empty(&self.pomo.on_finish)
     }
 
+    /// Returns the arguments that open a file at a line in the editor.
+    pub fn line_arg(&self) -> String {
+        self.editor.line_arg.trim().to_string()
+    }
+
     /// Returns the config with the default in every setting that is not
     /// set. `cairn init` writes this config, so the file shows every setting
     /// that a person can change. Only the views can have a setting that is
@@ -374,8 +440,10 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> CliResult<Config> {
-        toml::from_str(text)
-            .map_err(|error| CliError::Message(format!("the config file is not valid: {error}")))
+        let config: Config = toml::from_str(text)
+            .map_err(|error| CliError::Message(format!("the config file is not valid: {error}")))?;
+        config.editor.check()?;
+        Ok(config)
     }
 
     pub fn to_text(&self) -> CliResult<String> {
@@ -559,6 +627,8 @@ mod tests {
             "work = 25",
             "long_break_every = 4",
             "on_finish = \"\"",
+            "[editor]",
+            "line_arg = \"+{line}\"",
             "[next]",
             "[list]",
             "[agenda]",
@@ -731,6 +801,32 @@ mod tests {
         assert_eq!(lengths.short_break, 5);
         assert_eq!(lengths.long_break, 15);
         assert_eq!(config.on_finish(), Some("notify-send Cairn".to_string()));
+    }
+
+    #[test]
+    fn the_line_argument_of_the_editor_comes_from_the_config() {
+        assert_eq!(Config::parse("").unwrap().line_arg(), "+{line}");
+        let helix = Config::parse("[editor]\nline_arg = \" {file}:{line} \"\n").unwrap();
+        assert_eq!(helix.line_arg(), "{file}:{line}");
+        let code = Config::parse("[editor]\nline_arg = \"-g '{file}:{line}'\"\n").unwrap();
+        assert_eq!(code.line_arg(), "-g '{file}:{line}'");
+        // An empty value opens the file at its start.
+        assert_eq!(
+            Config::parse("[editor]\nline_arg = \"\"\n")
+                .unwrap()
+                .line_arg(),
+            ""
+        );
+        // A placeholder that Cairn does not know, and a quote without its
+        // end, are errors of the config file.
+        for value in ["+{row}", "{file}:{line", "'+{line}"] {
+            let text = format!("[editor]\nline_arg = \"{value}\"\n");
+            let error = Config::parse(&text).unwrap_err().to_string();
+            assert!(
+                error.starts_with("the config file is not valid: line_arg"),
+                "{value}: {error}"
+            );
+        }
     }
 
     #[test]

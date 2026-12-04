@@ -1,6 +1,7 @@
 //! The `cairn note` commands.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cairn_core::note::{
@@ -12,6 +13,7 @@ use cairn_core::{DirStorage, Link, NewNote, Note, NoteIndex, Related, Storage, V
 
 use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
+use crate::config::{FILE_PLACEHOLDER, LINE_PLACEHOLDER};
 
 pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut index = NoteIndex::load(&ctx.storage)?;
@@ -214,23 +216,78 @@ fn print_related(ctx: &mut Ctx<'_>, related: &Related<'_>) -> CliResult<()> {
 /// exit. Prints a hint if no editor is set. The full-screen interface calls
 /// this function too, after it gives the terminal to the editor.
 pub fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
-    let mut file = ctx.storage.root().to_path_buf();
-    for part in path.split(SEPARATOR) {
-        file.push(part);
-    }
+    let file = vault_file(ctx, path);
     open_file_in_editor(ctx, &file)
+}
+
+/// Opens a file of the vault in the editor with the cursor on a line, and
+/// waits for the editor to exit. The line number starts at 1. The
+/// `line_arg` setting says how the editor reads the line.
+pub fn open_in_editor_at(ctx: &mut Ctx<'_>, path: &str, line: usize) -> CliResult<()> {
+    let file = vault_file(ctx, path);
+    let arguments = line_arguments(&ctx.line_arg, line, &file)?;
+    run_editor(ctx, arguments)
 }
 
 /// Opens any file path in the editor and waits for the editor to exit.
 /// Prints a hint if no editor is set.
 pub fn open_file_in_editor(ctx: &mut Ctx<'_>, file: &Path) -> CliResult<()> {
+    run_editor(ctx, vec![file.as_os_str().to_os_string()])
+}
+
+/// Returns the path on disk of a file of the vault.
+fn vault_file(ctx: &Ctx<'_>, path: &str) -> PathBuf {
+    let mut file = ctx.storage.root().to_path_buf();
+    for part in path.split(SEPARATOR) {
+        file.push(part);
+    }
+    file
+}
+
+/// Returns the arguments that open `file` at `line`, from the `line_arg`
+/// setting. Each word of the setting gets the line number in place of
+/// `{line}` and the path in place of `{file}`. If no word has `{file}`,
+/// the path follows the words.
+fn line_arguments(line_arg: &str, line: usize, file: &Path) -> CliResult<Vec<OsString>> {
+    // The config file checks the setting, so this error is rare.
+    let Some(words) = shlex::split(line_arg) else {
+        return fail(format!("line_arg {line_arg:?} has a quote without its end"));
+    };
+    let mut arguments = Vec::new();
+    let mut has_file = false;
+    for word in words {
+        let word = word.replace(LINE_PLACEHOLDER, &line.to_string());
+        // The path can be text that is not valid UTF-8, so the argument is
+        // built from parts and not with `replace`.
+        let mut parts = word.split(FILE_PLACEHOLDER);
+        let mut argument = OsString::from(parts.next().unwrap_or_default());
+        for part in parts {
+            argument.push(file);
+            argument.push(part);
+            has_file = true;
+        }
+        arguments.push(argument);
+    }
+    if !has_file {
+        arguments.push(file.as_os_str().to_os_string());
+    }
+    Ok(arguments)
+}
+
+/// Runs the editor with `arguments` after the arguments of `$VISUAL` or
+/// `$EDITOR`, and waits for the editor to exit. Prints a hint if no editor
+/// is set.
+fn run_editor(ctx: &mut Ctx<'_>, arguments: Vec<OsString>) -> CliResult<()> {
     let Some(editor) = &ctx.editor else {
         writeln!(ctx.out, "Set $EDITOR to open notes from cairn.")?;
         return Ok(());
     };
     // The editor value can contain arguments, as in `code --wait`.
-    let (program, arguments) = command_line("the editor in $VISUAL or $EDITOR", editor)?;
-    let status = Command::new(&program).args(arguments).arg(file).status()?;
+    let (program, editor_arguments) = command_line("the editor in $VISUAL or $EDITOR", editor)?;
+    let status = Command::new(&program)
+        .args(editor_arguments)
+        .args(arguments)
+        .status()?;
     if !status.success() {
         return fail(format!("{program} exited with {status}"));
     }
@@ -239,7 +296,30 @@ pub fn open_file_in_editor(ctx: &mut Ctx<'_>, file: &Path) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    use super::line_arguments;
     use crate::app::testing::{cairn, file};
+
+    #[test]
+    fn the_line_argument_puts_the_line_and_the_file_in_place() {
+        let file = Path::new("/vault/todo.txt");
+        let words =
+            |line_arg: &str| -> Vec<OsString> { line_arguments(line_arg, 3, file).unwrap() };
+        let strings =
+            |words: &[&str]| -> Vec<OsString> { words.iter().map(OsString::from).collect() };
+        // Without `{file}`, the path follows the words.
+        assert_eq!(words("+{line}"), strings(&["+3", "/vault/todo.txt"]));
+        assert_eq!(words("{file}:{line}"), strings(&["/vault/todo.txt:3"]));
+        assert_eq!(
+            words("-g {file}:{line}"),
+            strings(&["-g", "/vault/todo.txt:3"])
+        );
+        // An empty value opens the file at its start.
+        assert_eq!(words(""), strings(&["/vault/todo.txt"]));
+        assert!(line_arguments("'+{line}", 3, file).is_err());
+    }
 
     #[test]
     fn creates_lists_and_finds_notes() {
@@ -257,7 +337,6 @@ mod tests {
                 "Sync",
                 "design",
             ],
-            "",
         )
         .unwrap();
         assert_eq!(
@@ -266,22 +345,22 @@ mod tests {
         );
         // A second note in the same minute gets the next minute as its id.
         assert_eq!(
-            cairn(dir, &["note", "new", "--no-edit", "Merge"], "").unwrap(),
+            cairn(dir, &["note", "new", "--no-edit", "Merge"]).unwrap(),
             "notes/202611271031-merge.md\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "list"], "").unwrap(),
+            cairn(dir, &["note", "list"]).unwrap(),
             "202611271030  Sync design\n202611271031  Merge\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "list", "--tag", "sync"], "").unwrap(),
+            cairn(dir, &["note", "list", "--tag", "sync"]).unwrap(),
             "202611271030  Sync design\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "find", "merge"], "").unwrap(),
+            cairn(dir, &["note", "find", "merge"]).unwrap(),
             "202611271031  Merge\n"
         );
-        let shown = cairn(dir, &["note", "show", "sync design"], "").unwrap();
+        let shown = cairn(dir, &["note", "show", "sync design"]).unwrap();
         assert_eq!(shown, file(dir, "notes/202611271030-sync-design.md"));
         assert!(shown.contains("title: Sync design"), "{shown}");
     }
@@ -298,14 +377,14 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("notes/b.md"), "# Beta\n").unwrap();
         assert_eq!(
-            cairn(dir, &["note", "backlinks", "Beta"], "").unwrap(),
+            cairn(dir, &["note", "backlinks", "Beta"]).unwrap(),
             "a  Alpha\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "check"], "").unwrap(),
+            cairn(dir, &["note", "check"]).unwrap(),
             "notes/a.md  [[ghost]]\n"
         );
-        assert!(cairn(dir, &["note", "show", "ghost"], "").is_err());
+        assert!(cairn(dir, &["note", "show", "ghost"]).is_err());
     }
 
     #[test]
@@ -321,7 +400,7 @@ mod tests {
             "Tile choices",
         ];
         assert_eq!(
-            cairn(dir, &new, "").unwrap(),
+            cairn(dir, &new).unwrap(),
             "notes/projects/kitchen/202611271030-tile-choices.md\n"
         );
         assert!(dir
@@ -329,12 +408,12 @@ mod tests {
             .exists());
         // The other commands find the note in its folder.
         assert_eq!(
-            cairn(dir, &["note", "list"], "").unwrap(),
+            cairn(dir, &["note", "list"]).unwrap(),
             "202611271030  Tile choices\n"
         );
         // A folder cannot leave `notes/`.
         let outside = ["note", "new", "--no-edit", "--dir", "../journal", "Out"];
-        assert!(cairn(dir, &outside, "").is_err());
+        assert!(cairn(dir, &outside).is_err());
         assert!(!dir.join("journal").exists());
     }
 
@@ -344,21 +423,21 @@ mod tests {
         let dir = vault.path();
         // Without a date, the day is today. The test clock is 2026-11-27.
         let journal = ["note", "journal", "--no-edit"];
-        assert_eq!(cairn(dir, &journal, "").unwrap(), "journal/2026-11-27.md\n");
+        assert_eq!(cairn(dir, &journal).unwrap(), "journal/2026-11-27.md\n");
         assert_eq!(file(dir, "journal/2026-11-27.md"), "# 2026-11-27\n");
 
         // A second run does not change what a person wrote in the note.
         std::fs::write(dir.join("journal/2026-11-27.md"), "# Friday\n\nNotes.\n").unwrap();
-        assert_eq!(cairn(dir, &journal, "").unwrap(), "journal/2026-11-27.md\n");
+        assert_eq!(cairn(dir, &journal).unwrap(), "journal/2026-11-27.md\n");
         assert_eq!(file(dir, "journal/2026-11-27.md"), "# Friday\n\nNotes.\n");
 
         // A date selects another day. A text that is not a date is an
         // error, and no file is written.
         assert_eq!(
-            cairn(dir, &["note", "journal", "2026-12-01", "--no-edit"], "").unwrap(),
+            cairn(dir, &["note", "journal", "2026-12-01", "--no-edit"]).unwrap(),
             "journal/2026-12-01.md\n"
         );
-        assert!(cairn(dir, &["note", "journal", "tomorrow"], "").is_err());
+        assert!(cairn(dir, &["note", "journal", "tomorrow"]).is_err());
         assert!(!dir.join("journal/tomorrow.md").exists());
     }
 
@@ -383,7 +462,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            cairn(dir, &["note", "related", "Tiles"], "").unwrap(),
+            cairn(dir, &["note", "related", "Tiles"]).unwrap(),
             "Links to: 2\n\
              \x20 grout  Grout\n\
              \x20 missing  (no such note)\n\
@@ -399,10 +478,10 @@ mod tests {
         // can read the counts.
         std::fs::write(dir.join("notes/alone.md"), "# Alone\n").unwrap();
         assert_eq!(
-            cairn(dir, &["note", "related", "alone"], "").unwrap(),
+            cairn(dir, &["note", "related", "alone"]).unwrap(),
             "Links to: 0\nLinked from: 0\nProjects: 0\nTasks: 0\n"
         );
-        assert!(cairn(dir, &["note", "related", "nothing"], "").is_err());
+        assert!(cairn(dir, &["note", "related", "nothing"]).is_err());
     }
 
     #[test]
@@ -421,7 +500,7 @@ mod tests {
 
         let import = ["note", "import", source.path().to_str().unwrap()];
         assert_eq!(
-            cairn(dir, &import, "").unwrap(),
+            cairn(dir, &import).unwrap(),
             "imported 2 notes, skipped 1 that already exist\n"
         );
         // The copies have the same paths and the same text as the sources.
@@ -432,7 +511,7 @@ mod tests {
 
         // A second import adds nothing.
         assert_eq!(
-            cairn(dir, &import, "").unwrap(),
+            cairn(dir, &import).unwrap(),
             "imported 0 notes, skipped 3 that already exist\n"
         );
     }
@@ -446,17 +525,16 @@ mod tests {
             cairn(
                 dir,
                 &["note", "template", "new", "--no-edit", "work/standup"],
-                ""
             )
             .unwrap(),
             "notes/templates/work/standup.md\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "template", "show", "work/standup"], "").unwrap(),
+            cairn(dir, &["note", "template", "show", "work/standup"]).unwrap(),
             "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "template", "open", "work/standup"], "").unwrap(),
+            cairn(dir, &["note", "template", "open", "work/standup"]).unwrap(),
             "Set $EDITOR to open notes from cairn.\n"
         );
 
@@ -467,7 +545,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            cairn(dir, &["note", "template", "list"], "").unwrap(),
+            cairn(dir, &["note", "template", "list"]).unwrap(),
             "meeting\nwork/standup\n"
         );
         assert_eq!(
@@ -482,7 +560,6 @@ mod tests {
                     "Weekly",
                     "sync",
                 ],
-                "",
             )
             .unwrap(),
             "notes/202611271030-weekly-sync.md\n"
@@ -492,17 +569,16 @@ mod tests {
             "---\nid: \"202611271030\"\ntitle: \"Weekly sync\"\ntype: meeting\n---\n\n# Weekly sync (2026-11-27)\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "template", "rm", "work/standup"], "").unwrap(),
+            cairn(dir, &["note", "template", "rm", "work/standup"]).unwrap(),
             "removed  notes/templates/work/standup.md\n"
         );
         assert_eq!(
-            cairn(dir, &["note", "template", "list"], "").unwrap(),
+            cairn(dir, &["note", "template", "list"]).unwrap(),
             "meeting\n"
         );
         assert!(cairn(
             dir,
             &["note", "new", "--no-edit", "--template", "missing", "Nope"],
-            "",
         )
         .is_err());
     }

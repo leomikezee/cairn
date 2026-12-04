@@ -44,7 +44,6 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> CliResult<()> {
     let mut out = io::stdout().lock();
-    let mut input = io::stdin().lock();
     match cli.command {
         Command::Init { path } => config::init(path.or(cli.vault), &mut out),
         // The skill does not depend on a vault, so this arm resolves none.
@@ -69,6 +68,7 @@ fn run(cli: Cli) -> CliResult<()> {
                 hour: clock.hour,
                 minute: clock.minute,
                 editor: editor(),
+                line_arg: config.line_arg(),
                 config_path,
                 no_color,
                 rules: config.rules(),
@@ -81,7 +81,6 @@ fn run(cli: Cli) -> CliResult<()> {
                 theme: config.theme(no_color),
                 preview_command: config.preview_command(),
                 out: &mut out,
-                input: &mut input,
             };
             app::run(command, &mut ctx)
         }
