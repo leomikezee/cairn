@@ -105,12 +105,10 @@ pub fn next_occurrence(task: &Task, completed_on: Date, keys: &TagKeys) -> Optio
         .collect();
     // The date that the other dates of the task keep their distance from.
     let anchor = due.or(defers.first().map(|(_, date)| *date));
-    let base = if recurrence.strict {
-        anchor.unwrap_or(completed_on)
-    } else {
-        completed_on
+    let next = match (recurrence.strict, anchor) {
+        (true, Some(anchor)) => strict_next(&recurrence, anchor, completed_on)?,
+        _ => recurrence.advance(completed_on)?,
     };
-    let next = recurrence.advance(base)?;
 
     let mut copy = task.clone();
     copy.uncomplete(keys);
@@ -133,6 +131,31 @@ pub fn next_occurrence(task: &Task, completed_on: Date, keys: &TagKeys) -> Optio
         None => copy.set_due(Some(next), keys),
     }
     Some(copy)
+}
+
+/// Returns the first date that is a whole number of intervals after
+/// `anchor` and after `completed_on`. A task completed late then keeps its
+/// rhythm, on the same weekday or the same day of the month, and the next
+/// task is not overdue at once. Returns `None` if the date is outside the
+/// supported years.
+///
+/// Each date counts from `anchor` and not from the date before it, so that
+/// the last day of a short month does not move the later dates. One month
+/// after January 31 is the last day of February, and two months after it
+/// is March 31.
+fn strict_next(recurrence: &Recurrence, anchor: Date, completed_on: Date) -> Option<Date> {
+    let mut steps = 1;
+    loop {
+        let interval = Recurrence {
+            count: recurrence.count.checked_mul(steps)?,
+            ..*recurrence
+        };
+        let next = interval.advance(anchor)?;
+        if next > completed_on {
+            return Some(next);
+        }
+        steps += 1;
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +228,29 @@ mod tests {
         let task = Task::parse("Pay rent due:2026-11-30 rec:+1m");
         let next = next_occurrence(&task, d("2026-12-03"), &keys()).unwrap();
         assert_eq!(next.to_string(), "Pay rent due:2026-12-30 rec:+1m");
+    }
+
+    #[test]
+    fn a_late_strict_repeat_catches_up_past_the_date_of_completion() {
+        // Three weeks late. The next date is the first Friday after the
+        // completion, so the task keeps its weekday and is not overdue.
+        let task = Task::parse("Water plants due:2026-11-06 rec:+1w");
+        let next = next_occurrence(&task, d("2026-11-27"), &keys()).unwrap();
+        assert_eq!(next.to_string(), "Water plants due:2026-12-04 rec:+1w");
+
+        // The months count from the old due date, so the end of February
+        // does not move the date to the 28th.
+        let task = Task::parse("Pay rent due:2027-01-31 rec:+1m");
+        let next = next_occurrence(&task, d("2027-03-02"), &keys()).unwrap();
+        assert_eq!(next.to_string(), "Pay rent due:2027-03-31 rec:+1m");
+
+        // A defer date keeps its lead time to the new due date.
+        let task = Task::parse("Report due:2026-11-06 t:2026-11-04 rec:+1w");
+        let next = next_occurrence(&task, d("2026-11-20"), &keys()).unwrap();
+        assert_eq!(
+            next.to_string(),
+            "Report due:2026-11-27 t:2026-11-25 rec:+1w"
+        );
     }
 
     #[test]

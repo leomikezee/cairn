@@ -19,6 +19,7 @@ use cairn_core::{CheckedRef, DirStorage, Storage, Vault};
 
 use crate::app::{command_line, fail, CliResult, Clock, Ctx};
 use crate::cli::PomoCommand;
+use crate::config::ON_FINISH_SETTING;
 
 /// The name of the state file in the state directory of Cairn.
 const STATE_FILE: &str = "pomo.state";
@@ -302,13 +303,15 @@ fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
     if let Some(command) = &ctx.on_finish {
         // The setting can contain arguments, as in `notify-send Cairn`. The
         // message is the last argument.
-        let (program, arguments) = command_line("on_finish", command)?;
+        let (program, arguments) = command_line(ON_FINISH_SETTING, command)?;
         let status = Command::new(&program)
             .args(arguments)
             .arg(&message)
             .status()?;
         if !status.success() {
-            return fail(format!("on_finish: {program} exited with {status}"));
+            return fail(format!(
+                "{ON_FINISH_SETTING}: {program} exited with {status}"
+            ));
         }
     }
     Ok(())

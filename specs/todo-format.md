@@ -128,7 +128,7 @@ The value of `rec:` is a whole number of 1 or more and a unit. An optional
 | Tag | The next task is one interval after |
 |---|---|
 | `rec:2w` | The date of completion |
-| `rec:+2w` | The previous due date. If the task has no due date, the previous defer date. |
+| `rec:+2w` | The previous due date. If the task has no due date, the previous defer date. If that date plus one interval is not after the date of completion, Cairn adds more intervals until the date is after it. A task completed late then keeps its rhythm. |
 
 When you complete a repeating task, Cairn moves the completed task to
 `done.txt` and puts the next task on its line.

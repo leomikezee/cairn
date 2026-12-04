@@ -87,9 +87,12 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             };
             for (date, entry) in vault.agenda(ctx.today, until) {
                 let mark = if date < ctx.today { OVERDUE_LABEL } else { "" };
+                // The column of the mark is as wide as the label, so the
+                // references start in one column.
+                let width = OVERDUE_LABEL.len();
                 writeln!(
                     ctx.out,
-                    "{date}  {mark:<7}  {}  {}",
+                    "{date}  {mark:<width$}  {}  {}",
                     listed_ref(&entry),
                     entry.task
                 )?;

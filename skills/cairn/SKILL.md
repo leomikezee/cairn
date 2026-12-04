@@ -157,7 +157,7 @@ x 2026-11-28 2026-11-27 Call Bob about the tiles +kitchen @phone pri:A
 | `@name` | The context, such as `@phone` or `@home` |
 | `due:YYYY-MM-DD` | The due date |
 | `t:YYYY-MM-DD` | With the default config, the defer date. See "Hidden tasks". |
-| `rec:2w` | The task repeats 2 weeks after completion. Units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date. |
+| `rec:2w` | The task repeats 2 weeks after completion. Units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, and skips ahead to the first date after the completion. |
 | `pri:A` | The priority that a completed task had |
 | `note:<id>` | The task refers to the note with this id |
 

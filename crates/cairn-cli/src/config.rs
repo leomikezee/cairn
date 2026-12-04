@@ -40,6 +40,10 @@ const CONFIG_FILE: &str = "config.toml";
 const VAULT_SETTING: &str = "vault";
 /// The environment variable that names the vault folder.
 pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
+/// The name of the setting of the `[pomo]` table with the command that
+/// `cairn pomo wait` runs, for error messages. It is the name of the field
+/// [`Pomo::on_finish`].
+pub const ON_FINISH_SETTING: &str = "on_finish";
 
 /// Returns the folder for the state of this device, such as the pomodoro
 /// timer that runs. The folder is outside the vault, so the state does not

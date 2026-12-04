@@ -45,6 +45,7 @@ ls crates/cairn-core/src
 | `tui/state/layout.rs` | The lines between the panes, and the drags of the mouse |
 | `tui/state/notes.rs` | The folders of the Notes tab, the preview of a note, and the things that belong to a note |
 | `tui/state/rows.rs` | The rows of a pane, and the functions that build them |
+| `tui/state/tests.rs` | The tests of the state of the interface |
 | `tui/browse.rs` | The folders of the notes, for the Notes tab |
 | `tui/calendar.rs` | The Gregorian and 干支 month and year grids of the calendar |
 | `tui/keys.rs` | The table of the keys: what each key does and when the bottom rows show it |
@@ -52,13 +53,14 @@ ls crates/cairn-core/src
 | `tui/signals.rs` | The signals that end the interface from outside, such as SIGTERM. The interface gives the terminal back before it ends. |
 | `tui/theme.rs` | The colors and the styles of the interface |
 | `tui/view.rs` | The layout and the drawing of the interface |
+| `tui/view/tests.rs` | The tests of the layout and the drawing |
 | `tui/watch.rs` | The file watcher of the interface |
 | `config.rs` | The config file and the choice of the vault folder |
 
 To list the files, run this command from the repository root:
 
 ```sh
-ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state
+ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state crates/cairn-cli/src/tui/view
 ```
 
 ## Other directories

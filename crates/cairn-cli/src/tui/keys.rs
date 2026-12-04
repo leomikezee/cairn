@@ -292,6 +292,9 @@ impl Situation {
         let focus = app.focus();
         let in_list = focus == Focus::List;
         let selected = app.current().map(|row| row.kind);
+        // Each build of the panes builds the rows of the details, so build
+        // them once for the three fields that need them.
+        let panes = app.panes();
         Situation {
             input: matches!(app.mode(), Mode::Input { .. }),
             confirm: matches!(app.mode(), Mode::ConfirmDelete(..)),
@@ -317,9 +320,9 @@ impl Situation {
                 Some(RowKind::Task(kind, _)) => Some(kind),
                 _ => None,
             },
-            more_panes: app.panes().len() > 1,
-            pane_left: app.side_pane(-1).is_some(),
-            pane_right: app.side_pane(1).is_some(),
+            more_panes: panes.len() > 1,
+            pane_left: app.side_pane_in(&panes, -1).is_some(),
+            pane_right: app.side_pane_in(&panes, 1).is_some(),
             archivable: app.unarchived() > 0,
             many_rows: app.rows().len() > 1,
             filtered: !app.filter().is_empty(),
