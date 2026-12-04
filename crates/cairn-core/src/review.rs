@@ -6,7 +6,9 @@ use crate::query::{Filter, Show};
 use crate::task::CONTEXT_PREFIX;
 use crate::vault::{Entry, ListKind, Vault};
 
-/// The number of days after today that a review looks at for due dates.
+/// The number of days that a review looks at, today included: the days
+/// from today on for due dates, and the days up to today for completed
+/// tasks.
 pub const REVIEW_DAYS: i64 = 7;
 
 /// The reason that a group of tasks is in the review.
@@ -19,14 +21,15 @@ pub enum SectionKind {
     Unarchived,
     /// The due date is before today.
     Overdue,
-    /// The due date is today or in this number of days after today.
+    /// The due date is in this number of days from today on, today
+    /// included.
     DueSoon(i64),
     /// The task has a context that hides it from the next actions.
     Context(String),
     /// The task has a tag that hides it from the next actions today.
     Tag(String),
-    /// The task was completed today or in this number of days before
-    /// today, in any list.
+    /// The task was completed in this number of days up to today, today
+    /// included, in any list.
     Done(i64),
 }
 
@@ -76,8 +79,9 @@ impl Vault {
     /// Returns the review for `today`. Returns `None` if the date is too
     /// near the end of the supported range.
     pub fn review(&self, today: Date) -> Option<Review<'_>> {
-        let until = today.add_days(REVIEW_DAYS)?;
-        let since = today.add_days(-REVIEW_DAYS)?;
+        // Today is one of the days, so the last day is one less away.
+        let until = today.add_days(REVIEW_DAYS - 1)?;
+        let since = today.add_days(-(REVIEW_DAYS - 1))?;
         let todo = self.open_in(&ListKind::Todo);
         let completed = self.query(&Filter {
             show: Show::Completed,
@@ -245,6 +249,35 @@ mod tests {
             lines(&review.done),
             vec![(inbox, 1), (todo, 1), (ListKind::Done, 0)]
         );
+    }
+
+    #[test]
+    fn the_review_looks_at_seven_days_with_today() {
+        // Today is 2026-11-27. The 7 days of due dates end on 2026-12-03,
+        // and the 7 days of completed tasks start on 2026-11-21.
+        let storage = MemoryStorage::with_files(&[(
+            "todo.txt",
+            "Last day due:2026-12-03\n\
+                 Day after due:2026-12-04\n\
+                 x 2026-11-21 First day\n\
+                 x 2026-11-20 Day before\n",
+        )]);
+        let vault = Vault::load(&storage).unwrap().with_rules(rules());
+        let review = vault.review(today()).unwrap();
+        let texts = |section: &Section<'_>| -> Vec<String> {
+            section
+                .entries
+                .iter()
+                .map(|entry| entry.task.to_string())
+                .collect()
+        };
+        let due_soon = review
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::DueSoon(REVIEW_DAYS))
+            .unwrap();
+        assert_eq!(texts(due_soon), vec!["Last day due:2026-12-03"]);
+        assert_eq!(texts(&review.done), vec!["x 2026-11-21 First day"]);
     }
 
     #[test]
