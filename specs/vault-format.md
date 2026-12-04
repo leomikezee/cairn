@@ -213,15 +213,10 @@ hide_tags = []
 ## Notes
 
 - `notes/` contains notes. `notes/` can contain subfolders.
-- `journal/` contains one note for each day. The file name is
-  `YYYY-MM-DD.md`. `journal/` can contain subfolders, such as
-  `journal/2026/`. A file named `YYYY-MM-DD.md` in a subfolder is the
-  journal note of that day too. Cairn creates a new journal note in
-  `journal/` itself, and only for a day that has no journal note in any
-  folder.
-- If two folders hold a note for the same day, the note that comes first
-  in index order is the journal note of the day. See
-  [Order of notes](note-format.md#order-of-notes).
+- `journal/` contains one note for each day, `journal/YYYY-MM-DD.md`.
+  Cairn creates the journal note of a day when the day has none.
+- `journal/` can contain subfolders. A note in a subfolder is a note, but
+  it is not the journal note of a day, also when its name is a date.
 - Only a file with a name that ends in `.md` is a note.
 - Cairn ignores files and folders with names that start with a dot.
 

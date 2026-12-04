@@ -312,7 +312,7 @@ note.
 | Command | Effect |
 |---|---|
 | `add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Adds a note in `notes/`, prints its path, and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
-| `journal [DATE] [--no-edit]` | Opens the journal note of a day in the editor. The note is `YYYY-MM-DD.md` in `journal/` or in a subfolder of it. If the day has none, creates `journal/YYYY-MM-DD.md` first, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
+| `journal [DATE] [--no-edit]` | Opens the journal note of a day in the editor. The note is `journal/YYYY-MM-DD.md`. If the day has none, creates it first, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
 | `list [-t TAG] [WORD...]` | Shows the id and the title of each note. With words, shows only the notes that contain every word in the title or in the text. Case does not matter. With a tag, shows only the notes that have the tag. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `show NOTE` | Prints the note. |
 | `edit NOTE` | Opens the note in the editor. |

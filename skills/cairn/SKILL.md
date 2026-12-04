@@ -50,7 +50,7 @@ files that exist, and writes the path of the vault to the config file.
 | `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
 | `cairn.toml` | | The settings that every device shares: the views, the pomodoro lengths, and the calendar |
 | `notes/` | | Notes. Subfolders are allowed. |
-| `journal/` | | One note for each day, named `YYYY-MM-DD.md`. Subfolders such as `journal/2026/` are allowed. |
+| `journal/` | | One note for each day, `journal/YYYY-MM-DD.md`. A note in a subfolder of `journal/` is not the note of a day. |
 | `notes/templates/` | | Handlebars Markdown templates for new notes. Subfolders are allowed. Not indexed as notes. |
 
 There are no other todo files. Words in a task say what the task belongs
@@ -233,7 +233,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | Command | Effect |
 |---|---|
 | `cairn note add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Always pass `--no-edit`, then write the body into the file. |
-| `cairn note journal [DATE] --no-edit` | Prints the path of the journal note of a day. If the day has no note in `journal/` or a subfolder of it, creates `journal/YYYY-MM-DD.md` first. The default day is today. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note journal [DATE] --no-edit` | Prints the path of the journal note of a day. If `journal/YYYY-MM-DD.md` does not exist, creates it first. The default day is today. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note list [-t TAG] [WORD...]` | Shows the id and the title of each note. Words and a tag narrow the list to the notes that contain every word and have the tag. |
 | `cairn note show NOTE` | Prints a note |
 | `cairn note related NOTE` | Shows the links of a note, the notes that link to it, its projects, and the open tasks that refer to it |

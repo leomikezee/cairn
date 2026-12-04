@@ -209,13 +209,15 @@ impl Note {
     }
 
     /// Returns the day of a journal note, from its file name
-    /// `YYYY-MM-DD.md`. Returns `None` for a note that is not in the
-    /// journal folder, and for a journal note with another name.
+    /// `YYYY-MM-DD.md` directly in the journal folder. Returns `None` for a
+    /// note in another folder, also a subfolder of the journal folder, and
+    /// for a journal note with another name.
     pub fn journal_date(&self) -> Option<Date> {
         let in_journal = self
             .path
             .strip_prefix(JOURNAL_DIR)
-            .is_some_and(|rest| rest.starts_with(SEPARATOR));
+            .and_then(|rest| rest.strip_prefix(SEPARATOR))
+            .is_some_and(|name| !name.contains(SEPARATOR));
         if in_journal {
             Date::parse(self.stem())
         } else {
@@ -588,18 +590,14 @@ impl Lookup {
         }
     }
 
-    /// Returns the position of the note for a wikilink target.
-    ///
-    /// The whole target is a name first, because a title can contain a
-    /// `#`. If no note has that name, the name is the longest text before a
-    /// `#` that names a note. The rest is a heading that Cairn ignores.
+    /// Returns the position of the note for a wikilink target. The name is
+    /// the text before the first `#`. The rest is a heading that Cairn
+    /// ignores.
     fn resolve(&self, target: &str) -> Option<usize> {
-        let target = target.trim();
-        self.find(target).or_else(|| {
-            target
-                .rmatch_indices(HEADING_MARK)
-                .find_map(|(end, _)| self.find(target[..end].trim()))
-        })
+        let name = target
+            .split_once(HEADING_MARK)
+            .map_or(target, |(name, _)| name);
+        self.find(name.trim())
     }
 
     /// Returns the position of the note with a name. Compares the name with
@@ -865,10 +863,8 @@ impl NoteIndex {
         Ok(note)
     }
 
-    /// Returns the journal note of a day. That is the first note in index
-    /// order whose file is `YYYY-MM-DD.md` in `journal/` or in a subfolder
-    /// of it, such as `journal/2026/2026-11-27.md`. If the day has no
-    /// journal note, creates `journal/YYYY-MM-DD.md` with one heading, the
+    /// Returns the journal note of a day, the note
+    /// `journal/YYYY-MM-DD.md`. If the day has no journal note, creates `journal/YYYY-MM-DD.md` with one heading, the
     /// date, and adds the note to the index. A journal note that exists
     /// stays as it is.
     pub fn journal<S: Storage + ?Sized>(&mut self, storage: &mut S, day: Date) -> Result<Note> {
@@ -1131,7 +1127,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_with_a_number_sign_resolves_before_a_heading() {
+    fn the_first_number_sign_starts_the_heading_of_a_link() {
         let index = NoteIndex::from_notes(vec![
             Note::parse("notes/a.md", "---\ntitle: \"Part #1\"\n---\n"),
             Note::parse(
@@ -1139,19 +1135,13 @@ mod tests {
                 "# Part\n\nSee [[Part #1]] and [[Part#intro]].\n",
             ),
         ]);
-        // The whole text is a title, so the `#` is not a heading here.
-        assert_eq!(index.resolve("Part #1").unwrap().path, "notes/a.md");
-        // The longest name wins, so the last `#` starts the heading.
-        assert_eq!(index.resolve("part #1#summary").unwrap().path, "notes/a.md");
-        // No note has the whole text as a name, so the text before the `#`
-        // is the name.
+        // The text before the first `#` is the name, so a title with a `#`
+        // is found only by its id or its file name.
+        assert_eq!(index.resolve("Part #1").unwrap().path, "notes/b.md");
         assert_eq!(index.resolve("Part#intro").unwrap().path, "notes/b.md");
         assert_eq!(index.resolve(" Part # intro ").unwrap().path, "notes/b.md");
+        assert_eq!(index.resolve("a#1").unwrap().path, "notes/a.md");
         assert!(index.resolve("#intro").is_none());
-
-        let a = index.resolve("Part #1").unwrap();
-        assert_eq!(paths(&index.backlinks(a)), vec!["notes/b.md"]);
-        assert!(index.broken_links().is_empty());
     }
 
     #[test]
@@ -1198,6 +1188,7 @@ mod tests {
         // note of a day.
         for path in [
             "journal/ideas.md",
+            "journal/2026/2026-11-27.md",
             "notes/2026-11-27.md",
             "journalx/2026-11-27.md",
         ] {
@@ -1425,15 +1416,16 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_journal_note_of_a_day_in_a_subfolder() {
+    fn a_note_in_a_subfolder_of_the_journal_is_not_the_note_of_a_day() {
         let mut storage =
             MemoryStorage::with_files(&[("journal/2026/2026-11-26.md", "# Thursday\n")]);
         let mut index = NoteIndex::load(&storage).unwrap();
-        let before = storage.clone();
-        let thursday = index.journal(&mut storage, d("2026-11-26")).unwrap();
-        assert_eq!(thursday.path, "journal/2026/2026-11-26.md");
-        assert_eq!(storage, before);
+        // The file is still a note.
         assert_eq!(index.notes().len(), 1);
+        assert_eq!(index.notes()[0].journal_date(), None);
+        let thursday = index.journal(&mut storage, d("2026-11-26")).unwrap();
+        assert_eq!(thursday.path, "journal/2026-11-26.md");
+        assert_eq!(index.notes().len(), 2);
     }
 
     #[test]

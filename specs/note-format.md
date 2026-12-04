@@ -41,9 +41,9 @@ notes/projects/kitchen/202611271030-tile-choices.md
   `title`. The front matter also contains the `type` and the `tags` if you
   give them.
 
-A note with a different file name is valid. The file name of a note in
-`journal/` is `YYYY-MM-DD.md`. The note can be in a subfolder of
-`journal/`, such as `journal/2026/2026-11-27.md`.
+A note with a different file name is valid. The journal note of a day is
+`journal/YYYY-MM-DD.md`. A note in a subfolder of `journal/` is not the
+journal note of a day.
 
 When Cairn creates the journal note of a day, the file has one line, a
 heading with the date:
@@ -52,9 +52,8 @@ heading with the date:
 # 2026-11-27
 ```
 
-The title of the note is therefore the date. Cairn creates the file in
-`journal/` only if the day has no journal note in `journal/` or in a
-subfolder of it. A journal note that exists stays as it is.
+The title of the note is therefore the date. Cairn creates the file only
+if it does not exist. A journal note that exists stays as it is.
 
 ## Front matter
 
@@ -102,8 +101,7 @@ The title is the first of these that exists:
 ### Order of notes
 
 Cairn reads the notes in this order. When two notes match the same
-wikilink, or hold the journal note of the same day, the first note in
-this order wins.
+wikilink, the first note in this order wins.
 
 1. `notes/` comes before `journal/`.
 2. In each folder, the files come first, sorted by name. The subfolders
@@ -119,7 +117,7 @@ A wikilink in a note links to another note.
 | `[[202611271030-sync-design]]` | The note with that file name |
 | `[[Sync design]]` | The note with that title |
 | `[[target\|shown text]]` | `target`. The note displays "shown text". |
-| `[[target#heading]]` | `target`. Cairn ignores the heading. |
+| `[[target#heading]]` | `target`. The first `#` starts the heading, and Cairn ignores the heading. |
 
 To find the target, Cairn compares the text with these values, in this
 order:
@@ -134,10 +132,9 @@ the same title, the first note in the [order of notes](#order-of-notes) is
 the target. A wikilink with no match is a broken link. A broken link is
 valid.
 
-A title can contain a `#`, as in "Part #1". Cairn therefore compares the
-whole text first. If the whole text matches no note, Cairn takes the
-longest text before a `#` that matches a note, and ignores the rest as a
-heading.
+A link compares only the text before the first `#`. A note with a `#` in
+its title, as in "Part #1", can be linked by its id, its file name, or an
+alias without a `#`.
 
 A wikilink in a code span or in a code block is not a link. An embed,
 `![[target]]`, is not a link either.
