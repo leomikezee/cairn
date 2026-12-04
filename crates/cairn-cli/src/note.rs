@@ -4,10 +4,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cairn_core::note::{create_template, list_templates, read_template, remove_template};
+use cairn_core::note::{create_template, list_templates, read_template};
 use cairn_core::storage::SEPARATOR;
 use cairn_core::task::PROJECT_PREFIX;
-use cairn_core::{Link, NewNote, Note, NoteIndex, Related, Vault};
+use cairn_core::{Error, Link, NewNote, Note, NoteIndex, Related, Vault};
 
 use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
@@ -101,24 +101,16 @@ fn run_template(command: TemplateCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 writeln!(ctx.out, "{name}")?;
             }
         }
-        TemplateCommand::New { no_edit, name } => {
-            let path = create_template(&mut ctx.storage, &name)?;
+        TemplateCommand::Edit { name } => {
+            // Keep a template that exists, and create a missing one with
+            // the starter text.
+            let path = match read_template(&ctx.storage, &name) {
+                Ok((path, _)) => path,
+                Err(Error::NoTemplate(_)) => create_template(&mut ctx.storage, &name)?,
+                Err(error) => return Err(error.into()),
+            };
             writeln!(ctx.out, "{path}")?;
-            if !no_edit {
-                open_in_editor(ctx, &path)?;
-            }
-        }
-        TemplateCommand::Show { name } => {
-            let (_, text) = read_template(&ctx.storage, &name)?;
-            write!(ctx.out, "{text}")?;
-        }
-        TemplateCommand::Open { name } => {
-            let (path, _) = read_template(&ctx.storage, &name)?;
             open_in_editor(ctx, &path)?;
-        }
-        TemplateCommand::Rm { name } => {
-            let path = remove_template(&mut ctx.storage, &name)?;
-            writeln!(ctx.out, "removed  {path}")?;
         }
     }
     Ok(())
@@ -468,22 +460,19 @@ mod tests {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
 
-        assert_eq!(
-            cairn(
-                dir,
-                &["note", "template", "new", "--no-edit", "work/standup"],
-            )
-            .unwrap(),
-            "notes/templates/work/standup.md\n"
-        );
-        assert_eq!(
-            cairn(dir, &["note", "template", "show", "work/standup"]).unwrap(),
-            "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n"
-        );
-        assert_eq!(
-            cairn(dir, &["note", "template", "open", "work/standup"]).unwrap(),
-            "Set $EDITOR to open notes from cairn.\n"
-        );
+        // The tests have no editor, so the command prints the path and the
+        // hint. A missing template gets the starter text.
+        let edit = ["note", "template", "edit", "work/standup"];
+        let printed = "notes/templates/work/standup.md\nSet $EDITOR to open notes from cairn.\n";
+        assert_eq!(cairn(dir, &edit).unwrap(), printed);
+        let starter = "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n";
+        assert_eq!(file(dir, "notes/templates/work/standup.md"), starter);
+        // A template that exists keeps its text.
+        std::fs::write(dir.join("notes/templates/work/standup.md"), "# Mine\n").unwrap();
+        assert_eq!(cairn(dir, &edit).unwrap(), printed);
+        assert_eq!(file(dir, "notes/templates/work/standup.md"), "# Mine\n");
+        // A name that leaves the folder of the templates is an error.
+        assert!(cairn(dir, &["note", "template", "edit", "../escape"]).is_err());
 
         std::fs::write(
             dir.join("notes/templates/meeting.md"),
@@ -514,14 +503,6 @@ mod tests {
         assert_eq!(
             file(dir, "notes/202611271030-weekly-sync.md"),
             "---\nid: \"202611271030\"\ntitle: \"Weekly sync\"\ntype: meeting\n---\n\n# Weekly sync (2026-11-27)\n"
-        );
-        assert_eq!(
-            cairn(dir, &["note", "template", "rm", "work/standup"]).unwrap(),
-            "removed  notes/templates/work/standup.md\n"
-        );
-        assert_eq!(
-            cairn(dir, &["note", "template", "list"]).unwrap(),
-            "meeting\n"
         );
         assert!(cairn(
             dir,

@@ -314,10 +314,9 @@ note.
 | `related NOTE` | Shows what belongs to the note in four groups: the notes that it links to, the notes that link to it, its projects, and the open tasks that refer to it with a `note:` tag. Each group starts with its name and its count. |
 | `check` | Shows each wikilink that matches no note. |
 | `template list` | Lists the Markdown note templates in `notes/templates/`. |
-| `template new [--no-edit] NAME` | Creates a starter Handlebars template in `notes/templates/` and opens it in the editor. |
-| `template show NAME` | Prints a template from `notes/templates/`. |
-| `template open NAME` | Opens a template in `notes/templates/` in the editor. |
-| `template rm NAME` | Deletes a template from `notes/templates/`. |
+| `template edit NAME` | Opens the template `notes/templates/NAME.md` in the editor and prints its path. If the template does not exist, creates it first with a starter Handlebars text. `NAME` can have folders, such as `work/standup`. |
+
+A template is a plain file, so `cat` prints one and `rm` deletes one.
 
 To bring notes from another tool, copy their Markdown files into `notes/`,
 for example with `cp -rn old-notes/. vault/notes/`. A copied note keeps its

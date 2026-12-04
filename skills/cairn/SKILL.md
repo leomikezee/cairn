@@ -231,11 +231,13 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | `cairn note related NOTE` | Shows the links of a note, the notes that link to it, its projects, and the open tasks that refer to it |
 | `cairn note check` | Shows the wikilinks that match no note |
 | `cairn note template list` | Lists the Handlebars templates in `notes/templates/` |
-| `cairn note template new --no-edit NAME` | Creates a Handlebars template in `notes/templates/` and prints its path. Always pass `--no-edit`. |
-| `cairn note template show NAME` | Prints a template from `notes/templates/` |
-| `cairn note template rm NAME` | Deletes a template from `notes/templates/` |
 
-Do not run `cairn note open`. It starts an editor and waits for it.
+Do not run `cairn note open` or `cairn note template edit`. Each starts an
+editor and waits for it. To create, read, or change a template, use the
+file `notes/templates/NAME.md` directly. A template is Markdown with
+Handlebars variables: `{{id}}`, `{{title}}`, `{{slug}}`, `{{date}}`,
+`{{time}}`, `{{type}}`, `{{tags}}`, and `{{folder}}`. If the template has
+no front matter, Cairn adds the `id` and the `title` above it.
 
 To edit a note, edit its file. Keep the front matter and the `id`.
 

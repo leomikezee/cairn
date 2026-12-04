@@ -230,27 +230,10 @@ pub enum NoteCommand {
 pub enum TemplateCommand {
     /// List the note templates in notes/templates/
     List,
-    /// Create a template in notes/templates/ and open it in the editor
-    New {
-        /// Do not open the template in the editor
-        #[arg(long)]
-        no_edit: bool,
+    /// Open a template in the editor of $VISUAL or $EDITOR. Create the
+    /// template with starter text first if it does not exist.
+    Edit {
         /// The template name, such as meeting or work/standup
-        name: String,
-    },
-    /// Print a template
-    Show {
-        /// The template name, without .md
-        name: String,
-    },
-    /// Open a template in the editor of $VISUAL or $EDITOR
-    Open {
-        /// The template name, without .md
-        name: String,
-    },
-    /// Delete a template
-    Rm {
-        /// The template name, without .md
         name: String,
     },
 }

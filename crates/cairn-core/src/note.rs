@@ -700,7 +700,7 @@ impl NoteIndex {
             || folder.starts_with(&format!("{TEMPLATES_SUBDIR}{SEPARATOR}"))
         {
             return Err(Error::Invalid(format!(
-                "{TEMPLATES_DIR}/ holds templates, not notes. Use `cairn note template new` to create a template."
+                "{TEMPLATES_DIR}/ holds templates, not notes. Use `cairn note template edit` to create a template."
             )));
         }
         let dir = if folder.is_empty() {
