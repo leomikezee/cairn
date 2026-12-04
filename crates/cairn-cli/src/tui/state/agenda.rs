@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cairn_core::agenda::day_summaries;
+use cairn_core::agenda::{self, day_summaries, Day, DAYS_IN_WEEK};
 use cairn_core::ganzhi::GanZhi;
 
 use super::rows::{pomodoro_count, session_count, task_count};
@@ -16,8 +16,6 @@ const AGENDA_DAYS: i64 = 30;
 /// The text before a journal note, in a day of a large month grid and in
 /// the week view.
 const NOTE_ITEM_MARK: &str = "# ";
-/// The number of days in a week.
-const DAYS_IN_WEEK: i64 = 7;
 /// The number of months in a year.
 const MONTHS_IN_YEAR: i64 = 12;
 /// The title above the journal note in the day view.
@@ -193,22 +191,10 @@ impl App {
         self.select_list(first.unwrap_or(0));
     }
 
-    /// Returns the journal note of a day with its position in the note
-    /// index.
-    pub(super) fn journal_of(&self, day: Date) -> Option<(usize, &Note)> {
-        self.notes
-            .notes()
-            .iter()
-            .enumerate()
-            .find(|(_, note)| note.journal_date() == Some(day))
-    }
-
-    /// Returns the pomodoro sessions of a day.
-    pub(super) fn sessions_of(&self, day: Date) -> Vec<&Session> {
-        self.sessions
-            .iter()
-            .filter(|session| session.start.date == day)
-            .collect()
+    /// Returns everything of a day, as `cairn-core` gathers it for every
+    /// front end.
+    fn day_of(&self, date: Date) -> Day<'_> {
+        agenda::day(&self.vault, &self.notes, &self.sessions, self.today, date)
     }
 
     /// Returns the title of a day, such as
@@ -228,25 +214,23 @@ impl App {
     /// note, and the pomodoro sessions. The keys for a task work on the
     /// task rows.
     pub(super) fn day_rows(&self, day: Date) -> Vec<Row> {
-        let due = self.vault.due_on(day, self.today);
+        let day = self.day_of(day);
         let mut rows = vec![
-            title(self.day_title(day)),
-            title(format!("Due: {}", due.len())),
+            title(self.day_title(day.date)),
+            title(format!("Due: {}", day.due.len())),
         ];
-        rows.extend(task_rows(&due).into_iter().map(indented));
-        let done = self.vault.completed_on(day);
-        rows.push(title(format!("Done: {}", done.len())));
-        rows.extend(task_rows(&done).into_iter().map(indented));
-        if let Some((index, note)) = self.journal_of(day) {
+        rows.extend(task_rows(&day.due).into_iter().map(indented));
+        rows.push(title(format!("Done: {}", day.done.len())));
+        rows.extend(task_rows(&day.done).into_iter().map(indented));
+        if let Some((index, note)) = day.journal {
             rows.push(title(JOURNAL_TITLE.to_string()));
             rows.push(indented(Row {
                 text: journal_text(note),
                 kind: RowKind::Note(index),
             }));
         }
-        let sessions = self.sessions_of(day);
-        rows.push(title(format!("Pomodoro: {}", session_count(&sessions))));
-        for session in sessions {
+        rows.push(title(format!("Pomodoro: {}", session_count(&day.sessions))));
+        for session in &day.sessions {
             rows.push(indented(heading(session.to_line())));
         }
         rows
@@ -257,30 +241,22 @@ impl App {
     /// were completed on the day, the journal note, and the count of the
     /// pomodoro sessions.
     pub(super) fn week_rows(&self, day: Date) -> Vec<Row> {
-        let Some(monday) = day.week_start() else {
-            return Vec::new();
-        };
+        let week = agenda::week(&self.vault, &self.notes, &self.sessions, self.today, day);
         let mut rows = Vec::new();
-        for offset in 0..DAYS_IN_WEEK {
-            let Some(date) = monday.add_days(offset) else {
-                continue;
-            };
-            rows.push(title(self.day_title(date)));
-            let due = self.vault.due_on(date, self.today);
-            rows.extend(task_rows(&due).into_iter().map(indented));
+        for day in week {
+            rows.push(title(self.day_title(day.date)));
+            rows.extend(task_rows(&day.due).into_iter().map(indented));
             // A completed line starts with the completion marker, so it
             // differs from a task that is due.
-            let done = self.vault.completed_on(date);
-            rows.extend(task_rows(&done).into_iter().map(indented));
-            if let Some((index, note)) = self.journal_of(date) {
+            rows.extend(task_rows(&day.done).into_iter().map(indented));
+            if let Some((index, note)) = day.journal {
                 rows.push(indented(Row {
                     text: format!("{NOTE_ITEM_MARK}{}", journal_text(note)),
                     kind: RowKind::Note(index),
                 }));
             }
-            let sessions = self.sessions_of(date);
-            if !sessions.is_empty() {
-                rows.push(indented(heading(session_count(&sessions))));
+            if !day.sessions.is_empty() {
+                rows.push(indented(heading(session_count(&day.sessions))));
             }
         }
         rows

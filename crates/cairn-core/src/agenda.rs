@@ -10,7 +10,70 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::date::Date;
 use crate::note::{Note, NoteIndex};
 use crate::pomodoro::Session;
-use crate::vault::Vault;
+use crate::vault::{Entry, Vault};
+
+/// The number of days of a week. In every calendar of Cairn, a week starts
+/// on Monday.
+pub const DAYS_IN_WEEK: i64 = 7;
+
+/// Everything of one day, for a view of one day or of a week. Every front
+/// end shows the same things for a day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day<'a> {
+    pub date: Date,
+    /// The open tasks that are due on the day, as the agenda shows them.
+    pub due: Vec<Entry<'a>>,
+    /// The tasks that were completed on the day, from every list.
+    pub done: Vec<Entry<'a>>,
+    /// The journal note of the day, with its position in the note index.
+    pub journal: Option<(usize, &'a Note)>,
+    /// The pomodoro sessions and breaks that started on the day, in the
+    /// order of the log.
+    pub sessions: Vec<&'a Session>,
+}
+
+/// Returns everything of the day `date`. `today` decides which tasks the
+/// agenda hides, as in [`Vault::agenda`].
+pub fn day<'a>(
+    vault: &'a Vault,
+    notes: &'a NoteIndex,
+    sessions: &'a [Session],
+    today: Date,
+    date: Date,
+) -> Day<'a> {
+    Day {
+        date,
+        due: vault.due_on(date, today),
+        done: vault.completed_on(date),
+        journal: notes
+            .notes()
+            .iter()
+            .enumerate()
+            .find(|(_, note)| note.journal_date() == Some(date)),
+        sessions: sessions
+            .iter()
+            .filter(|session| session.start.date == date)
+            .collect(),
+    }
+}
+
+/// Returns the days of the week of `date`, from Monday to Sunday. A day
+/// outside the supported years is not in the result.
+pub fn week<'a>(
+    vault: &'a Vault,
+    notes: &'a NoteIndex,
+    sessions: &'a [Session],
+    today: Date,
+    date: Date,
+) -> Vec<Day<'a>> {
+    let Some(monday) = date.week_start() else {
+        return Vec::new();
+    };
+    (0..DAYS_IN_WEEK)
+        .filter_map(|offset| monday.add_days(offset))
+        .map(|date| day(vault, notes, sessions, today, date))
+        .collect()
+}
 
 /// The things of one day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -145,5 +208,59 @@ mod tests {
             ["garden", "kitchen"]
         );
         assert!(saturday.journal.is_empty());
+    }
+
+    #[test]
+    fn a_day_has_its_tasks_its_journal_note_and_its_sessions() {
+        let storage = MemoryStorage::with_files(&[
+            (
+                "todo.txt",
+                "Order tiles due:2026-11-28\nPay rent due:2026-12-20\n",
+            ),
+            ("done.txt", "x 2026-11-27 Buy milk\n"),
+            ("journal/2026-11-27.md", "# Friday\n"),
+            (
+                "pomodoro.txt",
+                "2026-11-27 10:30 25m Order tiles\n2026-11-28 09:00 25m\n",
+            ),
+        ]);
+        let vault = Vault::load(&storage).unwrap();
+        let notes = NoteIndex::load(&storage).unwrap();
+        let sessions = read_log(&storage).unwrap();
+        let today = d("2026-11-27");
+        let lines = |entries: &[Entry<'_>]| -> Vec<String> {
+            entries.iter().map(|entry| entry.task.to_string()).collect()
+        };
+
+        let friday = day(&vault, &notes, &sessions, today, today);
+        assert!(friday.due.is_empty());
+        assert_eq!(lines(&friday.done), vec!["x 2026-11-27 Buy milk"]);
+        assert_eq!(
+            friday.journal.map(|(_, note)| note.title.as_str()),
+            Some("Friday")
+        );
+        assert_eq!(friday.sessions.len(), 1);
+
+        let saturday = day(&vault, &notes, &sessions, today, d("2026-11-28"));
+        assert_eq!(lines(&saturday.due), vec!["Order tiles due:2026-11-28"]);
+        assert_eq!(saturday.journal, None);
+        assert_eq!(saturday.sessions[0].to_line(), "2026-11-28 09:00 25m");
+
+        // The week of a day runs from Monday to Sunday.
+        let week = week(&vault, &notes, &sessions, today, today);
+        let dates: Vec<String> = week.iter().map(|day| day.date.to_string()).collect();
+        assert_eq!(
+            dates,
+            vec![
+                "2026-11-23",
+                "2026-11-24",
+                "2026-11-25",
+                "2026-11-26",
+                "2026-11-27",
+                "2026-11-28",
+                "2026-11-29",
+            ]
+        );
+        assert_eq!(week[4], friday);
     }
 }

@@ -6,6 +6,8 @@
 //! a key press, for the bottom rows, and for a click on the bottom rows.
 //! A key therefore cannot act in one way and show in another.
 
+// `j` and `k` move the selected day in a grid of days by one week.
+use cairn_core::agenda::DAYS_IN_WEEK;
 use cairn_core::ListKind;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -32,9 +34,6 @@ const SUSPEND_CHORD_LABEL: &str = "Ctrl+Z";
 const JOURNAL_CHORD: char = 'n';
 /// The character that opens Cairn's config file with Ctrl.
 const CONFIG_CHORD: char = ',';
-/// The number of days that `j` and `k` move the selected day in a grid of
-/// days.
-const DAYS_IN_WEEK: i64 = 7;
 
 /// What a key does. The event loop of the interface applies an action to
 /// the state.
