@@ -255,6 +255,17 @@ impl Previewer {
         }
     }
 
+    /// Updates the preview command after the config file changes, clearing
+    /// cached previews if the command changed.
+    pub fn set_command(&mut self, command: Option<String>) {
+        if self.command != command {
+            self.command = command;
+            self.cache.clear();
+            self.bytes = 0;
+            self.job = None;
+        }
+    }
+
     /// Returns true while the program runs.
     pub fn busy(&self) -> bool {
         self.job.is_some()

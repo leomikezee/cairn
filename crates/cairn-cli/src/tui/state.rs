@@ -62,6 +62,12 @@ pub enum Prompt {
     Untag,
     /// The words that the rows of every tab must match.
     Filter,
+    /// The title of a new note.
+    NewNote,
+    /// The title of a new note created from a chosen template.
+    NewNoteFromTemplate,
+    /// The name of a new note template in `notes/templates/`.
+    NewTemplate,
 }
 
 impl Prompt {
@@ -73,6 +79,9 @@ impl Prompt {
             Prompt::Tag => "tag",
             Prompt::Untag => "untag",
             Prompt::Filter => "filter",
+            Prompt::NewNote => "new note",
+            Prompt::NewNoteFromTemplate => "new note from template",
+            Prompt::NewTemplate => "new template",
         }
     }
 }
@@ -88,6 +97,11 @@ pub enum Mode {
     ConfirmDelete(ListKind, usize),
     /// The interface waits for the list that a task moves to.
     MoveTo(ListKind, usize),
+    /// The interface waits for the person to choose a note template.
+    PickTemplate {
+        templates: Vec<String>,
+        selected: usize,
+    },
 }
 
 /// One tab of the interface.
@@ -253,6 +267,9 @@ pub struct App {
     selected: [usize; Tab::ALL.len()],
     rows: Vec<Row>,
     mode: Mode,
+    /// The template chosen in [`Mode::PickTemplate`], waiting for a note
+    /// title in [`Prompt::NewNoteFromTemplate`].
+    pending_template: Option<String>,
     /// The words that the rows must match. An empty value shows every row.
     filter: String,
     /// The folder that the Notes tab shows, as a path from the vault folder.
@@ -326,6 +343,7 @@ impl App {
             selected: [0; Tab::ALL.len()],
             rows: Vec::new(),
             mode: Mode::Normal,
+            pending_template: None,
             filter: String::new(),
             folder: browse::HOME.to_string(),
             view: AgendaView::Schedule,
@@ -404,12 +422,32 @@ impl App {
         !self.message.is_empty() && self.message == self.error
     }
 
+    /// Returns the label for an open input prompt.
+    pub fn prompt_label(&self, prompt: Prompt) -> String {
+        if prompt == Prompt::NewNoteFromTemplate {
+            if let Some(template) = &self.pending_template {
+                return format!("new note ({template})");
+            }
+        }
+        prompt.label().to_string()
+    }
+
     /// Reads the vault again, for changes that another program made. If a
     /// file cannot be read, the interface keeps everything that it shows.
     pub fn reload<S: Storage + ?Sized>(&mut self, storage: &S) -> CliResult<()> {
+        let rules = self.vault.rules().clone();
+        self.reload_with_rules(storage, rules)
+    }
+
+    /// Reads the vault again with updated view and tag rules.
+    pub fn reload_with_rules<S: Storage + ?Sized>(
+        &mut self,
+        storage: &S,
+        rules: Rules,
+    ) -> CliResult<()> {
         // Read every part before the first assignment. The rows hold the
         // positions of tasks, so they must not stay beside new lists.
-        let vault = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+        let vault = Vault::load(storage)?.with_rules(rules);
         let notes = NoteIndex::load(storage)?;
         let sessions = read_log(storage)?;
         let kept = self.kept_selection();
@@ -2682,6 +2720,83 @@ mod tests {
         assert_eq!(
             days,
             ["today", "tomorrow", "yesterday", "in 8 days", "3 days ago"]
+        );
+    }
+
+    #[test]
+    fn creates_a_note_and_a_note_from_a_template_in_the_current_folder() {
+        let mut storage = MemoryStorage::with_files(&[
+            ("notes/projects/tiles.md", "# Tiles\n"),
+            (
+                "notes/templates/meeting.md",
+                "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\ntype: meeting\n---\n\n# {{title}} ({{date}})\n",
+            ),
+            ("notes/templates/work/standup.md", "## Notes\n\n{{title}}\n"),
+        ]);
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+
+        // Outside the Notes tab, a new note goes into `notes/`.
+        app.ask(Prompt::NewNote);
+        *app.input_mut().unwrap() = Input::new("Quick idea".to_string());
+        let path = app.submit_at(&mut storage, 10, 30).unwrap();
+        assert_eq!(path.as_deref(), Some("notes/202611271030-quick-idea.md"));
+        assert!(storage.exists("notes/202611271030-quick-idea.md").unwrap());
+
+        // Inside a subfolder of the Notes tab, a note from a template goes
+        // into that subfolder.
+        app.set_tab(Tab::Notes);
+        app.open_selected();
+        assert_eq!(app.folder(), "notes/projects");
+        app.open_template_picker(&storage).unwrap();
+        assert!(matches!(
+            app.mode(),
+            Mode::PickTemplate { templates, selected: 0 }
+                if templates == &["meeting", "work/standup"]
+        ));
+        app.move_template(1);
+        app.choose_template();
+        assert_eq!(
+            app.prompt_label(Prompt::NewNoteFromTemplate),
+            "new note (work/standup)"
+        );
+        *app.input_mut().unwrap() = Input::new("Daily sync".to_string());
+        let path = app.submit_at(&mut storage, 10, 31).unwrap();
+        assert_eq!(
+            path.as_deref(),
+            Some("notes/projects/202611271031-daily-sync.md")
+        );
+        assert_eq!(
+            storage
+                .read("notes/projects/202611271031-daily-sync.md")
+                .unwrap()
+                .as_deref(),
+            Some("---\nid: '202611271031'\ntitle: Daily sync\n---\n\n## Notes\n\nDaily sync\n")
+        );
+    }
+
+    #[test]
+    fn opening_the_template_picker_without_templates_shows_a_message() {
+        let storage = MemoryStorage::new();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.open_template_picker(&storage).unwrap();
+        assert!(matches!(app.mode(), Mode::Normal));
+        assert_eq!(app.message, "no templates in notes/templates/");
+    }
+
+    #[test]
+    fn creates_a_template_through_the_new_template_prompt() {
+        let mut storage = MemoryStorage::new();
+        let mut app = App::load(&storage, Config::default().rules(), today()).unwrap();
+        app.ask(Prompt::NewTemplate);
+        *app.input_mut().unwrap() = Input::new("work/meeting".to_string());
+        let path = app.submit_at(&mut storage, 10, 30).unwrap();
+        assert_eq!(path.as_deref(), Some("notes/templates/work/meeting.md"));
+        assert_eq!(
+            storage
+                .read("notes/templates/work/meeting.md")
+                .unwrap()
+                .as_deref(),
+            Some("---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n")
         );
     }
 }

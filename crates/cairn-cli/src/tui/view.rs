@@ -4,7 +4,7 @@
 //! The drawing and the mouse use the same function, so a click always lands
 //! on the thing that the screen shows at that place.
 
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
@@ -72,6 +72,10 @@ const DAY_TITLE: &str = " Day ";
 const PARENT_TITLE: &str = " Folder above ";
 /// The text of the status line when no timer runs.
 const NO_TIMER: &str = "no timer";
+/// The title of the frame of the template picker.
+const TEMPLATE_TITLE: &str = " New note from template ";
+/// The bottom border of the template picker.
+const TEMPLATE_BOTTOM: &str = " Enter choose  Esc cancels ";
 /// The title of the frame of the help screen.
 const HELP_TITLE: &str = " Keys that work now ";
 /// The text at the bottom of the frame of the help screen.
@@ -724,6 +728,9 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     }
 
     draw_status(frame, app, areas.status, timer);
+    if matches!(app.mode(), Mode::PickTemplate { .. }) {
+        draw_templates(frame, app);
+    }
     if app.help_open() {
         draw_help(frame, app);
     }
@@ -835,6 +842,67 @@ pub fn help_overflow(app: &App, screen: Rect) -> usize {
         help_layout(app, screen).overflow
     } else {
         0
+    }
+}
+
+/// Draws the floating template picker in the middle of the screen.
+fn draw_templates(frame: &mut Frame, app: &App) {
+    let Mode::PickTemplate {
+        templates,
+        selected,
+    } = app.mode()
+    else {
+        return;
+    };
+    let screen = frame.area();
+    let text_width = |text: &str| Span::raw(text).width();
+    let longest = templates
+        .iter()
+        .map(|name| text_width(name) + SELECTED_MARK.len())
+        .max()
+        .unwrap_or(0);
+    let titles = text_width(TEMPLATE_TITLE).max(text_width(TEMPLATE_BOTTOM));
+    let frame_cells = 2 * HELP_PADDING + 2;
+    let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+    let width = cells(longest.max(titles))
+        .saturating_add(frame_cells)
+        .min(screen.width.saturating_sub(2 * HELP_MARGIN));
+    let height = cells(templates.len())
+        .saturating_add(2)
+        .min(screen.height.saturating_sub(2 * HELP_MARGIN));
+    let area = Rect {
+        x: screen.x + (screen.width.saturating_sub(width)) / 2,
+        y: screen.y + (screen.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+    let block = Block::bordered()
+        .title(TEMPLATE_TITLE)
+        .title_bottom(TEMPLATE_BOTTOM)
+        .padding(Padding::horizontal(HELP_PADDING))
+        .border_style(app.theme().border(true));
+    let inner = block.inner(area);
+    let items: Vec<ListItem> = templates
+        .iter()
+        .map(|name| ListItem::new(name.as_str()))
+        .collect();
+    let list = List::new(items)
+        .highlight_symbol(SELECTED_MARK)
+        .highlight_style(Theme::selected());
+    let mut state = ListState::default();
+    state.select(Some(*selected));
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    frame.render_stateful_widget(list, inner, &mut state);
+    let visible = usize::from(inner.height);
+    if templates.len() > visible {
+        let mut bar =
+            ScrollbarState::new(templates.len().saturating_sub(visible)).position(state.offset());
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight),
+            area.inner(Margin::new(0, 1)),
+            &mut bar,
+        );
     }
 }
 
@@ -1310,7 +1378,7 @@ fn key_rows(app: &App, width: u16) -> Vec<Vec<Hint>> {
 /// on one of the two keys gives that key. A place on the word for the
 /// action gives the first key. A place on a text that is not one key, such
 /// as `1-6`, gives no key.
-pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyCode> {
+pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyEvent> {
     let status = areas.status;
     if !contains(status, column, row) {
         return None;
@@ -1323,7 +1391,7 @@ pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyCode
     for hint in rows.get(line)? {
         let end = start + hint.width();
         if (start..end).contains(&column) {
-            return hint.code_at(column - start);
+            return hint.key_at(column - start);
         }
         start = end + KEY_GAP.len();
     }
@@ -1356,7 +1424,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
     frame.render_widget(Paragraph::new(lines), below);
     match app.mode() {
         Mode::Input { prompt, input } => {
-            let label = format!(" {}: ", prompt.label());
+            let label = format!(" {}: ", app.prompt_label(*prompt));
             let [label_area, text_area] =
                 Layout::horizontal([Constraint::Length(width(&label)), Constraint::Min(1)])
                     .areas(first);
@@ -1387,6 +1455,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
         Mode::MoveTo(kind, index) => {
             let question = format!(" move {} to which list?", task_ref(kind, *index));
             frame.render_widget(Paragraph::new(question), first);
+        }
+        Mode::PickTemplate { .. } => {
+            frame.render_widget(Paragraph::new(" choose a template").style(dim), first);
         }
         Mode::Normal => {
             // The timer has the color of its phase.
@@ -1423,6 +1494,7 @@ mod tests {
     use crate::config::Config;
     use cairn_core::{Date, MemoryStorage};
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyCode;
     use ratatui::Terminal;
     use tui_input::Input;
 
@@ -1559,15 +1631,18 @@ mod tests {
         let row = areas.status.y + 1;
         let at = |text: &str, offset: usize| {
             let column = line.find(text).expect(text) + offset;
-            key_at(&app, &areas, u16::try_from(column).unwrap(), row)
+            key_at(&app, &areas, u16::try_from(column).unwrap(), row).map(|event| event.code)
         };
         // A place on a key, on the space after it, and on the word for its
         // action gives the key.
-        let key = |character| Some(KeyCode::Char(character));
+        let key = |character| Some(ratatui::crossterm::event::KeyCode::Char(character));
         assert_eq!(at("a add", 0), key('a'));
         assert_eq!(at("a add", 1), key('a'));
         assert_eq!(at("a add", 4), key('a'));
-        assert_eq!(at("Enter next pane", 2), Some(KeyCode::Enter));
+        assert_eq!(
+            at("Enter next pane", 2),
+            Some(ratatui::crossterm::event::KeyCode::Enter)
+        );
         // An entry with two keys gives the key under the mouse. The
         // separator and the word give the first key.
         assert_eq!(at("t/T tag", 0), key('t'));
@@ -1575,7 +1650,10 @@ mod tests {
         assert_eq!(at("t/T tag", 1), key('t'));
         assert_eq!(at("t/T tag", 5), key('t'));
         assert_eq!(at("x/X done", 2), key('X'));
-        assert_eq!(at("Tab/1-6 tab", 1), Some(KeyCode::Tab));
+        assert_eq!(
+            at("Tab/1-6 tab", 1),
+            Some(ratatui::crossterm::event::KeyCode::Tab)
+        );
         // A range of numbers is not one key.
         assert_eq!(at("Tab/1-6 tab", 5), None);
         // The key for the filter is the character that separates two keys.
@@ -1601,12 +1679,18 @@ mod tests {
         let row = areas.status.y + 1;
         let at = |text: &str| {
             let column = line.find(text).expect(text);
-            key_at(&app, &areas, u16::try_from(column).unwrap(), row)
+            key_at(&app, &areas, u16::try_from(column).unwrap(), row).map(|event| event.code)
         };
-        assert_eq!(at("y delete"), Some(KeyCode::Char('y')));
+        assert_eq!(
+            at("y delete"),
+            Some(ratatui::crossterm::event::KeyCode::Char('y'))
+        );
         // Every key except `y` cancels, so the entry presses one of them.
-        assert_eq!(at("another key"), Some(KeyCode::Esc));
-        assert_eq!(at("cancel"), Some(KeyCode::Esc));
+        assert_eq!(
+            at("another key"),
+            Some(ratatui::crossterm::event::KeyCode::Esc)
+        );
+        assert_eq!(at("cancel"), Some(ratatui::crossterm::event::KeyCode::Esc));
     }
 
     #[test]
@@ -2354,5 +2438,45 @@ mod tests {
         let areas = Areas::for_app(screen(140, 30), &app);
         let pane = areas.detail.expect("a wide screen has a details pane");
         assert_open_task_styles(&app, pane.x, "the details of a project");
+    }
+
+    #[test]
+    fn the_template_picker_floats_in_the_middle_and_shows_templates() {
+        let storage = MemoryStorage::with_files(&[
+            ("notes/templates/meeting.md", "# {{title}}\n"),
+            ("notes/templates/work/standup.md", "# Standup\n"),
+        ]);
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.open_template_picker(&storage).unwrap();
+        let text = drawn(&app);
+        assert!(text.contains("New note from template"), "{text}");
+        assert!(text.contains("> meeting"), "{text}");
+        assert!(text.contains("work/standup"), "{text}");
+        assert!(text.contains("choose a template"), "{text}");
+    }
+
+    #[test]
+    fn a_click_on_ctrl_n_in_the_agenda_tab_returns_ctrl_n() {
+        let storage = MemoryStorage::new();
+        let today = Date::new(2026, 11, 27).unwrap();
+        let mut app = App::load(&storage, Config::default().rules(), today).unwrap();
+        app.set_tab(Tab::Agenda);
+        let areas = Areas::for_app(screen(200, 30), &app);
+        let line = key_lines(&app, 200).join("\n");
+        let column = line.find("Ctrl+N journal").expect(&line);
+        let clicked = key_at(
+            &app,
+            &areas,
+            u16::try_from(column).unwrap(),
+            areas.status.y + 1,
+        );
+        assert_eq!(
+            clicked,
+            Some(KeyEvent::new(
+                KeyCode::Char('n'),
+                ratatui::crossterm::event::KeyModifiers::CONTROL
+            ))
+        );
     }
 }

@@ -10,7 +10,12 @@ impl App {
     /// a selected task.
     pub fn ask(&mut self, prompt: Prompt) {
         let text = match prompt {
-            Prompt::Add | Prompt::Tag | Prompt::Untag => String::new(),
+            Prompt::Add
+            | Prompt::Tag
+            | Prompt::Untag
+            | Prompt::NewNote
+            | Prompt::NewNoteFromTemplate
+            | Prompt::NewTemplate => String::new(),
             Prompt::Filter => self.filter.clone(),
             // A person changes the line as it is in the file.
             Prompt::Edit => match self.current_task() {
@@ -25,6 +30,9 @@ impl App {
         if needs_task && self.current_task().is_none() {
             self.message = NEEDS_TASK.to_string();
             return;
+        }
+        if prompt != Prompt::NewNoteFromTemplate {
+            self.pending_template = None;
         }
         self.message.clear();
         self.mode = Mode::Input {
@@ -44,23 +52,38 @@ impl App {
     /// Closes the input line or the question without an action.
     pub fn cancel(&mut self) {
         self.mode = Mode::Normal;
+        self.pending_template = None;
         self.message.clear();
     }
 
     /// Closes the input line and does the action with its text. An empty
     /// line does nothing, except that an empty filter shows every row.
+    #[cfg(test)]
     pub fn submit<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
+        self.submit_at(storage, 0, 0).map(|_| ())
+    }
+
+    /// Closes the input line and does the action with its text, using `hour`
+    /// and `minute` for the id of a new note. Returns the vault path of the
+    /// created note when the prompt created one.
+    pub fn submit_at<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        hour: u32,
+        minute: u32,
+    ) -> CliResult<Option<String>> {
         let Mode::Input { prompt, input } = std::mem::replace(&mut self.mode, Mode::Normal) else {
-            return Ok(());
+            return Ok(None);
         };
+        let template = self.pending_template.take();
         let text = input.value().trim().to_string();
         if prompt == Prompt::Filter {
             self.filter = text;
             self.refresh();
-            return Ok(());
+            return Ok(None);
         }
         if text.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let today = self.today;
         match prompt {
@@ -73,7 +96,7 @@ impl App {
             }
             Prompt::Edit => {
                 let Some((kind, index)) = self.current_task() else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 self.change(storage, |vault| {
                     vault.replace(&kind, index, &text)?;
@@ -82,7 +105,7 @@ impl App {
             }
             Prompt::Tag | Prompt::Untag => {
                 let Some((kind, index)) = self.current_task() else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 let word: fn(&mut Task, &str) -> cairn_core::Result<()> = if prompt == Prompt::Tag {
                     Task::apply_word
@@ -97,9 +120,21 @@ impl App {
                     Ok(format!("changed {}", task_ref(&kind, index)))
                 })?;
             }
+            Prompt::NewNote => {
+                let path = self.create_note(storage, &text, None, hour, minute)?;
+                return Ok(Some(path));
+            }
+            Prompt::NewNoteFromTemplate => {
+                let path = self.create_note(storage, &text, template.as_deref(), hour, minute)?;
+                return Ok(Some(path));
+            }
+            Prompt::NewTemplate => {
+                let path = self.create_template(storage, &text)?;
+                return Ok(Some(path));
+            }
             Prompt::Filter => {}
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Removes the filter. Returns false if no filter was set.

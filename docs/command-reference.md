@@ -295,7 +295,7 @@ note.
 
 | Command | Effect |
 |---|---|
-| `new [--type TYPE] [-t TAG]... [--dir DIR] [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. Cairn creates the folder if it does not exist. |
+| `new [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Creates a note in `notes/` and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
 | `journal [DATE] [--no-edit]` | Opens the journal note of a day, `journal/YYYY-MM-DD.md`, in the editor. Creates the note first if the day has none, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
 | `list [-t TAG]` | Shows the id and the title of each note. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `find WORD...` | Shows the notes that contain every word in the title or in the text. |
@@ -304,6 +304,11 @@ note.
 | `backlinks NOTE` | Shows the notes that link to the note. |
 | `related NOTE` | Shows what belongs to the note in four groups: the notes that it links to, the notes that link to it, its projects, and the open tasks that refer to it with a `note:` tag. Each group starts with its name and its count. |
 | `check` | Shows each wikilink that matches no note. |
+| `template list` | Lists the Markdown note templates in `notes/templates/`. |
+| `template new [--no-edit] NAME` | Creates a starter Handlebars template in `notes/templates/` and opens it in the editor. |
+| `template show NAME` | Prints a template from `notes/templates/`. |
+| `template open NAME` | Opens a template in `notes/templates/` in the editor. |
+| `template rm NAME` | Deletes a template from `notes/templates/`. |
 | `import DIR` | Copies the Markdown files of a folder into `notes/`, with the same paths and the same text. Does not replace a file that exists. |
 
 `import` does not change the notes. A copied note keeps its file name, and
@@ -510,6 +515,11 @@ The review shows the tasks that the next actions hide.
 | `m` | Moves the selected task from the inbox to the end of the todo list |
 | `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `d` for `done.txt`. The task goes to the end of that list. Another key cancels. |
 | `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab. |
+| `n` | Asks for the title of a new note, creates it (in the shown `notes/` subfolder on the Notes tab, or in `notes/` elsewhere), and opens it in the editor. |
+| `N` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
+| Ctrl+T | Asks for a template name, creates a starter Handlebars template in `notes/templates/`, and opens it in the editor. |
+| Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |
+| Ctrl+, | Opens Cairn's config file in the editor and reloads settings when the editor exits. Needs a terminal that reports Ctrl+, (such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2). |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
 | `b` | Starts a break |
@@ -579,7 +589,7 @@ the tab opens with the schedule.
 The views show only the journal note of a day, `journal/YYYY-MM-DD.md`,
 if it exists. They do not show other notes.
 
-A journal note shows as its title. The note that `n` creates has the date
+A journal note shows as its title. The note that Ctrl+N creates has the date
 as its title, and the day is already on the screen. Such a note shows as
 the first line of its text below the heading. If the note has no text yet,
 it shows as the word `journal`.
@@ -606,7 +616,7 @@ also press Enter until the day view opens.
 | `h`, `l`, Left, Right | In the day view and the week view, the same as `[` and `]`. In a grid, selects the day before or the next day. |
 | `j`, `k`, Down, Up | In a grid, selects the day one week later or one week before. In the other views, selects the next row or the previous row. |
 | `.` | Selects today |
-| `n` | Opens the journal note of the day in the editor, and creates the note first if the day has none. The day is the day of the view. In the schedule and in the other tabs, the day is today. |
+| Ctrl+N | Opens the journal note of the day in the editor, and creates the note first if the day has none. The day is the day of the view. In the schedule and in the other tabs, the day is today. |
 | Enter | In a grid, opens the view with more detail: the month from the year, and the day from the month |
 
 | Mouse | Action |
@@ -833,5 +843,6 @@ While the interface reads the mouse, the terminal does not select text
 with a drag. To select text, hold Shift and drag. In tmux, the mouse works
 only with `set -g mouse on` in the tmux config.
 
-The interface creates a journal note with `n`. It does not yet create
-another note. Use `cairn note new` for that action, then press `r`.
+The interface creates a plain note with `n`, creates a note from a
+template with `N`, creates a template with Ctrl+T, opens a journal note
+with Ctrl+N, and opens the config file with Ctrl+,.

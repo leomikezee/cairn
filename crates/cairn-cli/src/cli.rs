@@ -222,6 +222,9 @@ pub enum NoteCommand {
         /// Cairn creates the folder if it does not exist.
         #[arg(long, value_name = "DIR")]
         dir: Option<String>,
+        /// A Handlebars template in notes/templates/, without .md
+        #[arg(long, value_name = "NAME")]
+        template: Option<String>,
         /// Do not open the note in the editor
         #[arg(long)]
         no_edit: bool,
@@ -273,9 +276,41 @@ pub enum NoteCommand {
     },
     /// Show the wikilinks that match no note
     Check,
+    /// Manage note templates in notes/templates/
+    #[command(subcommand)]
+    Template(TemplateCommand),
     /// Copy the Markdown files of a folder into notes/
     Import {
         /// The folder that contains the Markdown files
         dir: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TemplateCommand {
+    /// List the note templates in notes/templates/
+    List,
+    /// Create a template in notes/templates/ and open it in the editor
+    New {
+        /// Do not open the template in the editor
+        #[arg(long)]
+        no_edit: bool,
+        /// The template name, such as meeting or work/standup
+        name: String,
+    },
+    /// Print a template
+    Show {
+        /// The template name, without .md
+        name: String,
+    },
+    /// Open a template in the editor of $VISUAL or $EDITOR
+    Open {
+        /// The template name, without .md
+        name: String,
+    },
+    /// Delete a template
+    Rm {
+        /// The template name, without .md
+        name: String,
     },
 }

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
 
-use cairn_core::note::NOTE_DIRS;
+use cairn_core::note::{NOTES_DIR, NOTE_DIRS, TEMPLATES_SUBDIR};
 use cairn_core::pomodoro::Lengths;
 use cairn_core::task::{
     CONTEXT_PREFIX, DEFAULT_DEFER_KEY, DEFAULT_DUE_KEY, DEFAULT_NOTE_KEY, DEFAULT_PRIORITY_KEY,
@@ -390,20 +390,13 @@ pub fn config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join(CONFIG_DIR).join(CONFIG_FILE))
 }
 
-fn load(path: &Path) -> CliResult<Config> {
+/// Reads a config file from `path`. Returns the default config if the file
+/// does not exist.
+pub fn load(path: &Path) -> CliResult<Config> {
     match fs::read_to_string(path) {
         Ok(text) => Config::parse(&text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(error) => Err(error.into()),
-    }
-}
-
-/// Reads the config file. Returns the default config if the file does not
-/// exist or the platform has no config directory.
-pub fn load_config() -> CliResult<Config> {
-    match config_path() {
-        Some(path) => load(&path),
-        None => Ok(Config::default()),
     }
 }
 
@@ -426,8 +419,9 @@ pub fn resolve_vault(option: Option<PathBuf>, config: &Config) -> CliResult<Path
 }
 
 /// Creates the files and the folders of a vault in `folder`: the three todo
-/// lists, `notes/`, and `journal/`. Keeps every file that already exists.
-/// Returns the names of the files and the folders that this call created.
+/// lists, `notes/`, `journal/`, and `notes/templates/`. Keeps every file
+/// that already exists. Returns the names of the files and the folders that
+/// this call created.
 pub fn create_vault(folder: &Path) -> CliResult<Vec<String>> {
     fs::create_dir_all(folder)?;
     let mut created = Vec::new();
@@ -445,6 +439,13 @@ pub fn create_vault(folder: &Path) -> CliResult<Vec<String>> {
             fs::create_dir_all(&path)?;
             created.push(format!("{name}{MAIN_SEPARATOR}"));
         }
+    }
+    let templates = folder.join(NOTES_DIR).join(TEMPLATES_SUBDIR);
+    if !templates.exists() {
+        fs::create_dir_all(&templates)?;
+        created.push(format!(
+            "{NOTES_DIR}{MAIN_SEPARATOR}{TEMPLATES_SUBDIR}{MAIN_SEPARATOR}"
+        ));
     }
     Ok(created)
 }
@@ -862,6 +863,7 @@ mod tests {
                 "done.txt".to_string(),
                 format!("notes{MAIN_SEPARATOR}"),
                 format!("journal{MAIN_SEPARATOR}"),
+                format!("notes{MAIN_SEPARATOR}templates{MAIN_SEPARATOR}"),
             ]
         );
         for name in ["inbox.txt", "done.txt"] {
@@ -869,6 +871,7 @@ mod tests {
         }
         assert!(folder.join("notes").is_dir());
         assert!(folder.join("journal").is_dir());
+        assert!(folder.join("notes").join("templates").is_dir());
         // A file that exists keeps its contents.
         assert_eq!(
             std::fs::read_to_string(folder.join("todo.txt")).unwrap(),

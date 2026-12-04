@@ -28,6 +28,12 @@ const SUSPEND_CHORD: char = 'z';
 /// The name of [`SUSPEND_CHORD`] on the help screen.
 #[cfg(unix)]
 const SUSPEND_CHORD_LABEL: &str = "Ctrl+Z";
+/// The letter that opens the journal note of a day with Ctrl.
+const JOURNAL_CHORD: char = 'n';
+/// The letter that creates a new note template with Ctrl.
+const NEW_TEMPLATE_CHORD: char = 't';
+/// The character that opens Cairn's config file with Ctrl.
+const CONFIG_CHORD: char = ',';
 /// The number of days that `j` and `k` move the selected day in a grid of
 /// days.
 const DAYS_IN_WEEK: i64 = 7;
@@ -65,6 +71,14 @@ pub enum Action {
     /// Opens the journal note of a day in the editor, and creates the note
     /// first if the day has none.
     Journal,
+    /// Opens the template picker to create a note from a template.
+    PickTemplate,
+    /// Moves the selection in the template picker.
+    MoveTemplate(isize),
+    /// Confirms the selected template and asks for the note title.
+    ChooseTemplate,
+    /// Opens Cairn's config file in the editor and reloads settings.
+    EditConfig,
     Complete,
     Reopen,
     AskDelete,
@@ -94,16 +108,52 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key {
     code: KeyCode,
+    /// True for a `Ctrl+...` key chord.
+    control: bool,
     action: Action,
     /// True if the bottom rows show the key. An arrow key that does the
     /// same as a letter is not shown.
     shown: bool,
 }
 
+impl Key {
+    fn event(self) -> KeyEvent {
+        let modifiers = if self.control {
+            KeyModifiers::CONTROL
+        } else {
+            KeyModifiers::NONE
+        };
+        KeyEvent::new(self.code, modifiers)
+    }
+
+    fn label(self) -> String {
+        if self.control {
+            return match self.code {
+                KeyCode::Char(character) => format!("Ctrl+{}", character.to_ascii_uppercase()),
+                other => format!("Ctrl+{other:?}"),
+            };
+        }
+        match self.code {
+            KeyCode::Char(character) => character.to_string(),
+            KeyCode::Enter => "Enter".to_string(),
+            KeyCode::Tab => "Tab".to_string(),
+            KeyCode::Esc => "Esc".to_string(),
+            KeyCode::Backspace => "Bksp".to_string(),
+            KeyCode::Left => "←".to_string(),
+            KeyCode::Right => "→".to_string(),
+            KeyCode::Up => "↑".to_string(),
+            KeyCode::Down => "↓".to_string(),
+            KeyCode::BackTab => "Shift+Tab".to_string(),
+            other => format!("{other:?}"),
+        }
+    }
+}
+
 /// A key that the bottom rows show.
 fn key(code: KeyCode, action: Action) -> Key {
     Key {
         code,
+        control: false,
         action,
         shown: true,
     }
@@ -114,10 +164,21 @@ fn letter(character: char, action: Action) -> Key {
     key(KeyCode::Char(character), action)
 }
 
+/// A `Ctrl+...` chord.
+fn ctrl(character: char, action: Action) -> Key {
+    Key {
+        code: KeyCode::Char(character),
+        control: true,
+        action,
+        shown: true,
+    }
+}
+
 /// A key that acts and that the bottom rows do not show.
 fn hidden(code: KeyCode, action: Action) -> Key {
     Key {
         code,
+        control: false,
         action,
         shown: false,
     }
@@ -131,7 +192,11 @@ enum When {
     /// The keys act, and the bottom rows do not show them. A key in this
     /// state has no use now, and its action says so in the status line.
     Hidden,
-    /// The keys act, and the bottom rows show them with this word.
+    /// The keys act, are omitted from the bottom rows to save space, and
+    /// appear on the help screen with this word.
+    Help(&'static str),
+    /// The keys act, and the bottom rows and help screen show them with this
+    /// word.
     Shown(&'static str),
 }
 
@@ -142,6 +207,16 @@ impl When {
             When::Shown(word)
         } else {
             When::Hidden
+        }
+    }
+
+    /// Shows the word in the bottom rows if the condition holds, and lists
+    /// the keys on the help screen otherwise.
+    fn shown_or_help(condition: bool, word: &'static str) -> When {
+        if condition {
+            When::Shown(word)
+        } else {
+            When::Help(word)
         }
     }
 }
@@ -174,6 +249,8 @@ struct Situation {
     /// The question about the list for a task is open. The value is the
     /// list that the task is in.
     moving: Option<ListKind>,
+    /// The template picker is open.
+    picking_template: bool,
     tab: Tab,
     focus: Focus,
     /// The list pane has the focus.
@@ -223,6 +300,7 @@ impl Situation {
                 Mode::MoveTo(kind, _) => Some(*kind),
                 _ => None,
             },
+            picking_template: matches!(app.mode(), Mode::PickTemplate { .. }),
             tab: app.tab(),
             focus,
             in_list,
@@ -249,9 +327,9 @@ impl Situation {
         }
     }
 
-    /// No input line and no question is open.
+    /// No input line, picker, or question is open.
     fn normal(&self) -> bool {
-        !self.input && !self.confirm && self.moving.is_none()
+        !self.input && !self.confirm && self.moving.is_none() && !self.picking_template
     }
 
     /// The Agenda tab shows a view with a date: every view except the
@@ -344,12 +422,42 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // The template picker.
+        bind(
+            vec![
+                letter('j', MoveTemplate(1)),
+                letter('k', MoveTemplate(-1)),
+                hidden(Down, MoveTemplate(1)),
+                hidden(Up, MoveTemplate(-1)),
+            ],
+            |s| {
+                if s.picking_template {
+                    When::Shown("move")
+                } else {
+                    When::Off
+                }
+            },
+        ),
+        bind(vec![key(enter, ChooseTemplate)], |s| {
+            if s.picking_template {
+                When::Shown("choose")
+            } else {
+                When::Off
+            }
+        }),
+        bind(vec![key(escape, Cancel), letter('q', Cancel)], |s| {
+            if s.picking_template {
+                When::Shown("cancel")
+            } else {
+                When::Off
+            }
+        }),
         // Every other key cancels a question.
         Binding {
             keys: Vec::new(),
             extra: Some(HintKey {
                 label: "another key".to_string(),
-                code: Some(escape),
+                key: Some(KeyEvent::new(escape, KeyModifiers::NONE)),
             }),
             when: |s| {
                 if s.confirm || s.moving.is_some() {
@@ -363,7 +471,7 @@ fn table() -> Vec<Binding> {
             keys: tabs,
             extra: Some(HintKey {
                 label: format!("1-{}", Tab::ALL.len()),
-                code: None,
+                key: None,
             }),
             when: |s| {
                 if s.normal() {
@@ -564,11 +672,38 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // A new note, plain or from a template in `notes/templates/`, and
+        // creating a template itself. All work in every tab and show in
+        // the bottom rows on the Notes tab.
+        bind(vec![letter('n', Ask(Prompt::NewNote))], |s| {
+            if s.normal() {
+                When::shown_or_help(s.tab == Tab::Notes, "new note")
+            } else {
+                When::Off
+            }
+        }),
+        bind(vec![letter('N', PickTemplate)], |s| {
+            if s.normal() {
+                When::shown_or_help(s.tab == Tab::Notes, "from template")
+            } else {
+                When::Off
+            }
+        }),
+        bind(
+            vec![ctrl(NEW_TEMPLATE_CHORD, Ask(Prompt::NewTemplate))],
+            |s| {
+                if s.normal() {
+                    When::shown_or_help(s.tab == Tab::Notes, "new template")
+                } else {
+                    When::Off
+                }
+            },
+        ),
         // The journal note of the day that a dated view shows. In the
         // schedule and in the other tabs, the day is today.
-        bind(vec![letter('n', Journal)], |s| {
+        bind(vec![ctrl(JOURNAL_CHORD, Journal)], |s| {
             if s.normal() {
-                When::shown_if(s.view.is_some(), "journal")
+                When::shown_or_help(s.view.is_some(), "journal")
             } else {
                 When::Off
             }
@@ -694,6 +829,14 @@ fn table() -> Vec<Binding> {
                 When::Off
             }
         }),
+        // Opens Cairn's config file in the editor and reloads settings.
+        bind(vec![ctrl(CONFIG_CHORD, EditConfig)], |s| {
+            if s.normal() {
+                When::Help("config")
+            } else {
+                When::Off
+            }
+        }),
         // Esc goes back one level, and never quits. The word says what it
         // does now. With nothing to go back from, the key still works: it
         // says in the status line that q quits.
@@ -720,16 +863,38 @@ fn table() -> Vec<Binding> {
     ]
 }
 
-/// Returns what a key does now. Returns `None` for a key that no row of
-/// the table has in this state.
-pub fn action_for(app: &App, code: KeyCode) -> Option<Action> {
+/// Returns what a key event does now, handling both plain/Shift keys and
+/// `Ctrl+...` chords in the table. Returns `None` if no row of the table
+/// owns this key in the current state.
+pub fn action_for_event(app: &App, key: KeyEvent) -> Option<Action> {
+    let want_control = if is_plain(key) {
+        false
+    } else if is_ctrl_chord(key) {
+        true
+    } else {
+        return None;
+    };
     let situation = Situation::of(app);
     table()
         .into_iter()
         .filter(|binding| (binding.when)(&situation) != When::Off)
         .flat_map(|binding| binding.keys)
-        .find(|key| key.code == code)
-        .map(|key| key.action)
+        .find(|entry| entry.control == want_control && entry.code == key.code)
+        .map(|entry| entry.action)
+}
+
+/// Returns what a plain key does now. Returns `None` for a key that no row
+/// of the table has in this state.
+#[cfg(test)]
+pub fn action_for(app: &App, code: KeyCode) -> Option<Action> {
+    action_for_event(app, KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+/// Returns true for a `Ctrl+...` chord without Alt or Shift.
+fn is_ctrl_chord(key: KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+        && !key.modifiers.contains(KeyModifiers::SHIFT)
 }
 
 /// What a key does while the help screen is open.
@@ -771,7 +936,7 @@ pub fn is_suspend_chord(key: KeyEvent) -> bool {
 /// Returns true for a key that quits now: Ctrl+C, or a key whose action in
 /// the table is to quit.
 pub fn quits(app: &App, key: KeyEvent) -> bool {
-    is_quit_chord(key) || (is_plain(key) && action_for(app, key.code) == Some(Action::Quit))
+    is_quit_chord(key) || action_for_event(app, key) == Some(Action::Quit)
 }
 
 /// Returns true if the table can act on a key. The table has only plain
@@ -791,26 +956,17 @@ pub fn is_plain(key: KeyEvent) -> bool {
 struct HintKey {
     /// The text of the key on the screen, such as `x`, `Enter`, or `1-6`.
     label: String,
-    /// The key that a click on the label presses. `None` for a label that
-    /// is not one key, such as `1-6`.
-    code: Option<KeyCode>,
+    /// The key event that a click on the label presses. `None` for a label
+    /// that is not one key, such as `1-6`.
+    key: Option<KeyEvent>,
 }
 
 impl HintKey {
     /// A key with its usual name on the screen.
-    fn of(code: KeyCode) -> HintKey {
-        let label = match code {
-            KeyCode::Char(character) => character.to_string(),
-            KeyCode::Enter => "Enter".to_string(),
-            KeyCode::Tab => "Tab".to_string(),
-            KeyCode::Esc => "Esc".to_string(),
-            KeyCode::Backspace => "Bksp".to_string(),
-            // The bottom rows show no other key.
-            other => format!("{other:?}"),
-        };
+    fn of(entry: Key) -> HintKey {
         HintKey {
-            label,
-            code: Some(code),
+            label: entry.label(),
+            key: Some(entry.event()),
         }
     }
 }
@@ -837,20 +993,20 @@ impl Hint {
         self.keys_text().chars().count() + 1 + self.action.chars().count()
     }
 
-    /// Returns the key at a column of the entry. A column on one of the
-    /// keys gives that key. A column on the separator, on the space, or on
-    /// the word for the action gives the first key.
-    pub fn code_at(&self, column: usize) -> Option<KeyCode> {
+    /// Returns the key event at a column of the entry. A column on one of
+    /// the keys gives that key. A column on the separator, on the space, or
+    /// on the word for the action gives the first key.
+    pub fn key_at(&self, column: usize) -> Option<KeyEvent> {
         let mut start = 0;
         for key in &self.keys {
             let end = start + key.label.chars().count();
             if (start..end).contains(&column) {
-                return key.code;
+                return key.key;
             }
             // The separator takes one column.
             start = end + 1;
         }
-        self.keys.first()?.code
+        self.keys.first()?.key
     }
 }
 
@@ -870,7 +1026,7 @@ pub fn hints(app: &App) -> Vec<Hint> {
                 return None;
             };
             let shown = binding.keys.iter().filter(|key| key.shown);
-            let mut keys: Vec<HintKey> = shown.map(|key| HintKey::of(key.code)).collect();
+            let mut keys: Vec<HintKey> = shown.map(|key| HintKey::of(*key)).collect();
             keys.extend(binding.extra);
             Some(Hint { keys, action })
         })
@@ -883,19 +1039,6 @@ pub fn hints(app: &App) -> Vec<Hint> {
 pub struct HelpEntry {
     pub keys: String,
     pub action: &'static str,
-}
-
-/// Returns the name of a key on the help screen. The arrow keys and
-/// Shift+Tab, which the bottom rows leave out, have names here too.
-fn help_label(code: KeyCode) -> String {
-    match code {
-        KeyCode::Left => "←".to_string(),
-        KeyCode::Right => "→".to_string(),
-        KeyCode::Up => "↑".to_string(),
-        KeyCode::Down => "↓".to_string(),
-        KeyCode::BackTab => "Shift+Tab".to_string(),
-        other => HintKey::of(other).label,
-    }
 }
 
 /// Returns the lines of the help screen: each key that works now, also the
@@ -917,15 +1060,15 @@ pub fn help(app: &App) -> Vec<HelpEntry> {
         match (binding.when)(&situation) {
             When::Off => {}
             When::Hidden => unnamed.extend(binding.keys),
-            When::Shown(action) => {
+            When::Shown(action) | When::Help(action) => {
                 let shown = binding.keys.iter().filter(|key| key.shown);
-                let mut labels: Vec<String> = shown.map(|key| help_label(key.code)).collect();
+                let mut labels: Vec<String> = shown.map(|key| key.label()).collect();
                 labels.extend(binding.extra.map(|extra| extra.label));
                 let left_out = binding
                     .keys
                     .iter()
                     .filter(|key| !key.shown && !matches!(key.code, KeyCode::Char(_)));
-                labels.extend(left_out.map(|key| help_label(key.code)));
+                labels.extend(left_out.map(|key| key.label()));
                 let actions = binding.keys.iter().map(|key| key.action).collect();
                 entries.push((actions, labels, action));
             }
@@ -936,7 +1079,7 @@ pub fn help(app: &App) -> Vec<HelpEntry> {
             .iter_mut()
             .find(|(actions, ..)| actions.contains(&key.action));
         if let Some((_, labels, _)) = same {
-            let label = help_label(key.code);
+            let label = key.label();
             if !labels.contains(&label) {
                 labels.push(label);
             }
@@ -1103,18 +1246,18 @@ mod tests {
                 for _ in 0..=app.panes().len() {
                     app.cycle_focus(1);
                     let situation = Situation::of(&app);
-                    let mut seen: Vec<KeyCode> = Vec::new();
+                    let mut seen: Vec<(KeyCode, bool)> = Vec::new();
                     for binding in table() {
                         if (binding.when)(&situation) == When::Off {
                             continue;
                         }
                         for key in binding.keys {
+                            let id = (key.code, key.control);
                             assert!(
-                                !seen.contains(&key.code),
-                                "{:?} is in two rows in the tab {tab:?}",
-                                key.code
+                                !seen.contains(&id),
+                                "{id:?} is in two rows in the tab {tab:?}"
                             );
-                            seen.push(key.code);
+                            seen.push(id);
                         }
                     }
                 }
@@ -1129,9 +1272,9 @@ mod tests {
             app.set_tab(tab);
             for hint in hints(&app) {
                 for key in &hint.keys {
-                    if let Some(code) = key.code {
+                    if let Some(event) = key.key {
                         assert!(
-                            action_for(&app, code).is_some(),
+                            action_for_event(&app, event).is_some(),
                             "{:?} is shown and does nothing in the tab {tab:?}",
                             key.label
                         );
@@ -1240,5 +1383,77 @@ mod tests {
         assert_eq!(action_for(&app, KeyCode::Enter), Some(Action::Submit));
         assert_eq!(action_for(&app, KeyCode::Esc), Some(Action::Cancel));
         assert_eq!(action(&app, 'q'), None);
+        assert_eq!(
+            action_for_event(
+                &app,
+                KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL)
+            ),
+            None
+        );
+        app.cancel();
+
+        // New note, template, journal, archive, and config shortcuts.
+        assert_eq!(action(&app, 'n'), Some(Action::Ask(Prompt::NewNote)));
+        assert_eq!(action(&app, 'N'), Some(Action::PickTemplate));
+        assert_eq!(action(&app, 'A'), Some(Action::Archive));
+        assert_eq!(
+            action_for_event(
+                &app,
+                KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL)
+            ),
+            Some(Action::Journal)
+        );
+        assert_eq!(
+            action_for_event(
+                &app,
+                KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL)
+            ),
+            Some(Action::Ask(Prompt::NewTemplate))
+        );
+        assert_eq!(
+            action_for_event(
+                &app,
+                KeyEvent::new(KeyCode::Char(','), KeyModifiers::CONTROL)
+            ),
+            Some(Action::EditConfig)
+        );
+
+        // Help lists all five global note/template/config shortcuts even
+        // outside Notes and Agenda tabs.
+        let help_entries = help(&app);
+        for (keys_label, action_label) in [
+            ("n", "new note"),
+            ("N", "from template"),
+            ("Ctrl+T", "new template"),
+            ("Ctrl+N", "journal"),
+            ("Ctrl+,", "config"),
+        ] {
+            assert!(
+                help_entries
+                    .iter()
+                    .any(|e| e.keys == keys_label && e.action == action_label),
+                "missing ({keys_label}, {action_label}) in {help_entries:?}"
+            );
+        }
+
+        // Template picker mode owns j/k, Enter, and Esc/q.
+        let with_templates =
+            MemoryStorage::with_files(&[("notes/templates/a.md", "# {{title}}\n")]);
+        let mut picker_app = App::load(
+            &with_templates,
+            Config::default().rules(),
+            Date::new(2026, 11, 27).unwrap(),
+        )
+        .unwrap();
+        picker_app.open_template_picker(&with_templates).unwrap();
+        assert_eq!(action(&picker_app, 'j'), Some(Action::MoveTemplate(1)));
+        assert_eq!(action(&picker_app, 'k'), Some(Action::MoveTemplate(-1)));
+        assert_eq!(
+            action_for(&picker_app, KeyCode::Enter),
+            Some(Action::ChooseTemplate)
+        );
+        assert_eq!(action_for(&picker_app, KeyCode::Esc), Some(Action::Cancel));
+        assert_eq!(action(&picker_app, 'q'), Some(Action::Cancel));
+        assert_eq!(action(&picker_app, 'x'), None);
     }
 }

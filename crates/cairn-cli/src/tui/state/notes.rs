@@ -1,7 +1,8 @@
 //! The Notes tab: the folders, the preview of a note, and the things that
 //! belong to a note.
 
-use cairn_core::Link;
+use cairn_core::note::{create_template, list_templates, NOTES_DIR, TEMPLATES_DIR};
+use cairn_core::{Link, NewNote};
 
 use super::*;
 
@@ -20,6 +21,110 @@ impl App {
         let dated = matches!(self.agenda_view(), Some(view) if view != AgendaView::Schedule);
         let day = if dated { self.day } else { self.today };
         Ok(self.notes.journal(storage, day)?.path)
+    }
+
+    /// Opens the template picker with the templates in `notes/templates/`.
+    /// Shows a message if no template exists.
+    pub fn open_template_picker<S: Storage + ?Sized>(&mut self, storage: &S) -> CliResult<()> {
+        let templates = list_templates(storage)?;
+        if templates.is_empty() {
+            self.message = format!("no templates in {TEMPLATES_DIR}/");
+            return Ok(());
+        }
+        self.message.clear();
+        self.mode = Mode::PickTemplate {
+            templates,
+            selected: 0,
+        };
+        Ok(())
+    }
+
+    /// Moves the selection in the template picker.
+    pub fn move_template(&mut self, delta: isize) {
+        let Mode::PickTemplate {
+            templates,
+            selected,
+        } = &mut self.mode
+        else {
+            return;
+        };
+        if templates.is_empty() {
+            return;
+        }
+        *selected = selected
+            .saturating_add_signed(delta)
+            .min(templates.len() - 1);
+    }
+
+    /// Confirms the selected template and opens the title prompt for the new
+    /// note.
+    pub fn choose_template(&mut self) {
+        let Mode::PickTemplate {
+            templates,
+            selected,
+        } = std::mem::replace(&mut self.mode, Mode::Normal)
+        else {
+            return;
+        };
+        if let Some(name) = templates.get(selected).cloned() {
+            self.pending_template = Some(name);
+            self.ask(Prompt::NewNoteFromTemplate);
+        }
+    }
+
+    /// Returns the folder below `notes/` for a new note. When the Notes tab
+    /// shows a subfolder of `notes/`, the new note goes there. Elsewhere, it
+    /// goes in `notes/`.
+    fn target_note_folder(&self) -> String {
+        if self.tab != Tab::Notes {
+            return String::new();
+        }
+        let prefix = format!("{NOTES_DIR}{SEPARATOR}");
+        self.folder
+            .strip_prefix(&prefix)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// Creates a note (plain or from a Handlebars template), refreshes the
+    /// view, and returns its vault path.
+    pub(super) fn create_note<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        title: &str,
+        template: Option<&str>,
+        hour: u32,
+        minute: u32,
+    ) -> CliResult<String> {
+        let id = self.notes.free_id(self.today, hour, minute)?;
+        let folder = self.target_note_folder();
+        let new = NewNote {
+            title,
+            kind: None,
+            tags: &[],
+            folder: &folder,
+        };
+        let note = match template {
+            Some(name) => self
+                .notes
+                .create_from_template(storage, &id, &new, name, self.today, hour, minute)?,
+            None => self.notes.create(storage, &id, &new)?,
+        };
+        self.message = format!("created {}", note.path);
+        self.refresh();
+        Ok(note.path)
+    }
+
+    /// Creates a new template in `notes/templates/` and returns its vault
+    /// path.
+    pub(super) fn create_template<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        name: &str,
+    ) -> CliResult<String> {
+        let path = create_template(storage, name)?;
+        self.message = format!("created {path}");
+        Ok(path)
     }
 
     /// Returns the vault path of the selected note, in the pane that has

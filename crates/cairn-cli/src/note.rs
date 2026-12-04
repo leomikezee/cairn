@@ -1,14 +1,17 @@
 //! The `cairn note` commands.
 
+use std::path::Path;
 use std::process::Command;
 
-use cairn_core::note::{NOTES_DIR, NOTE_EXTENSION};
+use cairn_core::note::{
+    create_template, list_templates, read_template, remove_template, NOTES_DIR, NOTE_EXTENSION,
+};
 use cairn_core::storage::{join, walk, SEPARATOR, VAULT_ROOT};
 use cairn_core::task::PROJECT_PREFIX;
 use cairn_core::{DirStorage, Link, NewNote, Note, NoteIndex, Related, Storage, Vault};
 
 use crate::app::{command_line, fail, join_words, task_ref, CliResult, Ctx};
-use crate::cli::NoteCommand;
+use crate::cli::{NoteCommand, TemplateCommand};
 
 pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut index = NoteIndex::load(&ctx.storage)?;
@@ -17,21 +20,30 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             kind,
             tags,
             dir,
+            template,
             no_edit,
             title,
         } => {
             let id = index.free_id(ctx.today, ctx.hour, ctx.minute)?;
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-            let note = index.create(
-                &mut ctx.storage,
-                &id,
-                &NewNote {
-                    title: &join_words(&title),
-                    kind: kind.as_deref(),
-                    tags: &tags,
-                    folder: dir.as_deref().unwrap_or_default(),
-                },
-            )?;
+            let new_note = NewNote {
+                title: &join_words(&title),
+                kind: kind.as_deref(),
+                tags: &tags,
+                folder: dir.as_deref().unwrap_or_default(),
+            };
+            let note = match template.as_deref() {
+                Some(name) => index.create_from_template(
+                    &mut ctx.storage,
+                    &id,
+                    &new_note,
+                    name,
+                    ctx.today,
+                    ctx.hour,
+                    ctx.minute,
+                )?,
+                None => index.create(&mut ctx.storage, &id, &new_note)?,
+            };
             writeln!(ctx.out, "{}", note.path)?;
             if !no_edit {
                 open_in_editor(ctx, &note.path)?;
@@ -79,6 +91,7 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 writeln!(ctx.out, "{path}  [[{target}]]")?;
             }
         }
+        NoteCommand::Template(command) => run_template(command, ctx)?,
         NoteCommand::Import { dir } => {
             if !dir.is_dir() {
                 return fail(format!("{} is not a folder", dir.display()));
@@ -105,6 +118,36 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 ctx.out,
                 "imported {copied} notes, skipped {skipped} that already exist"
             )?;
+        }
+    }
+    Ok(())
+}
+
+fn run_template(command: TemplateCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
+    match command {
+        TemplateCommand::List => {
+            for name in list_templates(&ctx.storage)? {
+                writeln!(ctx.out, "{name}")?;
+            }
+        }
+        TemplateCommand::New { no_edit, name } => {
+            let path = create_template(&mut ctx.storage, &name)?;
+            writeln!(ctx.out, "{path}")?;
+            if !no_edit {
+                open_in_editor(ctx, &path)?;
+            }
+        }
+        TemplateCommand::Show { name } => {
+            let (_, text) = read_template(&ctx.storage, &name)?;
+            write!(ctx.out, "{text}")?;
+        }
+        TemplateCommand::Open { name } => {
+            let (path, _) = read_template(&ctx.storage, &name)?;
+            open_in_editor(ctx, &path)?;
+        }
+        TemplateCommand::Rm { name } => {
+            let path = remove_template(&mut ctx.storage, &name)?;
+            writeln!(ctx.out, "removed  {path}")?;
         }
     }
     Ok(())
@@ -171,17 +214,23 @@ fn print_related(ctx: &mut Ctx<'_>, related: &Related<'_>) -> CliResult<()> {
 /// exit. Prints a hint if no editor is set. The full-screen interface calls
 /// this function too, after it gives the terminal to the editor.
 pub fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
+    let mut file = ctx.storage.root().to_path_buf();
+    for part in path.split(SEPARATOR) {
+        file.push(part);
+    }
+    open_file_in_editor(ctx, &file)
+}
+
+/// Opens any file path in the editor and waits for the editor to exit.
+/// Prints a hint if no editor is set.
+pub fn open_file_in_editor(ctx: &mut Ctx<'_>, file: &Path) -> CliResult<()> {
     let Some(editor) = &ctx.editor else {
         writeln!(ctx.out, "Set $EDITOR to open notes from cairn.")?;
         return Ok(());
     };
     // The editor value can contain arguments, as in `code --wait`.
     let (program, arguments) = command_line("the editor in $VISUAL or $EDITOR", editor)?;
-    let mut file = ctx.storage.root().to_path_buf();
-    for part in path.split(SEPARATOR) {
-        file.push(part);
-    }
-    let status = Command::new(&program).args(arguments).arg(&file).status()?;
+    let status = Command::new(&program).args(arguments).arg(file).status()?;
     if !status.success() {
         return fail(format!("{program} exited with {status}"));
     }
@@ -386,5 +435,75 @@ mod tests {
             cairn(dir, &import, "").unwrap(),
             "imported 0 notes, skipped 3 that already exist\n"
         );
+    }
+
+    #[test]
+    fn manages_templates_and_creates_notes_from_them() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+
+        assert_eq!(
+            cairn(
+                dir,
+                &["note", "template", "new", "--no-edit", "work/standup"],
+                ""
+            )
+            .unwrap(),
+            "notes/templates/work/standup.md\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "template", "show", "work/standup"], "").unwrap(),
+            "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "template", "open", "work/standup"], "").unwrap(),
+            "Set $EDITOR to open notes from cairn.\n"
+        );
+
+        std::fs::write(
+            dir.join("notes/templates/meeting.md"),
+            "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\ntype: meeting\n---\n\n# {{title}} ({{date}})\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            cairn(dir, &["note", "template", "list"], "").unwrap(),
+            "meeting\nwork/standup\n"
+        );
+        assert_eq!(
+            cairn(
+                dir,
+                &[
+                    "note",
+                    "new",
+                    "--no-edit",
+                    "--template",
+                    "meeting",
+                    "Weekly",
+                    "sync",
+                ],
+                "",
+            )
+            .unwrap(),
+            "notes/202611271030-weekly-sync.md\n"
+        );
+        assert_eq!(
+            file(dir, "notes/202611271030-weekly-sync.md"),
+            "---\nid: \"202611271030\"\ntitle: \"Weekly sync\"\ntype: meeting\n---\n\n# Weekly sync (2026-11-27)\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "template", "rm", "work/standup"], "").unwrap(),
+            "removed  notes/templates/work/standup.md\n"
+        );
+        assert_eq!(
+            cairn(dir, &["note", "template", "list"], "").unwrap(),
+            "meeting\n"
+        );
+        assert!(cairn(
+            dir,
+            &["note", "new", "--no-edit", "--template", "missing", "Nope"],
+            "",
+        )
+        .is_err());
     }
 }

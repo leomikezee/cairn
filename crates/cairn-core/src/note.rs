@@ -7,9 +7,11 @@
 //! The `pulldown-cmark` crate parses the Markdown, so a wikilink in a code
 //! block is not a link. The `serde_yaml_ng` crate parses the front matter.
 
+use handlebars::Handlebars;
 use pulldown_cmark::{
     Event, HeadingLevel, LinkType, MetadataBlockKind, Options, Parser, Tag, TagEnd,
 };
+use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
 use serde_yaml_ng::{Mapping, Value};
@@ -24,6 +26,13 @@ use crate::vault::{Entry, ListKind, Vault};
 pub const NOTES_DIR: &str = "notes";
 /// The directory that contains one note for each day.
 pub const JOURNAL_DIR: &str = "journal";
+/// The folder name for note templates below `notes/`.
+pub const TEMPLATES_SUBDIR: &str = "templates";
+/// The directory that contains Markdown note templates, relative to the
+/// vault root.
+pub const TEMPLATES_DIR: &str = "notes/templates";
+/// The starter contents written when creating a new template.
+const DEFAULT_TEMPLATE: &str = "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\n---\n\n# {{title}}\n";
 /// The end of the file name of a note.
 pub const NOTE_EXTENSION: &str = ".md";
 /// The line that starts and ends the front matter.
@@ -349,6 +358,129 @@ pub fn slug(title: &str) -> String {
     slug.trim_end_matches(SLUG_SEPARATOR).to_string()
 }
 
+/// Returns the names of all `.md` templates in `notes/templates/` and its
+/// subdirectories, sorted by name. A name is the path below
+/// `notes/templates/` without `.md`, such as `meeting` or `work/standup`.
+/// Skips hidden files and folders.
+pub fn list_templates<S: Storage + ?Sized>(storage: &S) -> Result<Vec<String>> {
+    let prefix = format!("{TEMPLATES_DIR}{SEPARATOR}");
+    let mut names = Vec::new();
+    for path in walk(storage, TEMPLATES_DIR)? {
+        if let Some(name) = path
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(NOTE_EXTENSION))
+        {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Reads an existing template from `notes/templates/` and returns its vault
+/// path and contents.
+pub fn read_template<S: Storage + ?Sized>(storage: &S, name: &str) -> Result<(String, String)> {
+    let (clean, path) = template_path(name)?;
+    let Some(text) = storage.read(&path)? else {
+        return Err(Error::NoTemplate(clean));
+    };
+    Ok((path, text))
+}
+
+/// Creates a new Handlebars template file in `notes/templates/` with starter
+/// content and returns its vault path. Returns an error if the name is
+/// invalid or the template already exists.
+pub fn create_template<S: Storage + ?Sized>(storage: &mut S, name: &str) -> Result<String> {
+    let (_, path) = template_path(name)?;
+    if storage.exists(&path)? {
+        return Err(Error::FileExists(path));
+    }
+    storage.write(&path, DEFAULT_TEMPLATE)?;
+    Ok(path)
+}
+
+/// Deletes an existing template from `notes/templates/` and returns its
+/// vault path.
+pub fn remove_template<S: Storage + ?Sized>(storage: &mut S, name: &str) -> Result<String> {
+    let (clean, path) = template_path(name)?;
+    if !storage.exists(&path)? {
+        return Err(Error::NoTemplate(clean));
+    }
+    storage.remove(&path)?;
+    Ok(path)
+}
+
+/// The template variables passed to Handlebars when creating a note from a
+/// template.
+#[derive(Serialize)]
+struct TemplateVars<'a> {
+    id: &'a str,
+    title: &'a str,
+    slug: String,
+    date: String,
+    time: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<&'a str>,
+    tags: Vec<&'a str>,
+    folder: &'a str,
+}
+
+/// Returns true if `text` starts with YAML front matter between two `---`
+/// lines.
+fn has_front_matter(text: &str) -> bool {
+    let mut lines = text.lines();
+    if lines.next().is_some_and(|line| line.trim_end() == FENCE) {
+        lines.any(|line| line.trim_end() == FENCE)
+    } else {
+        false
+    }
+}
+
+/// Builds the YAML front matter block for a new note.
+fn build_front_matter(id: &str, title: &str, kind: Option<&str>, tags: &[&str]) -> Result<String> {
+    // `serde_yaml_ng` quotes the values, so any title gives valid YAML.
+    let mut fields = Mapping::new();
+    fields.insert(Value::from(FIELD_ID), Value::from(id));
+    fields.insert(Value::from(FIELD_TITLE), Value::from(title));
+    if let Some(kind) = kind {
+        fields.insert(Value::from(FIELD_TYPE), Value::from(kind));
+    }
+    if !tags.is_empty() {
+        let sequence: Vec<Value> = tags.iter().map(|tag| Value::from(*tag)).collect();
+        fields.insert(Value::from(FIELD_TAGS), Value::Sequence(sequence));
+    }
+    let yaml = serde_yaml_ng::to_string(&Value::Mapping(fields))
+        .map_err(|error| Error::Invalid(format!("cannot write front matter: {error}")))?;
+    Ok(format!("{FENCE}\n{}\n{FENCE}\n\n", yaml.trim_end()))
+}
+
+/// Normalizes the tags of a new note, removing whitespace and leading `#`.
+fn normalize_tags<'a>(tags: &'a [&'a str]) -> Vec<&'a str> {
+    tags.iter()
+        .map(|tag| tag.trim().trim_start_matches(TAG_MARK))
+        .filter(|tag| !tag.is_empty())
+        .collect()
+}
+
+/// Resolves a template name to its vault path below `notes/templates/`.
+/// Accepts names with or without `.md`. Rejects empty names, hidden paths,
+/// and paths that leave `notes/templates/`.
+fn template_path(name: &str) -> Result<(String, String)> {
+    let trimmed = name.trim().trim_matches(SEPARATOR);
+    let clean = trimmed.strip_suffix(NOTE_EXTENSION).unwrap_or(trimmed);
+    if clean.is_empty()
+        || clean
+            .split(SEPARATOR)
+            .any(|part| part.is_empty() || part.starts_with(HIDDEN_PREFIX))
+    {
+        return Err(Error::Invalid(format!(
+            "{name:?} is not a valid template name"
+        )));
+    }
+    let path = join(TEMPLATES_DIR, &format!("{clean}{NOTE_EXTENSION}"));
+    Ok((clean.to_string(), path))
+}
+
 /// Returns the file name of a note with this id and this title:
 /// `<id>-<slug>.md`, or `<id>.md` if the slug is empty.
 pub fn file_name(id: &str, title: &str) -> String {
@@ -486,12 +618,13 @@ pub struct NoteIndex {
 
 impl NoteIndex {
     /// Reads every `.md` file in the note directories and their
-    /// subdirectories.
+    /// subdirectories, skipping `notes/templates/`.
     pub fn load<S: Storage + ?Sized>(storage: &S) -> Result<NoteIndex> {
+        let templates_prefix = format!("{TEMPLATES_DIR}{SEPARATOR}");
         let mut notes = Vec::new();
         for dir in NOTE_DIRS {
             for path in walk(storage, dir)? {
-                if !path.ends_with(NOTE_EXTENSION) {
+                if !path.ends_with(NOTE_EXTENSION) || path.starts_with(&templates_prefix) {
                     continue;
                 }
                 // A sync tool can delete a file after `walk` returns its
@@ -534,17 +667,14 @@ impl NoteIndex {
         Err(Error::Invalid(format!("no free note id left on {date}")))
     }
 
-    /// Creates the note `<id>-<slug>.md` with front matter, writes the file,
-    /// and adds the note to the index. The note goes to `notes/`, or to the
-    /// folder below `notes/` that `new` names. The storage creates a folder
-    /// that does not exist. If a note has the id or the file exists, returns
-    /// an error and writes nothing.
-    pub fn create<S: Storage + ?Sized>(
-        &mut self,
-        storage: &mut S,
+    /// Validates the fields of a new note and returns its trimmed title,
+    /// normalized folder, and target vault path.
+    fn prepare_new<'a, S: Storage + ?Sized>(
+        &self,
+        storage: &S,
         id: &str,
-        new: &NewNote<'_>,
-    ) -> Result<Note> {
+        new: &'a NewNote<'a>,
+    ) -> Result<(&'a str, &'a str, String)> {
         let title = new.title.trim();
         if title.is_empty() || title.contains('\n') || title.contains('\r') {
             return Err(Error::Invalid("a note title is one line of text".into()));
@@ -566,6 +696,13 @@ impl NoteIndex {
                 "{folder:?} is not a folder for notes. A folder name does not start with a dot."
             )));
         }
+        if folder == TEMPLATES_SUBDIR
+            || folder.starts_with(&format!("{TEMPLATES_SUBDIR}{SEPARATOR}"))
+        {
+            return Err(Error::Invalid(format!(
+                "{TEMPLATES_DIR}/ holds templates, not notes. Use `cairn note template new` to create a template."
+            )));
+        }
         let dir = if folder.is_empty() {
             NOTES_DIR.to_string()
         } else {
@@ -577,27 +714,88 @@ impl NoteIndex {
         if storage.exists(&path)? {
             return Err(Error::FileExists(path));
         }
+        Ok((title, folder, path))
+    }
 
-        // `serde_yaml_ng` quotes the values, so any title gives valid YAML.
-        let mut fields = Mapping::new();
-        fields.insert(Value::from(FIELD_ID), Value::from(id));
-        fields.insert(Value::from(FIELD_TITLE), Value::from(title));
-        if let Some(kind) = new.kind.map(str::trim).filter(|kind| !kind.is_empty()) {
-            fields.insert(Value::from(FIELD_TYPE), Value::from(kind));
+    /// Creates the note `<id>-<slug>.md` with front matter, writes the file,
+    /// and adds the note to the index. The note goes to `notes/`, or to the
+    /// folder below `notes/` that `new` names. The storage creates a folder
+    /// that does not exist. If a note has the id or the file exists, returns
+    /// an error and writes nothing.
+    pub fn create<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        id: &str,
+        new: &NewNote<'_>,
+    ) -> Result<Note> {
+        let (title, _, path) = self.prepare_new(storage, id, new)?;
+        let kind = new.kind.map(str::trim).filter(|kind| !kind.is_empty());
+        let tags = normalize_tags(new.tags);
+        let text = build_front_matter(id, title, kind, &tags)?;
+
+        storage.write(&path, &text)?;
+        let note = Note::parse(&path, &text);
+        self.lookup.add(self.notes.len(), &note);
+        self.notes.push(note.clone());
+        Ok(note)
+    }
+
+    /// Creates a note from a Handlebars / Mustache template in
+    /// `notes/templates/`, writes the file, and adds the note to the index.
+    ///
+    /// If the rendered template starts with YAML front matter, the rendered
+    /// text is written as the file. Otherwise, Cairn puts the standard front
+    /// matter above the rendered text.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_from_template<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        id: &str,
+        new: &NewNote<'_>,
+        template: &str,
+        date: Date,
+        hour: u32,
+        minute: u32,
+    ) -> Result<Note> {
+        if hour > 23 || minute > 59 {
+            return Err(Error::Invalid(format!(
+                "{hour}:{minute} is not a time of day"
+            )));
         }
-        let tags: Vec<Value> = new
-            .tags
-            .iter()
-            .map(|tag| tag.trim().trim_start_matches(TAG_MARK))
-            .filter(|tag| !tag.is_empty())
-            .map(Value::from)
-            .collect();
-        if !tags.is_empty() {
-            fields.insert(Value::from(FIELD_TAGS), Value::Sequence(tags));
-        }
-        let yaml = serde_yaml_ng::to_string(&Value::Mapping(fields))
-            .map_err(|error| Error::Invalid(format!("cannot write front matter: {error}")))?;
-        let text = format!("{FENCE}\n{}\n{FENCE}\n\n", yaml.trim_end());
+        let (title, folder, path) = self.prepare_new(storage, id, new)?;
+        let (template_name, source_path) = template_path(template)?;
+        let Some(source) = storage.read(&source_path)? else {
+            return Err(Error::NoTemplate(template_name));
+        };
+
+        let kind = new.kind.map(str::trim).filter(|kind| !kind.is_empty());
+        let tags = normalize_tags(new.tags);
+        let vars = TemplateVars {
+            id,
+            title,
+            slug: slug(title),
+            date: date.to_string(),
+            time: format!("{hour:02}:{minute:02}"),
+            kind,
+            tags: tags.clone(),
+            folder,
+        };
+        let mut handlebars = Handlebars::new();
+        // Markdown uses characters such as `>`, `&`, and quotes directly.
+        handlebars.register_escape_fn(handlebars::no_escape);
+        let rendered = handlebars
+            .render_template(&source, &vars)
+            .map_err(|error| {
+                Error::Invalid(format!("template {template_name:?} failed: {error}"))
+            })?;
+
+        let text = if has_front_matter(&rendered) {
+            rendered
+        } else {
+            let header = build_front_matter(id, title, kind, &tags)?;
+            let body = rendered.trim_start_matches(['\r', '\n']);
+            format!("{header}{body}")
+        };
 
         storage.write(&path, &text)?;
         let note = Note::parse(&path, &text);
@@ -1304,5 +1502,202 @@ mod tests {
         );
         assert!(index.search("   ").is_empty());
         assert!(index.search("zebra").is_empty());
+    }
+
+    #[test]
+    fn lists_markdown_templates_and_skips_hidden_files() {
+        let storage = MemoryStorage::with_files(&[
+            ("notes/templates/meeting.md", "# {{title}}\n"),
+            ("notes/templates/work/standup.md", "# Standup\n"),
+            ("notes/templates/readme.txt", "ignored\n"),
+            ("notes/templates/.draft.md", "hidden\n"),
+            ("notes/templates/.old/note.md", "hidden dir\n"),
+            ("notes/a.md", "# Note\n"),
+        ]);
+        assert_eq!(
+            list_templates(&storage).unwrap(),
+            vec!["meeting", "work/standup"]
+        );
+        // Templates in `notes/templates/` are not indexed as notes.
+        let index = NoteIndex::load(&storage).unwrap();
+        assert_eq!(index.notes().len(), 1);
+        assert_eq!(index.notes()[0].path, "notes/a.md");
+    }
+
+    #[test]
+    fn creates_reads_and_removes_templates() {
+        let mut storage = MemoryStorage::new();
+        let path = create_template(&mut storage, "work/meeting").unwrap();
+        assert_eq!(path, "notes/templates/work/meeting.md");
+        assert_eq!(
+            read_template(&storage, "work/meeting").unwrap(),
+            (
+                "notes/templates/work/meeting.md".to_string(),
+                DEFAULT_TEMPLATE.to_string(),
+            )
+        );
+        // Creating the same template twice fails without overwriting it.
+        assert_eq!(
+            create_template(&mut storage, "work/meeting.md"),
+            Err(Error::FileExists(
+                "notes/templates/work/meeting.md".to_string()
+            ))
+        );
+        assert!(create_template(&mut storage, "../escape").is_err());
+        assert!(create_template(&mut storage, ".hidden").is_err());
+
+        // Deleting removes the file, and a second delete reports NoTemplate.
+        assert_eq!(
+            remove_template(&mut storage, "work/meeting").unwrap(),
+            "notes/templates/work/meeting.md"
+        );
+        assert_eq!(
+            remove_template(&mut storage, "work/meeting"),
+            Err(Error::NoTemplate("work/meeting".to_string()))
+        );
+        assert!(list_templates(&storage).unwrap().is_empty());
+    }
+
+    #[test]
+    fn creates_a_note_from_a_handlebars_template() {
+        let mut storage = MemoryStorage::with_files(&[
+            (
+                "notes/templates/meeting.md",
+                "---\nid: \"{{id}}\"\ntitle: \"{{title}}\"\ntype: {{#if type}}{{type}}{{else}}meeting{{/if}}\ntags: [meeting{{#each tags}}, {{this}}{{/each}}]\n---\n\n# {{title}}\n\nDate: {{date}} {{time}}\n> Quote & \"notes\" for {{slug}}\n",
+            ),
+            (
+                "notes/templates/work/brief.md",
+                "## Goal\n\nTopic: {{title}} ({{folder}})\n",
+            ),
+            ("notes/templates/broken.md", "{{#if title}}unclosed\n"),
+        ]);
+        let mut index = NoteIndex::load(&storage).unwrap();
+        let day = d("2026-11-27");
+
+        // Regular notes cannot be created inside `notes/templates/`.
+        assert!(index
+            .create(
+                &mut storage,
+                "202611271029",
+                &NewNote {
+                    title: "Not a template",
+                    kind: None,
+                    tags: &[],
+                    folder: "templates",
+                },
+            )
+            .is_err());
+
+        // Template with front matter keeps its rendered front matter and
+        // does not HTML-escape Markdown characters.
+        let meeting = index
+            .create_from_template(
+                &mut storage,
+                "202611271030",
+                &NewNote {
+                    title: "Design review",
+                    kind: None,
+                    tags: &["#work"],
+                    folder: "",
+                },
+                "meeting",
+                day,
+                10,
+                30,
+            )
+            .unwrap();
+        assert_eq!(meeting.path, "notes/202611271030-design-review.md");
+        assert_eq!(meeting.id, "202611271030");
+        assert_eq!(meeting.title, "Design review");
+        assert_eq!(meeting.kind.as_deref(), Some("meeting"));
+        assert_eq!(meeting.tags, vec!["meeting", "work"]);
+        assert_eq!(
+            storage.read(&meeting.path).unwrap().as_deref(),
+            Some(
+                "---\nid: \"202611271030\"\ntitle: \"Design review\"\ntype: meeting\ntags: [meeting, work]\n---\n\n# Design review\n\nDate: 2026-11-27 10:30\n> Quote & \"notes\" for design-review\n"
+            )
+        );
+
+        // Template without front matter gets standard Cairn front matter
+        // above the rendered body. Accepts `.md` suffix too.
+        let brief = index
+            .create_from_template(
+                &mut storage,
+                "202611271031",
+                &NewNote {
+                    title: "Q4 plan",
+                    kind: Some("permanent"),
+                    tags: &["work"],
+                    folder: "projects",
+                },
+                "work/brief.md",
+                day,
+                10,
+                31,
+            )
+            .unwrap();
+        assert_eq!(brief.path, "notes/projects/202611271031-q4-plan.md");
+        assert_eq!(brief.title, "Q4 plan");
+        assert_eq!(brief.kind.as_deref(), Some("permanent"));
+        assert_eq!(brief.tags, vec!["work"]);
+        assert_eq!(
+            storage.read(&brief.path).unwrap().as_deref(),
+            Some(
+                "---\nid: '202611271031'\ntitle: Q4 plan\ntype: permanent\ntags:\n- work\n---\n\n## Goal\n\nTopic: Q4 plan (projects)\n"
+            )
+        );
+
+        // Missing or broken templates fail without writing a note.
+        let before = storage.clone();
+        assert_eq!(
+            index.create_from_template(
+                &mut storage,
+                "202611271032",
+                &NewNote {
+                    title: "Nope",
+                    kind: None,
+                    tags: &[],
+                    folder: "",
+                },
+                "missing",
+                day,
+                10,
+                32,
+            ),
+            Err(Error::NoTemplate("missing".to_string()))
+        );
+        assert!(index
+            .create_from_template(
+                &mut storage,
+                "202611271032",
+                &NewNote {
+                    title: "Broken",
+                    kind: None,
+                    tags: &[],
+                    folder: "",
+                },
+                "broken",
+                day,
+                10,
+                32,
+            )
+            .is_err());
+        assert!(index
+            .create_from_template(
+                &mut storage,
+                "202611271032",
+                &NewNote {
+                    title: "Escape",
+                    kind: None,
+                    tags: &[],
+                    folder: "",
+                },
+                "../notes/a",
+                day,
+                10,
+                32,
+            )
+            .is_err());
+        assert_eq!(storage, before);
     }
 }

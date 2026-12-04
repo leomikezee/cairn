@@ -10,8 +10,10 @@ license.workspace = true
 [dependencies]
 # This crate uses only calendar dates, so it does not need the time zone
 # database.
+handlebars = "6"
 jiff = { version = "1", default-features = false, features = ["std"] }
 pulldown-cmark = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
 thiserror = "2"

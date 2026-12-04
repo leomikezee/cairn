@@ -50,7 +50,12 @@ fn run(cli: Cli) -> CliResult<()> {
         // The skill does not depend on a vault, so this arm resolves none.
         Command::Skill => app::print_skill(&mut out),
         command => {
-            let config = config::load_config()?;
+            let config_path = config::config_path();
+            let config = match &config_path {
+                Some(path) => config::load(path)?,
+                None => config::Config::default(),
+            };
+            let no_color = no_color();
             let vault = config::resolve_vault(cli.vault, &config)?;
             let Some(clock) = Clock::read() else {
                 return fail("the system clock has a date that Cairn does not support");
@@ -64,6 +69,8 @@ fn run(cli: Cli) -> CliResult<()> {
                 hour: clock.hour,
                 minute: clock.minute,
                 editor: editor(),
+                config_path,
+                no_color,
                 rules: config.rules(),
                 now: clock.now,
                 state_dir,
@@ -71,7 +78,7 @@ fn run(cli: Cli) -> CliResult<()> {
                 on_finish: config.on_finish(),
                 mouse: config.mouse(),
                 ganzhi: config.ganzhi(),
-                theme: config.theme(no_color()),
+                theme: config.theme(no_color),
                 preview_command: config.preview_command(),
                 out: &mut out,
                 input: &mut input,

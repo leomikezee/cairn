@@ -16,6 +16,7 @@ vault/
   done.txt
   pomodoro.txt
   notes/
+    templates/
   journal/
   attachments/
 ```
@@ -140,6 +141,18 @@ line is one work session or one break that ran to its end.
   `YYYY-MM-DD.md`.
 - Only a file with a name that ends in `.md` is a note.
 - Cairn ignores files and folders with names that start with a dot.
+
+## Templates
+
+- `notes/templates/` contains Markdown note templates. `notes/templates/`
+  can contain subfolders.
+- Only a file with a name that ends in `.md` is a template.
+- Cairn ignores files and folders with names that start with a dot.
+- Cairn does not index `notes/templates/` as notes. Templates do not appear
+  in note lists, backlinks, or broken-link checks.
+
+[Templates](note-format.md#templates) specifies the template format and
+variables.
 
 ## Attachments
 

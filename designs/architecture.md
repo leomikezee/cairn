@@ -128,6 +128,7 @@ Cairn uses an existing, well-maintained crate where one fits:
 | 干支 calendar and solar terms | `tyme4rs` |
 | Markdown and wikilinks | `pulldown-cmark` |
 | Front matter | `serde_yaml_ng` |
+| Note templates | `handlebars` |
 | Error types | `thiserror` |
 | Atomic file writes | `tempfile` |
 

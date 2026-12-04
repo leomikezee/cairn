@@ -102,7 +102,7 @@ echo
 echo "== init =="
 out="$("$cairn" init "$vault")"
 has "init reports the vault" "$out" "vault:"
-for name in inbox.txt todo.txt done.txt notes journal; do
+for name in inbox.txt todo.txt done.txt notes journal notes/templates; do
     exists "$vault/$name"
 done
 exists "$config"
@@ -277,6 +277,19 @@ out="$("$cairn" note related other)"
 has "note related shows a link to a note" "$out" "Sync design"
 has "note related shows a link without a note" "$out" "missing note  (no such note)"
 has "note related counts the tasks" "$out" "Tasks: 0"
+out="$("$cairn" note template new --no-edit meeting)"
+has "note template new prints the path" "$out" "notes/templates/meeting.md"
+exists "$vault/notes/templates/meeting.md"
+printf -- '---\nid: "{{id}}"\ntitle: "{{title}}"\ntype: meeting\n---\n\n# {{title}} ({{date}})\n' >"$vault/notes/templates/meeting.md"
+out="$("$cairn" note template list)"
+has "note template list lists templates" "$out" "meeting"
+out="$("$cairn" note template show meeting)"
+has "note template show prints the template" "$out" "type: meeting"
+out="$("$cairn" note new --no-edit --template meeting Weekly sync)"
+has "note new --template creates the note" "$out" "-weekly-sync.md"
+has "template rendered the title" "$(cat "$vault/$out")" "# Weekly sync ("
+out="$("$cairn" note template rm meeting)"
+has "note template rm removes the template" "$out" "removed  notes/templates/meeting.md"
 
 echo
 echo "== pomodoro timer =="

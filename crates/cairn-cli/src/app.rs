@@ -21,6 +21,11 @@ pub struct Ctx<'a> {
     pub minute: u32,
     /// The editor command, from `$VISUAL` or `$EDITOR`.
     pub editor: Option<String>,
+    /// The path of the config file (`config.toml`). `None` if the platform
+    /// has no config directory.
+    pub config_path: Option<PathBuf>,
+    /// True if `NO_COLOR` is set in the environment.
+    pub no_color: bool,
     /// The contexts and the tags that hide a task from each view. The
     /// values come from the `[next]`, `[list]`, and `[agenda]` tables of the
     /// config file.
@@ -258,6 +263,8 @@ pub mod testing {
             hour: 10,
             minute: 30,
             editor: None,
+            config_path: None,
+            no_color: false,
             rules: crate::config::Config::default().rules(),
             now,
             state_dir: dir.join(STATE_DIR),

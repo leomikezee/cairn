@@ -41,6 +41,7 @@ and writes the path of the vault to the config file.
 | `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
 | `notes/` | | Notes. Subfolders are allowed. |
 | `journal/` | | One note for each day, named `YYYY-MM-DD.md` |
+| `notes/templates/` | | Handlebars Markdown templates for new notes. Subfolders are allowed. Not indexed as notes. |
 
 There are no other todo files. Words in a task say what the task belongs
 to.
@@ -221,7 +222,7 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 
 | Command | Effect |
 |---|---|
-| `cairn note new [--type TYPE] [-t TAG]... [--dir DIR] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. Always pass `--no-edit`, then write the body into the file. |
+| `cairn note new [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] --no-edit TITLE...` | Creates a note and prints its path. `--dir` names a folder below `notes/`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note journal [DATE] --no-edit` | Creates the journal note of a day, `journal/YYYY-MM-DD.md`, if the day has none, and prints its path. The default day is today. Always pass `--no-edit`, then write the body into the file. |
 | `cairn note list [-t TAG]` | Shows the id and the title of each note |
 | `cairn note find WORD...` | Shows the notes that contain every word |
@@ -229,6 +230,10 @@ The merge is [[202611271100|three-way]]. See also [[Order matters]].
 | `cairn note backlinks NOTE` | Shows the notes that link to a note |
 | `cairn note related NOTE` | Shows the links of a note, the notes that link to it, its projects, and the open tasks that refer to it |
 | `cairn note check` | Shows the wikilinks that match no note |
+| `cairn note template list` | Lists the Handlebars templates in `notes/templates/` |
+| `cairn note template new --no-edit NAME` | Creates a Handlebars template in `notes/templates/` and prints its path. Always pass `--no-edit`. |
+| `cairn note template show NAME` | Prints a template from `notes/templates/` |
+| `cairn note template rm NAME` | Deletes a template from `notes/templates/` |
 | `cairn note import DIR` | Copies the Markdown files of a folder into `notes/`, unchanged |
 
 Do not run `cairn note open`. It starts an editor and waits for it.

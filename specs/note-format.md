@@ -133,3 +133,32 @@ A task refers to a note with the tag `note:<id>`.
 
 The backlinks of a note are the notes that link to it. Cairn computes
 backlinks from the wikilinks and does not store them.
+
+## Templates
+
+A template is a Markdown file in `notes/templates/`. Its name is its path
+below `notes/templates/` without `.md`, for example `meeting` for
+`notes/templates/meeting.md` or `work/standup` for
+`notes/templates/work/standup.md`.
+
+Cairn renders a template with
+[Handlebars](https://handlebarsjs.com/) (which also supports Mustache
+syntax) without HTML escaping. These variables are available:
+
+| Variable | Value |
+|---|---|
+| `id` | The id of the new note, `YYYYMMDDHHMM` |
+| `title` | The title of the new note |
+| `slug` | The file name slug of the title |
+| `date` | The creation date, `YYYY-MM-DD` |
+| `time` | The creation time, `HH:MM` |
+| `type` | The note type, if given |
+| `tags` | The list of tags, without `#` |
+| `folder` | The folder below `notes/`, or empty for `notes/` |
+
+- If the rendered template starts with YAML front matter between two `---`
+  lines, Cairn writes the rendered text as the note file.
+- Otherwise, Cairn puts the standard front matter (`id`, `title`, and
+  optional `type` and `tags`) above the rendered text.
+- When Cairn creates a new template, the file starts with front matter
+  for `id` and `title` and a `# {{title}}` heading.

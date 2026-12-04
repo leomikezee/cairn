@@ -58,6 +58,9 @@ pub enum Error {
     /// A file already has the path of the new note.
     #[error("{0} already exists")]
     FileExists(String),
+    /// No template with this name exists in `notes/templates/`.
+    #[error("no template named {0:?} in notes/templates/")]
+    NoTemplate(String),
     /// The caller passed another value that the vault format does not
     /// allow. The value of the variant is the whole message. These cases
     /// are rare, and a front end has no reason to tell them apart.

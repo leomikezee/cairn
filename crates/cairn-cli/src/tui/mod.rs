@@ -27,13 +27,16 @@ mod view;
 mod watch;
 
 use std::io;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event, KeyEvent, KeyEventKind, KeyboardEnhancementFlags, MouseButton, MouseEvent,
+    MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::supports_keyboard_enhancement;
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 use ratatui::DefaultTerminal;
@@ -64,6 +67,15 @@ const MAX_BATCH: usize = 256;
 const WHEEL_ROWS: isize = 3;
 /// The message when a person asks for the editor and no editor is set.
 const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
+/// The message when a person asks to edit the config file and no editor is set.
+const NO_EDITOR_CONFIG: &str = "set $VISUAL or $EDITOR to edit the config file";
+/// True if the terminal supports kitty keyboard enhancement flags (needed
+/// for chords such as `Ctrl+,`). Checked once after raw mode is active.
+static ENHANCED_KEYS: OnceLock<bool> = OnceLock::new();
+
+fn enhanced_keys() -> bool {
+    *ENHANCED_KEYS.get_or_init(|| supports_keyboard_enhancement().unwrap_or(false))
+}
 /// The text between two lines of a timer command in the status line.
 const LINE_SEPARATOR: &str = "  ";
 /// How long a message that is not an error stays in the status line.
@@ -113,6 +125,12 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
 ///   no mouse events.
 fn enter_modes(mouse: bool) -> io::Result<()> {
     execute!(io::stdout(), EnableBracketedPaste)?;
+    if enhanced_keys() {
+        execute!(
+            io::stdout(),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )?;
+    }
     if mouse {
         execute!(io::stdout(), EnableMouseCapture)?;
     }
@@ -123,6 +141,9 @@ fn enter_modes(mouse: bool) -> io::Result<()> {
 fn leave_modes(mouse: bool) {
     if mouse {
         let _ = execute!(io::stdout(), DisableMouseCapture);
+    }
+    if ENHANCED_KEYS.get().copied().unwrap_or(false) {
+        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     }
     let _ = execute!(io::stdout(), DisableBracketedPaste);
 }
@@ -253,6 +274,8 @@ fn event_loop(
             let event = event::read()?;
             let click = matches!(event, Event::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Down(_)));
             on_event(event, app, ctx, terminal, list_state.offset())?;
+            // `Ctrl+,` can change `preview_command` in the config file.
+            previewer.set_command(ctx.preview_command.clone());
             if click || app.quit || !event::poll(Duration::ZERO)? {
                 break;
             }
@@ -308,10 +331,15 @@ fn on_event(
             let key = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
                 .then(|| view::key_at(app, &areas, mouse.column, mouse.row))
                 .flatten();
-            if let Some(code) = key {
-                let key = KeyEvent::new(code, KeyModifiers::NONE);
+            if let Some(key) = key {
                 let result = on_key(key, app, ctx, terminal);
                 report(app, result);
+            } else if matches!(app.mode(), Mode::PickTemplate { .. }) {
+                match mouse.kind {
+                    MouseEventKind::ScrollDown => app.move_template(1),
+                    MouseEventKind::ScrollUp => app.move_template(-1),
+                    _ => {}
+                }
             } else if matches!(app.mode(), Mode::Normal) {
                 // The other uses of the mouse do nothing while the input
                 // line or a question is open. When the button goes up after
@@ -363,10 +391,7 @@ fn on_key(
         }
         return Ok(());
     }
-    let action = keys::is_plain(key)
-        .then(|| keys::action_for(app, key.code))
-        .flatten();
-    if let Some(action) = action {
+    if let Some(action) = keys::action_for_event(app, key) {
         return apply(action, app, ctx, terminal);
     }
     if matches!(app.mode(), Mode::ConfirmDelete(..) | Mode::MoveTo(..)) {
@@ -429,15 +454,73 @@ where
     let Some(path) = path(app, ctx)? else {
         return Ok(());
     };
+    open_note_in_editor(app, ctx, terminal, &path)
+}
+
+/// Leaves the interface, opens `path` (a vault path) in the editor, restores
+/// the interface, and reloads the vault.
+fn open_note_in_editor(
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    terminal: &mut DefaultTerminal,
+    path: &str,
+) -> CliResult<()> {
     leave_modes(ctx.mouse);
     ratatui::restore();
-    let edited = crate::note::open_in_editor(ctx, &path);
+    let edited = crate::note::open_in_editor(ctx, path);
     // Take the screen back before anything else, also after an error of
     // the editor. A new terminal draws the whole screen again.
     *terminal = ratatui::try_init()?;
     enter_modes(ctx.mouse)?;
     edited?;
     app.reload(&ctx.storage)
+}
+
+/// Opens Cairn's config file in the editor and reloads the settings when
+/// the editor exits. If the edited config file is invalid, keeps the
+/// previous settings and reports the error in the status line.
+fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
+    if ctx.editor.is_none() {
+        app.show_error(NO_EDITOR_CONFIG.to_string());
+        return Ok(());
+    }
+    let Some(path) = ctx.config_path.clone() else {
+        app.show_error("this platform has no config directory".to_string());
+        return Ok(());
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mouse_before = ctx.mouse;
+    leave_modes(mouse_before);
+    ratatui::restore();
+    let edited = crate::note::open_file_in_editor(ctx, &path);
+    let reloaded = crate::config::load(&path);
+    let mouse_after = reloaded.as_ref().map_or(mouse_before, |cfg| cfg.mouse());
+    // Take the screen back before anything else, also after an error of
+    // the editor. A new terminal draws the whole screen again.
+    *terminal = ratatui::try_init()?;
+    enter_modes(mouse_after)?;
+    edited?;
+    match reloaded {
+        Ok(config) => {
+            ctx.rules = config.rules();
+            ctx.lengths = config.lengths();
+            ctx.on_finish = config.on_finish();
+            ctx.mouse = config.mouse();
+            ctx.ganzhi = config.ganzhi();
+            ctx.theme = config.theme(ctx.no_color);
+            ctx.preview_command = config.preview_command();
+            app.set_theme(ctx.theme);
+            app.set_ganzhi(ctx.ganzhi);
+            app.reload_with_rules(&ctx.storage, ctx.rules.clone())?;
+            app.message = "config reloaded".to_string();
+        }
+        Err(error) => {
+            app.show_error(error.to_string());
+        }
+    }
+    Ok(())
 }
 
 /// Applies an action of a key to the state. The terminal is here for the
@@ -478,6 +561,10 @@ fn apply(
         Action::Journal => edit_note(app, ctx, terminal, |app, ctx| {
             app.journal_note(&mut ctx.storage).map(Some)
         })?,
+        Action::PickTemplate => app.open_template_picker(&ctx.storage)?,
+        Action::MoveTemplate(delta) => app.move_template(delta),
+        Action::ChooseTemplate => app.choose_template(),
+        Action::EditConfig => edit_config(app, ctx, terminal)?,
         Action::Complete => app.complete(&mut ctx.storage)?,
         Action::Reopen => app.reopen(&mut ctx.storage)?,
         Action::AskDelete => app.ask_delete(),
@@ -501,7 +588,13 @@ fn apply(
         }
         Action::Help => app.set_help(true),
         Action::Reload => app.reload(&ctx.storage)?,
-        Action::Submit => app.submit(&mut ctx.storage)?,
+        Action::Submit => {
+            if let Some(path) = app.submit_at(&mut ctx.storage, ctx.hour, ctx.minute)? {
+                if ctx.editor.is_some() {
+                    open_note_in_editor(app, ctx, terminal, &path)?;
+                }
+            }
+        }
         Action::Cancel => app.cancel(),
         Action::ConfirmDelete => app.confirm_delete(&mut ctx.storage)?,
     }
@@ -782,7 +875,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use cairn_core::{Date, MemoryStorage};
-    use ratatui::crossterm::event::KeyCode;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     fn app() -> App {
         let storage = MemoryStorage::with_files(&[
