@@ -157,12 +157,14 @@ normalized line. The parser in Cairn keeps the body of a line as you wrote
 it, and an edit replaces one word in the body. With that design, Cairn
 cannot change a line that you did not edit.
 
-Nobody compared the existing crates before this decision. One
-alternative remains open. Cairn could store the original text of each line
-next to the fields that an existing crate parses. Cairn would then write
-the original text unless you edited the line. The cost is that Cairn would
-normalize the whole of an edited line. That change would touch only
-`task.rs` and `todo_file.rs`.
+A wrapper around an existing crate does not meet the same rule. Cairn
+could keep the original text of each line next to the fields that the
+crate parses, and write the original text of a line that you did not edit.
+But such a crate prints a whole line from its fields, so an edit of one
+tag can also change the rest of that line: its spacing, the order of its
+words, and an extension that the crate does not know. The
+[todo file format](../specs/todo-format.md#guarantees-when-cairn-writes-a-file)
+requires that an edit changes only one word, so a wrapper is not enough.
 
 ## Why Cairn has no daemon and no shared memory
 

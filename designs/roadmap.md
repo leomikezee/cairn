@@ -54,36 +54,17 @@ has the numbers and the decision.
 
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
-Phase 3 is complete. The
+Phase 3 is complete. The full-screen interface has the tabs of the lists,
+the projects, the notes, the agenda, and the weekly review, and the
+pomodoro timer runs in it and from the command line. It reloads the vault
+when another program changes a file. The
 [command reference](../docs/command-reference.md#cairn-tui) describes the
-full-screen interface. The pomodoro timer and these parts of the interface
-exist:
+keys, the mouse, the views, and the settings.
 
-- The tabs, the list, the details pane, and the bottom rows with the
-  timer.
-- The keys to move the selection and to add, complete, edit, delete, and
-  move a task. The edit key changes every word of a task, including its
-  tags.
-- The input line and the filter.
-- The keys to start and stop the timer.
-- The mouse for tabs, rows, days, and the wheel.
-- The Review tab. The review is in `cairn-core`, and `cairn task review`
-  and the Review tab both use it.
-- The watcher that reloads the vault when another program changes a file.
-- The folders of the Notes tab in three columns.
-- The five views of the Agenda tab.
-- The drag of the line between two panes.
-- The borders of the panes, and the bottom rows with every key.
-- The notes of a project in the Projects tab.
-- A details pane that takes the focus, with rows that the keys work on.
-- A preview of a note above the things that belong to the note.
-- Every pane of a tab can have the focus, also the first column of the
-  Notes tab. `o` and `O` go round the panes.
-- The look of the interface: the colors, the `[tui.theme]` table, the
-  scrollbars, and the borders in the grids of days.
-- A program from the config file for the preview of a note.
-- A click on a key in the bottom rows, and the drag that moves a task to
-  another row.
+Before phase 4, the rules that the web app needs moved into `cairn-core`:
+the day and the week of the agenda, the parts of a task line, the
+pomodoro cycle, the months and the years of the calendar, and the settings
+file of the vault.
 
 ## Phase 4: self-hosted web app and PWA
 
