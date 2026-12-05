@@ -419,6 +419,10 @@ impl Storage for NoNotes {
     fn remove(&mut self, path: &str) -> cairn_core::Result<()> {
         self.0.remove(path)
     }
+
+    fn create_dir(&mut self, dir: &str) -> cairn_core::Result<bool> {
+        self.0.create_dir(dir)
+    }
 }
 
 #[test]

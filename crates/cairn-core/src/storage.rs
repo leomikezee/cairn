@@ -7,7 +7,7 @@
 //! A vault path is relative to the vault root and uses `/` as the separator.
 //! A vault path does not start with `/` and does not contain `..`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, Result};
 
@@ -33,8 +33,8 @@ pub struct DirEntry {
 }
 
 /// The files of a vault. A platform implements `list`, `read`, `write`,
-/// and `remove`. `exists` has a default that reads the file, and a platform
-/// can replace it with a faster check.
+/// `remove`, and `create_dir`. `exists` has a default that reads the file,
+/// and a platform can replace it with a faster check.
 pub trait Storage {
     /// Returns the files and the directories directly in `dir`, sorted by
     /// name. The value `""` means the vault root. Returns an empty list if
@@ -56,6 +56,11 @@ pub trait Storage {
 
     /// Deletes a file. Succeeds if the file does not exist.
     fn remove(&mut self, path: &str) -> Result<()>;
+
+    /// Creates a directory and its parent directories. Returns false if the
+    /// directory already exists. A new vault needs this, because its note
+    /// folders start empty.
+    fn create_dir(&mut self, dir: &str) -> Result<bool>;
 }
 
 /// Joins a directory and a name into a vault path.
@@ -113,6 +118,9 @@ fn check_path(path: &str) -> Result<()> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryStorage {
     files: BTreeMap<String, String>,
+    /// The directories that `create_dir` made, each with a separator at
+    /// the end. A directory that has a file needs no entry here.
+    dirs: BTreeSet<String>,
 }
 
 impl MemoryStorage {
@@ -129,16 +137,22 @@ impl MemoryStorage {
         storage
     }
 
-    /// For each file in `dir` or its subdirectories, returns the path of the
-    /// file relative to `dir`.
+    /// For each file and each created directory in `dir` or its
+    /// subdirectories, returns the path relative to `dir`. The path of a
+    /// created directory ends with the separator.
     fn below<'a>(&'a self, dir: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.files.keys().filter_map(move |path| {
-            if dir.is_empty() {
-                Some(path.as_str())
-            } else {
-                path.strip_prefix(dir)?.strip_prefix(SEPARATOR)
-            }
-        })
+        self.files
+            .keys()
+            .chain(&self.dirs)
+            .filter_map(move |path| {
+                if dir.is_empty() {
+                    Some(path.as_str())
+                } else {
+                    path.strip_prefix(dir)?.strip_prefix(SEPARATOR)
+                }
+            })
+            // The entry of `dir` itself is not below it.
+            .filter(|rest| !rest.is_empty())
     }
 }
 
@@ -187,6 +201,16 @@ impl Storage for MemoryStorage {
         check_path(path)?;
         self.files.remove(path);
         Ok(())
+    }
+
+    fn create_dir(&mut self, dir: &str) -> Result<bool> {
+        check_path(dir)?;
+        let key = format!("{dir}{SEPARATOR}");
+        if self.dirs.contains(&key) || self.below(dir).next().is_some() {
+            return Ok(false);
+        }
+        self.dirs.insert(key);
+        Ok(true)
     }
 }
 
@@ -324,6 +348,16 @@ mod dir {
                 Err(error) => Err(failed("remove", &full, &error)),
             }
         }
+
+        fn create_dir(&mut self, dir: &str) -> Result<bool> {
+            let full = self.resolve(dir)?;
+            // `is_dir` follows a symlink, so a symlink to a folder counts.
+            if full.is_dir() {
+                return Ok(false);
+            }
+            fs::create_dir_all(&full).map_err(|error| failed("create", &full, &error))?;
+            Ok(true)
+        }
     }
 
     /// Returns the error for a file operation. `action` is the verb of the
@@ -369,6 +403,17 @@ mod dir {
             storage.remove("todo.txt").unwrap();
             storage.remove("todo.txt").unwrap();
             assert_eq!(storage.read("todo.txt").unwrap(), None);
+        }
+
+        #[test]
+        fn creates_a_directory_and_its_parents_once() {
+            let temp = tempfile::tempdir().unwrap();
+            let mut storage = DirStorage::new(temp.path().join("vault"));
+            assert!(storage.create_dir("notes/templates").unwrap());
+            assert!(temp.path().join("vault/notes/templates").is_dir());
+            assert!(!storage.create_dir("notes/templates").unwrap());
+            assert!(!storage.create_dir("notes").unwrap());
+            assert!(storage.create_dir("../out").is_err());
         }
 
         #[test]
@@ -443,6 +488,21 @@ mod tests {
         assert!(storage.exists("notes/a.md").unwrap());
         assert!(!storage.exists("notes").unwrap());
         assert!(!storage.exists("missing.md").unwrap());
+    }
+
+    #[test]
+    fn memory_storage_lists_an_empty_directory_that_it_created() {
+        let mut storage = MemoryStorage::with_files(&[("notes/a.md", "")]);
+        assert!(storage.create_dir("journal").unwrap());
+        assert!(storage.create_dir("notes/templates").unwrap());
+        assert_eq!(names(&storage, ""), vec!["journal/", "notes/"]);
+        assert_eq!(names(&storage, "notes"), vec!["a.md", "templates/"]);
+        assert!(names(&storage, "journal").is_empty());
+        // A directory that exists, with or without a file, is not created
+        // again.
+        assert!(!storage.create_dir("journal").unwrap());
+        assert!(!storage.create_dir("notes").unwrap());
+        assert!(storage.create_dir("../out").is_err());
     }
 
     #[test]

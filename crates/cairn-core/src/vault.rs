@@ -21,9 +21,10 @@ use std::str::FromStr;
 
 use crate::date::Date;
 use crate::error::{Error, Result};
+use crate::note::VAULT_DIRS;
 use crate::query::Filter;
 use crate::recur::next_occurrence;
-use crate::storage::Storage;
+use crate::storage::{Storage, SEPARATOR};
 use crate::task::{Task, DEFER_KEY};
 use crate::todo_file::TodoFile;
 
@@ -381,6 +382,27 @@ impl Rules {
             },
         }
     }
+}
+
+/// Creates the files and the folders of a new vault: the three todo lists
+/// and [`VAULT_DIRS`]. Keeps every file and folder that already exists.
+/// Returns the vault paths that this call created, files first. The path
+/// of a folder ends with the separator.
+pub fn create_vault<S: Storage + ?Sized>(storage: &mut S) -> Result<Vec<String>> {
+    let mut created = Vec::new();
+    for kind in ListKind::ALL {
+        let name = kind.file_name();
+        if !storage.exists(name)? {
+            storage.write(name, "")?;
+            created.push(name.to_string());
+        }
+    }
+    for dir in VAULT_DIRS {
+        if storage.create_dir(dir)? {
+            created.push(format!("{dir}{SEPARATOR}"));
+        }
+    }
+    Ok(created)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -852,6 +874,28 @@ fn no_task(kind: ListKind, index: usize) -> Error {
 mod tests {
     use super::*;
     use crate::storage::MemoryStorage;
+
+    #[test]
+    fn creates_the_lists_and_the_note_folders_once_and_keeps_existing_files() {
+        let mut storage = MemoryStorage::with_files(&[("todo.txt", "Keep me\n")]);
+        assert_eq!(
+            create_vault(&mut storage).unwrap(),
+            vec![
+                "inbox.txt",
+                "done.txt",
+                "notes/",
+                "journal/",
+                "notes/templates/"
+            ]
+        );
+        assert_eq!(storage.read("inbox.txt").unwrap().as_deref(), Some(""));
+        assert_eq!(storage.read("done.txt").unwrap().as_deref(), Some(""));
+        assert_eq!(
+            storage.read("todo.txt").unwrap().as_deref(),
+            Some("Keep me\n")
+        );
+        assert!(create_vault(&mut storage).unwrap().is_empty());
+    }
 
     fn d(text: &str) -> Date {
         Date::parse(text).unwrap()
@@ -1350,6 +1394,10 @@ mod tests {
 
         fn remove(&mut self, path: &str) -> Result<()> {
             self.inner.remove(path)
+        }
+
+        fn create_dir(&mut self, dir: &str) -> Result<bool> {
+            self.inner.create_dir(dir)
         }
     }
 

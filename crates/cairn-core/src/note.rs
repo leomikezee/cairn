@@ -88,8 +88,8 @@ const FIELD_ALIASES: &str = "aliases";
 pub const NOTE_DIRS: [&str; 2] = [NOTES_DIR, JOURNAL_DIR];
 /// The directories of a new vault, relative to the vault root: the
 /// directories of the notes and the directory of the templates. With the
-/// files of the todo lists, they make a vault. The storage holds files only,
-/// so the front end that creates a vault creates these directories.
+/// files of the todo lists, they make a vault. `vault::create_vault`
+/// creates them.
 pub const VAULT_DIRS: [&str; 3] = [NOTES_DIR, JOURNAL_DIR, TEMPLATES_DIR];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

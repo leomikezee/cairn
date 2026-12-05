@@ -13,15 +13,14 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf, MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
+use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
 
-use cairn_core::note::VAULT_DIRS;
 use cairn_core::settings::SETTINGS_FILE;
 use cairn_core::storage::SEPARATOR;
-use cairn_core::{ListKind, Settings};
+use cairn_core::{DirStorage, Settings};
 
 use crate::app::{fail, CliError, CliResult};
 use crate::editor::{line_arg_words, LINE_PLACEHOLDER, VI_LINE_PREFIX};
@@ -268,25 +267,12 @@ pub fn resolve_vault(option: Option<PathBuf>, config: &Config) -> CliResult<Path
 /// that already exists. Returns the names of the files and the folders that
 /// this call created.
 pub fn create_vault(folder: &Path) -> CliResult<Vec<String>> {
-    fs::create_dir_all(folder)?;
-    let mut created = Vec::new();
-    for kind in ListKind::ALL {
-        let name = kind.file_name();
-        let path = folder.join(name);
-        if !path.exists() {
-            fs::write(&path, "")?;
-            created.push(name.to_string());
-        }
-    }
-    for dir in VAULT_DIRS {
-        let path = folder.join(dir);
-        if !path.exists() {
-            fs::create_dir_all(&path)?;
-            let name = dir.replace(SEPARATOR, MAIN_SEPARATOR_STR);
-            created.push(format!("{name}{MAIN_SEPARATOR}"));
-        }
-    }
-    Ok(created)
+    let created = cairn_core::vault::create_vault(&mut DirStorage::new(folder))?;
+    // Show each path with the separator of this platform.
+    Ok(created
+        .into_iter()
+        .map(|path| path.replace(SEPARATOR, MAIN_SEPARATOR_STR))
+        .collect())
 }
 
 /// Copies into `target` each setting of `defaults` that `target` does not
@@ -400,6 +386,7 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
 mod tests {
     use super::*;
     use crate::tui::theme::{Palette, Preset};
+    use std::path::MAIN_SEPARATOR;
 
     #[test]
     fn the_config_text_round_trips() {
