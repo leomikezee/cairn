@@ -27,7 +27,7 @@ use tyme4rs::tyme::sixtycycle::{SixtyCycle, SixtyCycleMonth};
 use tyme4rs::tyme::solar::SolarDay;
 use tyme4rs::tyme::Tyme;
 
-use crate::date::Date;
+use crate::date::{Date, MONTHS_IN_YEAR};
 
 /// The first 干支 year that the module calculates. It starts at 立春 1583.
 const MIN_YEAR: i32 = 1583;
@@ -36,26 +36,14 @@ const MAX_YEAR: i32 = 3000;
 /// The last Gregorian year that can belong to a calculated 干支 year.
 /// The last month of a 干支 year runs into the next Gregorian year.
 const MAX_DATE_YEAR: i32 = MAX_YEAR + 1;
-/// The number of months in a 干支 year.
-const MONTHS: i64 = 12;
+/// The number of names in the sexagenary cycle.
+const CYCLE_LEN: u8 = 60;
 
 /// The ten heavenly stems, from 甲.
 const STEMS: [&str; 10] = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
 /// The twelve earthly branches, from 子.
 const BRANCHES: [&str; 12] = [
     "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥",
-];
-/// The animal of each earthly branch.
-const ZODIAC: [&str; 12] = [
-    "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪",
-];
-/// The 60 names of the sexagenary cycle, from 甲子.
-const CYCLE: [&str; 60] = [
-    "甲子", "乙丑", "丙寅", "丁卯", "戊辰", "己巳", "庚午", "辛未", "壬申", "癸酉", "甲戌", "乙亥",
-    "丙子", "丁丑", "戊寅", "己卯", "庚辰", "辛巳", "壬午", "癸未", "甲申", "乙酉", "丙戌", "丁亥",
-    "戊子", "己丑", "庚寅", "辛卯", "壬辰", "癸巳", "甲午", "乙未", "丙申", "丁酉", "戊戌", "己亥",
-    "庚子", "辛丑", "壬寅", "癸卯", "甲辰", "乙巳", "丙午", "丁未", "戊申", "己酉", "庚戌", "辛亥",
-    "壬子", "癸丑", "甲寅", "乙卯", "丙辰", "丁巳", "戊午", "己未", "庚申", "辛酉", "壬戌", "癸亥",
 ];
 /// The names of the lunar months, from 正月.
 const LUNAR_MONTHS: [&str; 12] = [
@@ -79,48 +67,17 @@ impl StemBranch {
     /// Builds a name from its position in the 60-year cycle. Returns
     /// `None` for a position of 60 or more.
     pub fn from_cycle(cycle: u8) -> Option<StemBranch> {
-        (cycle < 60).then_some(StemBranch { cycle })
-    }
-
-    /// Returns the position in the 60-year cycle, from 0 for 甲子.
-    pub fn cycle(&self) -> u8 {
-        self.cycle
-    }
-
-    /// Returns the position of the heavenly stem, from 0 for 甲.
-    pub fn stem_index(&self) -> usize {
-        usize::from(self.cycle) % STEMS.len()
-    }
-
-    /// Returns the position of the earthly branch, from 0 for 子.
-    pub fn branch_index(&self) -> usize {
-        usize::from(self.cycle) % BRANCHES.len()
-    }
-
-    /// Returns the heavenly stem, such as 丙.
-    pub fn stem(&self) -> &'static str {
-        STEMS[self.stem_index()]
-    }
-
-    /// Returns the earthly branch, such as 午.
-    pub fn branch(&self) -> &'static str {
-        BRANCHES[self.branch_index()]
-    }
-
-    /// Returns the name, such as 丙午.
-    pub fn name(&self) -> &'static str {
-        CYCLE[usize::from(self.cycle)]
-    }
-
-    /// Returns the animal of the branch, such as 马.
-    pub fn zodiac(&self) -> &'static str {
-        ZODIAC[self.branch_index()]
+        (cycle < CYCLE_LEN).then_some(StemBranch { cycle })
     }
 }
 
+/// Writes the name, such as 丙午: the heavenly stem, then the earthly
+/// branch.
 impl fmt::Display for StemBranch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
+        let cycle = usize::from(self.cycle);
+        f.write_str(STEMS[cycle % STEMS.len()])?;
+        f.write_str(BRANCHES[cycle % BRANCHES.len()])
     }
 }
 
@@ -177,23 +134,13 @@ impl GanZhi {
     /// Returns the 干支 of a day. Returns `None` for a date outside the
     /// years that the module calculates.
     pub fn of(date: Date) -> Option<GanZhi> {
-        if !date_supported(date) {
-            return None;
-        }
-        let solar = solar_day(date)?;
-        let day = solar.get_sixty_cycle_day();
-        let month = day.get_sixty_cycle_month();
-        let year = month.get_sixty_cycle_year();
-        let year_number = i32::try_from(year.get_year()).ok()?;
-        if !supported(year_number) {
-            return None;
-        }
+        let (solar, month, _) = lookup(date)?;
         let lunar = solar.get_lunar_day();
         let lunar_month = lunar.get_lunar_month();
         Some(GanZhi {
-            year: stem_branch(year.get_sixty_cycle())?,
+            year: stem_branch(month.get_sixty_cycle_year().get_sixty_cycle())?,
             month: stem_branch(month.get_sixty_cycle())?,
-            day: stem_branch(day.get_sixty_cycle())?,
+            day: stem_branch(solar.get_sixty_cycle_day().get_sixty_cycle())?,
             lunar: LunarDate {
                 month: lunar_month.get_month() as u8,
                 leap: lunar_month.is_leap(),
@@ -205,11 +152,6 @@ impl GanZhi {
     /// Returns the year pillar as a label, such as `丙午年`.
     pub fn year_label(&self) -> String {
         format!("{}年", self.year)
-    }
-
-    /// Returns the month pillar as a label, such as `己亥月`.
-    pub fn month_label(&self) -> String {
-        format!("{}月", self.month)
     }
 
     /// Returns the day pillar as a label, such as `乙巳日`.
@@ -249,7 +191,7 @@ impl GanZhiMonth {
     /// Gregorian year of the 立春 that starts the 干支 year, and `index`
     /// counts from 0 for the month of 立春.
     pub fn at(year: i32, index: u8) -> Option<GanZhiMonth> {
-        if !supported(year) || usize::from(index) >= LUNAR_MONTHS.len() {
+        if !supported(year) || i64::from(index) >= MONTHS_IN_YEAR {
             return None;
         }
         let month = SixtyCycleMonth::from_index(year as isize, isize::from(index));
@@ -273,36 +215,17 @@ impl GanZhiMonth {
     /// Returns the 干支 month of a day. Returns `None` for a date outside
     /// the years that the module calculates.
     pub fn of(date: Date) -> Option<GanZhiMonth> {
-        if !date_supported(date) {
-            return None;
-        }
-        let solar = solar_day(date)?;
-        let month = solar.get_sixty_cycle_day().get_sixty_cycle_month();
-        let year = month.get_sixty_cycle_year();
-        let year = i32::try_from(year.get_year()).ok()?;
-        if !supported(year) {
-            return None;
-        }
+        let (_, month, year) = lookup(date)?;
         GanZhiMonth::at(year, month.get_index_in_year() as u8)
     }
 
     /// Returns the month that is a number of months before or after this
     /// one. A negative number gives an earlier month.
     pub fn shift(&self, months: i64) -> Option<GanZhiMonth> {
-        let total = i64::from(self.year) * MONTHS + i64::from(self.index) + months;
-        let year = i32::try_from(total.div_euclid(MONTHS)).ok()?;
-        let index = u8::try_from(total.rem_euclid(MONTHS)).ok()?;
+        let total = i64::from(self.year) * MONTHS_IN_YEAR + i64::from(self.index) + months;
+        let year = i32::try_from(total.div_euclid(MONTHS_IN_YEAR)).ok()?;
+        let index = u8::try_from(total.rem_euclid(MONTHS_IN_YEAR)).ok()?;
         GanZhiMonth::at(year, index)
-    }
-
-    /// Returns the position of the month in its 干支 year, from 0.
-    pub fn index(&self) -> u8 {
-        self.index
-    }
-
-    /// Returns the Gregorian year of the 立春 that starts the 干支 year.
-    pub fn year(&self) -> i32 {
-        self.year
     }
 
     /// Returns true if the day is in this month.
@@ -326,8 +249,6 @@ impl GanZhiMonth {
 pub struct GanZhiYear {
     /// The Gregorian year of the 立春 that starts the year.
     pub year: i32,
-    /// The pillar of the year, such as 丙午.
-    pub pillar: StemBranch,
     /// The first day of the year.
     pub first: Date,
     /// The last day of the year.
@@ -342,18 +263,16 @@ impl GanZhiYear {
         if !supported(year) {
             return None;
         }
-        let months: Vec<GanZhiMonth> = (0..LUNAR_MONTHS.len())
-            .filter_map(|index| GanZhiMonth::at(year, index as u8))
+        let months: Vec<GanZhiMonth> = (0..MONTHS_IN_YEAR as u8)
+            .filter_map(|index| GanZhiMonth::at(year, index))
             .collect();
-        if months.len() != LUNAR_MONTHS.len() {
+        if months.len() != MONTHS_IN_YEAR as usize {
             return None;
         }
         let first = months.first()?.first;
         let last = months.last()?.last;
-        let pillar = months.first()?.year_pillar;
         Some(GanZhiYear {
             year,
-            pillar,
             first,
             last,
             months,
@@ -363,18 +282,7 @@ impl GanZhiYear {
     /// Returns the 干支 year of a day. Returns `None` for a date outside
     /// the years that the module calculates.
     pub fn of(date: Date) -> Option<GanZhiYear> {
-        if !date_supported(date) {
-            return None;
-        }
-        let solar = solar_day(date)?;
-        let year = solar
-            .get_sixty_cycle_day()
-            .get_sixty_cycle_month()
-            .get_sixty_cycle_year();
-        let year = i32::try_from(year.get_year()).ok()?;
-        if !supported(year) {
-            return None;
-        }
+        let (_, _, year) = lookup(date)?;
         GanZhiYear::at(year)
     }
 
@@ -389,11 +297,21 @@ impl GanZhiYear {
     pub fn month_index(&self, date: Date) -> Option<usize> {
         self.months.iter().position(|month| month.contains(date))
     }
+}
 
-    /// Returns the title of the year, such as `丙午年`.
-    pub fn title(&self) -> String {
-        format!("{}年", self.pillar)
+/// Returns the `tyme4rs` day of a date, its 干支 month, and the Gregorian
+/// year of the 立春 that starts its 干支 year. Returns `None` for a date
+/// outside the years that the module calculates.
+fn lookup(date: Date) -> Option<(SolarDay, SixtyCycleMonth, i32)> {
+    if !date_supported(date) {
+        return None;
     }
+    let solar = solar_day(date)?;
+    let month = solar.get_sixty_cycle_day().get_sixty_cycle_month();
+    let year = i32::try_from(month.get_sixty_cycle_year().get_year())
+        .ok()
+        .filter(|year| supported(*year))?;
+    Some((solar, month, year))
 }
 
 /// Returns true if the module calculates this 干支 year.
@@ -498,7 +416,7 @@ mod tests {
     #[test]
     fn a_ganzhi_year_runs_from_li_chun_to_the_day_before_the_next() {
         let year = GanZhiYear::of(d("2026-11-27")).unwrap();
-        assert_eq!(year.title(), "丙午年");
+        assert_eq!(year.months[0].title(), "丙午年 庚寅月");
         assert_eq!(year.first, d("2026-02-04"));
         assert_eq!(year.last, d("2027-02-03"));
         assert_eq!(year.months.len(), 12);
@@ -507,19 +425,20 @@ mod tests {
         assert_eq!(year.months[11].short_title(), "辛丑月");
         assert_eq!(year.month_index(d("2026-11-27")), Some(9));
         // 2026-02-03 belongs to the 乙巳 year.
-        assert_eq!(GanZhiYear::of(d("2026-02-03")).unwrap().title(), "乙巳年");
+        assert_eq!(
+            GanZhiYear::of(d("2026-02-03")).unwrap().months[0]
+                .year_pillar
+                .to_string(),
+            "乙巳"
+        );
     }
 
     #[test]
-    fn a_name_carries_its_stem_branch_and_animal() {
-        let name = StemBranch::from_cycle(42).unwrap();
-        assert_eq!(name.name(), "丙午");
-        assert_eq!(name.stem(), "丙");
-        assert_eq!(name.branch(), "午");
-        assert_eq!(name.zodiac(), "马");
-        assert_eq!(name.stem_index(), 2);
-        assert_eq!(name.branch_index(), 6);
-        assert_eq!(name.to_string(), "丙午");
+    fn a_name_is_its_stem_and_its_branch() {
+        let names = [(0, "甲子"), (11, "乙亥"), (42, "丙午"), (59, "癸亥")];
+        for (cycle, name) in names {
+            assert_eq!(StemBranch::from_cycle(cycle).unwrap().to_string(), name);
+        }
         assert!(StemBranch::from_cycle(60).is_none());
     }
 

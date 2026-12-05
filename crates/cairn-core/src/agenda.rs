@@ -8,13 +8,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::date::Date;
+pub use crate::date::DAYS_IN_WEEK;
 use crate::note::{Note, NoteIndex};
 use crate::pomodoro::Session;
 use crate::vault::{Entry, Vault};
-
-/// The number of days of a week. In every calendar of Cairn, a week starts
-/// on Monday.
-pub const DAYS_IN_WEEK: i64 = 7;
 
 /// Everything of one day, for a view of one day or of a week. Every front
 /// end shows the same things for a day.
@@ -52,7 +49,7 @@ pub fn day<'a>(
             .find(|(_, note)| note.journal_date() == Some(date)),
         sessions: sessions
             .iter()
-            .filter(|session| session.start.date == date)
+            .filter(|session| session.start.date() == date)
             .collect(),
     }
 }
@@ -87,9 +84,8 @@ pub struct DaySummary<'a> {
     /// The projects of the tasks of both counts, in the order of their
     /// names.
     pub projects: BTreeSet<&'a str>,
-    /// The journal notes of the day, in index order. A day has one journal
-    /// note unless two folders of the journal have a note for it.
-    pub journal: Vec<&'a Note>,
+    /// The journal note of the day.
+    pub journal: Option<&'a Note>,
     /// The number of pomodoro work sessions that started on the day and ran
     /// to their end. A break is not a pomodoro.
     pub pomodoros: usize,
@@ -126,12 +122,12 @@ pub fn day_summaries<'a>(
     }
     for note in notes.notes() {
         if let Some(date) = note.journal_date().filter(|date| in_range(*date)) {
-            days.entry(date).or_default().journal.push(note);
+            days.entry(date).or_default().journal = Some(note);
         }
     }
     // The log holds only the sessions that ran to their end.
     for session in sessions {
-        let date = session.start.date;
+        let date = session.start.date();
         if in_range(date) && !session.phase.is_break() {
             days.entry(date).or_default().pomodoros += 1;
         }
@@ -196,8 +192,10 @@ mod tests {
             friday.projects.iter().copied().collect::<Vec<_>>(),
             ["home"]
         );
-        assert_eq!(friday.journal.len(), 1);
-        assert_eq!(friday.journal[0].title, "Friday");
+        assert_eq!(
+            friday.journal.map(|note| note.title.as_str()),
+            Some("Friday")
+        );
 
         let saturday = &days[&d("2026-11-28")];
         assert_eq!((saturday.due, saturday.done, saturday.pomodoros), (2, 0, 0));
@@ -207,7 +205,7 @@ mod tests {
             saturday.projects.iter().copied().collect::<Vec<_>>(),
             ["garden", "kitchen"]
         );
-        assert!(saturday.journal.is_empty());
+        assert_eq!(saturday.journal, None);
     }
 
     #[test]

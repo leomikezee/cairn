@@ -2,8 +2,7 @@
 //!
 //! - [`state`] holds the tab, the rows, and the selection. It does not know
 //!   about the terminal.
-//! - [`browse`] builds the folders of the notes, and [`calendar`] builds
-//!   the grids of days.
+//! - [`calendar`] builds the grids of days.
 //! - [`keys`] has the table of the keys: what each key does, and when the
 //!   bottom rows show it.
 //! - [`preview`] runs the program that previews a note, if the config
@@ -16,7 +15,6 @@
 //! - This module owns the terminal. It reads the keys and the mouse and
 //!   calls the state.
 
-mod browse;
 mod calendar;
 mod keys;
 mod preview;
@@ -30,6 +28,7 @@ use std::io;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use cairn_core::pomodoro::Phase;
 use cairn_core::Settings;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
@@ -45,7 +44,7 @@ use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 use ratatui::{DefaultTerminal, Terminal};
 use tui_input::backend::crossterm::EventHandler;
-use tui_input::Input;
+use tui_input::InputRequest;
 
 use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
@@ -97,15 +96,15 @@ const PASTE_NEEDS_INPUT: &str = "paste into the input line, for example after a 
 
 /// Runs the interface until the person quits.
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let mut app = App::load(&ctx.storage, ctx.rules.clone(), ctx.today)?;
-    app.set_theme(ctx.theme);
-    app.set_ganzhi(ctx.ganzhi);
+    let mut app = App::load(&ctx.storage, ctx.settings.rules(), ctx.clock.today())?;
+    app.set_theme(ctx.theme());
+    app.set_ganzhi(ctx.settings.ganzhi());
     let mut terminal = ratatui::init();
-    release_modes_on_panic(ctx.mouse);
-    if let Err(error) = enter_modes(ctx.mouse) {
+    release_modes_on_panic(ctx.config.tui.mouse);
+    if let Err(error) = enter_modes(ctx.config.tui.mouse) {
         // The terminal is already in the mode of the interface. Give it
         // back before the error goes to the person.
-        leave_modes(ctx.mouse);
+        leave_modes(ctx.config.tui.mouse);
         ratatui::restore();
         return Err(error.into());
     }
@@ -113,7 +112,7 @@ pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
     let result = event_loop(&mut terminal, &mut app, ctx, &signals);
     // Give the terminal back in every case, also after an error and after
     // a signal from outside.
-    leave_modes(ctx.mouse);
+    leave_modes(ctx.config.tui.mouse);
     ratatui::restore();
     // A signal such as SIGTERM ends the process now, as it would have
     // without the interface.
@@ -199,13 +198,13 @@ fn event_loop(
 ) -> CliResult<()> {
     let mut list_state = ListState::default();
     let mut watch = Watch::start(ctx.storage.root());
-    let mut previewer = Previewer::new(ctx.preview_command.clone());
+    let mut previewer = Previewer::new(ctx.config.preview_command());
     let mut messages = MessageTimer::new(Instant::now());
     // The screen is drawn again only when something on it can have
     // changed: after an event, after a change of the files, or when the
     // date, the timer, or the message changes. The first pass draws it.
     let mut dirty = true;
-    let mut timer: Option<String> = None;
+    let mut timer: Option<(Phase, String)> = None;
     while !app.quit {
         // A signal from outside, such as SIGTERM, ends the interface at
         // most one TICK late, as a quit does.
@@ -215,9 +214,8 @@ fn event_loop(
         // Read the files that another program changed. While the input
         // line or a question is open, the change waits, so that the task
         // of the question stays the task on the screen.
-        if let Some(watch) = &mut watch {
-            if matches!(app.mode(), Mode::Normal) && watch.poll() {
-                let pending = watch.take();
+        if matches!(app.mode(), Mode::Normal) {
+            if let Some(pending) = watch.as_mut().and_then(Watch::take) {
                 // New settings change the views, so read everything again.
                 let result = if pending.settings {
                     reload_settings(app, ctx)
@@ -231,9 +229,9 @@ fn event_loop(
         // The interface stays open, so it reads the clock at each tick.
         // The date can change, and the timer needs the current time.
         if let Some(clock) = Clock::read() {
-            ctx.set_clock(clock);
-            if app.today() != clock.today {
-                app.set_today(clock.today);
+            ctx.clock = clock;
+            if app.today() != clock.today() {
+                app.set_today(clock.today());
                 dirty = true;
             }
         }
@@ -245,7 +243,7 @@ fn event_loop(
         }
         // The line of the timer changes as it counts down, and when
         // another program starts or stops the timer.
-        let now_timer = pomo::summary(&ctx.state_dir, ctx.now);
+        let now_timer = pomo::summary(&ctx.state_dir, ctx.clock.now);
         if now_timer != timer {
             timer = now_timer;
             app.set_timer(timer.is_some());
@@ -283,7 +281,8 @@ fn event_loop(
             // The help screen scrolls only as far as its last row, and
             // that depends on the size of the screen.
             app.set_help_limit(view::help_overflow(app, screen));
-            terminal.draw(|frame| view::draw(frame, app, &mut list_state, timer.as_deref()))?;
+            let shown = timer.as_ref().map(|(phase, text)| (*phase, text.as_str()));
+            terminal.draw(|frame| view::draw(frame, app, &mut list_state, shown))?;
             dirty = false;
         }
         // Wait for an event. After a TICK without one, the loop checks
@@ -307,7 +306,7 @@ fn event_loop(
             let click = matches!(event, Event::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Down(_)));
             on_event(event, app, ctx, terminal, list_state.offset())?;
             // `Ctrl+,` can change `preview_command` in the config file.
-            previewer.set_command(ctx.preview_command.clone());
+            previewer.set_command(ctx.config.preview_command());
             if click || app.quit || !event::poll(Duration::ZERO)? {
                 break;
             }
@@ -445,15 +444,27 @@ fn on_key(
 /// another program changed meanwhile come from the watcher, as always.
 #[cfg(unix)]
 fn suspend(_app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
-    leave_modes(ctx.mouse);
-    ratatui::restore();
-    let stopped = signal_hook::low_level::raise(signal_hook::consts::SIGTSTP);
-    // Take the screen back before anything else, also after an error. A
-    // new terminal draws the whole screen again.
-    *terminal = take_terminal()?;
-    enter_modes(ctx.mouse)?;
-    stopped?;
+    hand_over(ctx, terminal, |_| {
+        signal_hook::low_level::raise(signal_hook::consts::SIGTSTP)
+    })??;
     Ok(())
+}
+
+/// Gives the terminal to another program while `run` runs, and takes the
+/// screen back after it, also after an error. A new terminal draws the
+/// whole screen again. `run` can change the config, and the modes after it
+/// follow the new mouse setting.
+fn hand_over<'a, T>(
+    ctx: &mut Ctx<'a>,
+    terminal: &mut DefaultTerminal,
+    run: impl FnOnce(&mut Ctx<'a>) -> T,
+) -> CliResult<T> {
+    leave_modes(ctx.config.tui.mouse);
+    ratatui::restore();
+    let result = run(ctx);
+    *terminal = take_terminal()?;
+    enter_modes(ctx.config.tui.mouse)?;
+    Ok(result)
 }
 
 /// Says that Ctrl+Z needs Unix. Other systems have no shell that stops a
@@ -497,14 +508,7 @@ fn open_note_in_editor(
     terminal: &mut DefaultTerminal,
     path: &str,
 ) -> CliResult<()> {
-    leave_modes(ctx.mouse);
-    ratatui::restore();
-    let edited = crate::note::open_in_editor(ctx, path);
-    // Take the screen back before anything else, also after an error of
-    // the editor. A new terminal draws the whole screen again.
-    *terminal = take_terminal()?;
-    enter_modes(ctx.mouse)?;
-    edited?;
+    hand_over(ctx, terminal, |ctx| crate::editor::open(ctx, path))??;
     app.reload(&ctx.storage)
 }
 
@@ -523,29 +527,18 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mouse_before = ctx.mouse;
-    leave_modes(mouse_before);
-    ratatui::restore();
-    let edited = crate::note::open_file_in_editor(ctx, &path);
-    let reloaded = crate::config::load(&path);
-    let mouse_after = reloaded.as_ref().map_or(mouse_before, |cfg| cfg.mouse());
-    // Take the screen back before anything else, also after an error of
-    // the editor. A new terminal draws the whole screen again.
-    *terminal = take_terminal()?;
-    enter_modes(mouse_after)?;
+    // The config changes with the file, also after an error of the editor,
+    // so that the modes of the terminal follow the mouse setting.
+    let (edited, reloaded) = hand_over(ctx, terminal, |ctx| {
+        let edited = crate::editor::open_file(ctx, &path);
+        let reloaded = crate::config::load(&path).map(|config| ctx.config = config);
+        (edited, reloaded)
+    })?;
+    app.set_theme(ctx.theme());
     edited?;
     match reloaded {
-        Ok(config) => {
-            ctx.on_finish = config.on_finish();
-            ctx.mouse = config.mouse();
-            ctx.theme = config.theme(ctx.no_color);
-            ctx.preview_command = config.preview_command();
-            app.set_theme(ctx.theme);
-            app.message = "config reloaded".to_string();
-        }
-        Err(error) => {
-            app.show_error(error.to_string());
-        }
+        Ok(()) => app.message = "config reloaded".to_string(),
+        Err(error) => app.show_error(error.to_string()),
     }
     Ok(())
 }
@@ -555,12 +548,9 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
 /// calls it too. If the settings file is not valid, keeps the previous
 /// settings and returns the error.
 fn reload_settings(app: &mut App, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let settings = Settings::load(&ctx.storage)?;
-    ctx.rules = settings.rules();
-    ctx.lengths = settings.lengths();
-    ctx.ganzhi = settings.ganzhi();
-    app.set_ganzhi(ctx.ganzhi);
-    app.reload_with_rules(&ctx.storage, ctx.rules.clone())
+    ctx.settings = Settings::load(&ctx.storage)?;
+    app.set_ganzhi(ctx.settings.ganzhi());
+    app.reload_with_rules(&ctx.storage, ctx.settings.rules())
 }
 
 /// Applies an action of a key to the state. The terminal is here for the
@@ -629,7 +619,7 @@ fn apply(
         Action::Help => app.set_help(true),
         Action::Reload => reload_settings(app, ctx)?,
         Action::Submit => {
-            if let Some(path) = app.submit_at(&mut ctx.storage, ctx.hour, ctx.minute)? {
+            if let Some(path) = app.submit_at(&mut ctx.storage, ctx.clock.local)? {
                 if ctx.editor.is_some() {
                     open_note_in_editor(app, ctx, terminal, &path)?;
                 }
@@ -649,20 +639,11 @@ fn paste(app: &mut App, text: &str) {
         app.message = PASTE_NEEDS_INPUT.to_string();
         return;
     };
-    let mut line = one_line(text);
-    let cut = line.chars().count() > MAX_PASTE;
-    if cut {
-        line = line.chars().take(MAX_PASTE).collect();
+    let line = one_line(text);
+    for character in line.chars().take(MAX_PASTE) {
+        input.handle(InputRequest::InsertChar(character));
     }
-    let cursor = input.cursor();
-    let value = input.value();
-    let at = value
-        .char_indices()
-        .nth(cursor)
-        .map_or(value.len(), |(index, _)| index);
-    let joined = format!("{}{line}{}", &value[..at], &value[at..]);
-    *input = Input::new(joined).with_cursor(cursor + line.chars().count());
-    if cut {
+    if line.chars().count() > MAX_PASTE {
         app.message = format!("the paste was cut to {MAX_PASTE} characters");
     }
 }
@@ -674,15 +655,7 @@ fn one_line(text: &str) -> String {
     text.lines()
         .collect::<Vec<_>>()
         .join(" ")
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect()
+        .replace(char::is_control, " ")
 }
 
 /// Shows the error of an action in the status line. A file that the
@@ -911,19 +884,33 @@ fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &
 
 #[cfg(test)]
 mod tests {
+    use super::state::testing::{app_with, today};
     use super::state::{AgendaView, Tab};
     use super::*;
-    use cairn_core::Rules;
-    use cairn_core::{Date, MemoryStorage};
+    use cairn_core::Date;
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use tui_input::Input;
 
     fn app() -> App {
-        let storage = MemoryStorage::with_files(&[
+        app_with(&[
             ("inbox.txt", "An idea\n"),
             ("todo.txt", "one\ntwo\nthree\nfour\nfive\n"),
-        ]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        App::load(&storage, Rules::standard(), today).unwrap()
+        ])
+    }
+
+    /// An interface with 60 tasks in the todo list, more than a pane shows.
+    fn sixty_tasks() -> App {
+        let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
+        app_with(&[("todo.txt", lines.as_str())])
+    }
+
+    /// A note of 81 lines, more than a pane shows.
+    fn long_note() -> String {
+        let mut long = String::from("# Plan\n");
+        for number in 1..=40 {
+            long.push_str(&format!("\nline {number}\n"));
+        }
+        long
     }
 
     fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
@@ -1039,13 +1026,11 @@ mod tests {
 
     #[test]
     fn the_mouse_opens_folders_and_selects_days() {
-        let storage = MemoryStorage::with_files(&[
+        let mut app = app_with(&[
             ("todo.txt", "Call Bob due:2026-11-27\n"),
             ("notes/projects/plan.md", "# Plan\n"),
             ("notes/idea.md", "# Idea\n"),
         ]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let screen = Rect::new(0, 0, 100, 30);
         let click = MouseEventKind::Down(MouseButton::Left);
 
@@ -1100,7 +1085,7 @@ mod tests {
         // focus, and a click on the border of the grid gives the focus
         // back to the grid. The task that is due on the 27th is a row of
         // the pane of the day, so the pane can have the focus.
-        app.select_day(today);
+        app.select_day(today());
         let areas = Areas::for_app(screen, &app);
         let day_pane = areas
             .detail_frame
@@ -1135,10 +1120,7 @@ mod tests {
 
     #[test]
     fn the_wheel_scrolls_a_long_list_and_keeps_the_selected_row() {
-        let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
-        let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+        let mut app = sixty_tasks();
         // The pane of the list has 26 rows for the 60 tasks.
         let areas = Areas::new(Rect::new(0, 0, 100, 30));
         assert_eq!(areas.list.height, 26);
@@ -1169,10 +1151,7 @@ mod tests {
 
     #[test]
     fn a_drag_of_the_scrollbar_of_the_list_scrolls_the_list() {
-        let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
-        let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+        let mut app = sixty_tasks();
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
         let frame = areas.list_frame;
@@ -1218,8 +1197,7 @@ mod tests {
         assert_eq!(Areas::for_app(screen, &app).list_frame.width, 70);
 
         // A list that fits has no scrollbar, so its border is the line.
-        let storage = MemoryStorage::with_files(&[("todo.txt", "one\ntwo\n")]);
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+        let mut app = app_with(&[("todo.txt", "one\ntwo\n")]);
         let areas = Areas::for_app(screen, &app);
         assert_eq!(areas.bar_at(column, top + 1, &app), None);
         on_mouse(mouse(down, column, top + 1), &areas, 0, &mut app);
@@ -1229,13 +1207,7 @@ mod tests {
 
     #[test]
     fn a_drag_of_the_scrollbar_of_the_preview_scrolls_the_preview() {
-        let mut long = String::from("# Plan\n");
-        for number in 1..=40 {
-            long.push_str(&format!("\nline {number}\n"));
-        }
-        let storage = MemoryStorage::with_files(&[("notes/plan.md", long.as_str())]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+        let mut app = app_with(&[("notes/plan.md", long_note().as_str())]);
         app.set_tab(Tab::Notes);
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
@@ -1268,16 +1240,10 @@ mod tests {
     #[test]
     fn the_wheel_scrolls_the_preview_of_a_note_only_if_it_does_not_fit() {
         // The first note has 81 lines, and the second one has 1 line.
-        let mut long = String::from("# Plan\n");
-        for number in 1..=40 {
-            long.push_str(&format!("\nline {number}\n"));
-        }
-        let storage = MemoryStorage::with_files(&[
-            ("notes/plan.md", long.as_str()),
+        let mut app = app_with(&[
+            ("notes/plan.md", long_note().as_str()),
             ("notes/short.md", "# Short\n"),
         ]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         app.set_tab(Tab::Notes);
         let screen = Rect::new(0, 0, 100, 30);
         let areas = Areas::for_app(screen, &app);
@@ -1328,12 +1294,10 @@ mod tests {
 
     #[test]
     fn a_drag_moves_the_line_between_two_panes() {
-        let storage = MemoryStorage::with_files(&[
+        let mut app = app_with(&[
             ("todo.txt", "one\ntwo\n"),
             ("notes/projects/plan.md", "# Plan\n"),
         ]);
-        let today = Date::new(2026, 11, 27).unwrap();
-        let mut app = App::load(&storage, Rules::standard(), today).unwrap();
         let screen = Rect::new(0, 0, 100, 30);
         let down = MouseEventKind::Down(MouseButton::Left);
         let drag = MouseEventKind::Drag(MouseButton::Left);

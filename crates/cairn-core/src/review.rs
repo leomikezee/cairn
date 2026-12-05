@@ -3,7 +3,7 @@
 
 use crate::date::Date;
 use crate::query::{Filter, Show};
-use crate::task::CONTEXT_PREFIX;
+use crate::task::{Task, CONTEXT_PREFIX};
 use crate::vault::{Entry, ListKind, Vault};
 
 /// The number of days that a review looks at, today included: the days
@@ -82,14 +82,14 @@ impl Vault {
         // Today is one of the days, so the last day is one less away.
         let until = today.add_days(REVIEW_DAYS - 1)?;
         let since = today.add_days(-(REVIEW_DAYS - 1))?;
-        let todo = self.open_in(&ListKind::Todo);
+        let todo = self.open_in(ListKind::Todo);
         let completed = self.query(&Filter {
             show: Show::Completed,
             ..Filter::default()
         });
         let unarchived = completed
             .iter()
-            .filter(|entry| *entry.list != ListKind::Done)
+            .filter(|entry| entry.list != ListKind::Done)
             .copied()
             .collect();
         let mut done: Vec<Entry<'_>> = completed
@@ -118,7 +118,7 @@ impl Vault {
         let mut sections = vec![
             Section {
                 kind: SectionKind::Inbox,
-                entries: self.open_in(&ListKind::Inbox),
+                entries: self.open_in(ListKind::Inbox),
             },
             Section {
                 kind: SectionKind::Unarchived,
@@ -133,26 +133,25 @@ impl Vault {
                 entries: due_soon,
             },
         ];
+        // A section of the tasks of the todo list for which `hides` is true.
+        let section = |kind, hides: &dyn Fn(&Task) -> bool| Section {
+            kind,
+            entries: todo
+                .iter()
+                .filter(|entry| hides(entry.task))
+                .copied()
+                .collect(),
+        };
         let hidden = &self.rules().next;
         for name in &hidden.contexts {
-            sections.push(Section {
-                kind: SectionKind::Context(name.clone()),
-                entries: todo
-                    .iter()
-                    .filter(|entry| entry.task.has_context(name))
-                    .copied()
-                    .collect(),
-            });
+            sections.push(section(SectionKind::Context(name.clone()), &|task| {
+                task.has_context(name)
+            }));
         }
         for key in &hidden.tags {
-            sections.push(Section {
-                kind: SectionKind::Tag(key.clone()),
-                entries: todo
-                    .iter()
-                    .filter(|entry| entry.task.hidden_by_tag(key, today))
-                    .copied()
-                    .collect(),
-            });
+            sections.push(section(SectionKind::Tag(key.clone()), &|task| {
+                task.hidden_by_tag(key, today)
+            }));
         }
 
         let next = self.next_actions(today);
@@ -218,7 +217,7 @@ mod tests {
             section
                 .entries
                 .iter()
-                .map(|entry| (*entry.list, entry.index))
+                .map(|entry| (entry.list, entry.index))
                 .collect()
         };
         let sections: Vec<(String, Vec<(ListKind, usize)>)> = review

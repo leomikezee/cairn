@@ -1,6 +1,7 @@
 //! The actions on tasks: the input line and its questions, and the changes
 //! that the interface writes to the todo files.
 
+use cairn_core::date::LocalTime;
 use cairn_core::Position;
 
 use super::*;
@@ -15,18 +16,14 @@ impl App {
             }
             Prompt::Filter => self.filter.clone(),
             // A person changes the line as it is in the file.
-            Prompt::Edit => match self.current_task() {
-                Some((kind, index)) => match self.vault.list(&kind).file().get(index) {
-                    Some(task) => task.to_string(),
-                    None => String::new(),
-                },
-                None => String::new(),
-            },
+            Prompt::Edit => {
+                let Some((kind, index)) = self.task_or_say() else {
+                    return;
+                };
+                let task = self.vault.list(kind).file().get(index);
+                task.map(ToString::to_string).unwrap_or_default()
+            }
         };
-        if prompt == Prompt::Edit && self.current_task().is_none() {
-            self.message = NEEDS_TASK.to_string();
-            return;
-        }
         if prompt != Prompt::NewNoteFromTemplate {
             self.pending_template = None;
         }
@@ -56,17 +53,17 @@ impl App {
     /// line does nothing, except that an empty filter shows every row.
     #[cfg(test)]
     pub fn submit<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
-        self.submit_at(storage, 0, 0).map(|_| ())
+        let midnight = LocalTime::new(self.today, 0, 0).expect("midnight is a time of day");
+        self.submit_at(storage, midnight).map(|_| ())
     }
 
-    /// Closes the input line and does the action with its text, using `hour`
-    /// and `minute` for the id of a new note. Returns the vault path of the
+    /// Closes the input line and does the action with its text, using the
+    /// time `at` for the id of a new note. Returns the vault path of the
     /// created note when the prompt created one.
     pub fn submit_at<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,
-        hour: u32,
-        minute: u32,
+        at: LocalTime,
     ) -> CliResult<Option<String>> {
         let Mode::Input { prompt, input } = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return Ok(None);
@@ -86,8 +83,8 @@ impl App {
             Prompt::Add => {
                 let kind = ListKind::Inbox;
                 self.change(storage, |vault| {
-                    let index = vault.add(&kind, &text, Some(today), Position::Bottom)?;
-                    Ok(format!("added {}", task_ref(&kind, index)))
+                    let index = vault.add(kind, &text, Some(today), Position::Bottom)?;
+                    Ok(format!("added {}", task_ref(kind, index)))
                 })?;
             }
             Prompt::Edit => {
@@ -95,16 +92,13 @@ impl App {
                     return Ok(None);
                 };
                 self.change(storage, |vault| {
-                    vault.replace(&kind, index, &text)?;
-                    Ok(format!("edited {}", task_ref(&kind, index)))
+                    vault.replace(kind, index, &text)?;
+                    Ok(format!("edited {}", task_ref(kind, index)))
                 })?;
             }
-            Prompt::NewNote => {
-                let path = self.create_note(storage, &text, None, hour, minute)?;
-                return Ok(Some(path));
-            }
-            Prompt::NewNoteFromTemplate => {
-                let path = self.create_note(storage, &text, template.as_deref(), hour, minute)?;
+            // A plain new note has no template, because `ask` forgets it.
+            Prompt::NewNote | Prompt::NewNoteFromTemplate => {
+                let path = self.create_note(storage, &text, template.as_deref(), at)?;
                 return Ok(Some(path));
             }
             Prompt::NewTemplate => {
@@ -154,14 +148,13 @@ impl App {
     /// Completes the selected task, which moves it to the archive, and
     /// writes the change.
     pub fn complete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
-        let Some((kind, index)) = self.current_task() else {
-            self.message = NEEDS_TASK.to_string();
+        let Some((kind, index)) = self.task_or_say() else {
             return Ok(());
         };
         let today = self.today;
         self.change(storage, |vault| {
-            vault.complete(&kind, index, today)?;
-            Ok(format!("completed {}", task_ref(&kind, index)))
+            vault.complete(kind, index, today)?;
+            Ok(format!("completed {}", task_ref(kind, index)))
         })?;
         Ok(())
     }
@@ -169,12 +162,11 @@ impl App {
     /// Opens the selected completed task again and writes the change. A
     /// task of the archive moves to the end of the todo list.
     pub fn reopen<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
-        let Some((kind, index)) = self.current_task() else {
-            self.message = NEEDS_TASK.to_string();
+        let Some((kind, index)) = self.task_or_say() else {
             return Ok(());
         };
         self.change(storage, |vault| {
-            let reopened = vault.uncomplete(&kind, index)?;
+            let reopened = vault.uncomplete(kind, index)?;
             Ok(format!("reopened {reopened}"))
         })?;
         Ok(())
@@ -183,13 +175,7 @@ impl App {
     /// Asks for a yes or a no before the interface deletes the selected
     /// task.
     pub fn ask_delete(&mut self) {
-        match self.current_task() {
-            Some((kind, index)) => {
-                self.message.clear();
-                self.mode = Mode::ConfirmDelete(kind, index);
-            }
-            None => self.message = NEEDS_TASK.to_string(),
-        }
+        self.ask_about_task(Mode::ConfirmDelete);
     }
 
     /// Deletes the task that [`App::ask_delete`] asked about.
@@ -199,7 +185,7 @@ impl App {
             return Ok(());
         };
         self.change(storage, |vault| {
-            let removed = vault.remove(&kind, index)?;
+            let removed = vault.remove(kind, index)?;
             Ok(format!("deleted  {}", removed.body().trim()))
         })?;
         Ok(())
@@ -213,8 +199,7 @@ impl App {
         storage: &mut S,
         delta: isize,
     ) -> CliResult<()> {
-        let Some((kind, index)) = self.current_task() else {
-            self.message = NEEDS_TASK.to_string();
+        let Some((kind, index)) = self.task_or_say() else {
             return Ok(());
         };
         // The details pane and these tabs do not show the tasks in the
@@ -246,21 +231,14 @@ impl App {
                 "the next row is in another list. Use m to move an inbox task.".to_string();
             return Ok(());
         }
-        let moved = self.change(storage, |vault| {
-            vault.reorder(&kind, index, other)?;
-            Ok(format!("moved to {}", task_ref(&kind, other)))
-        })?;
-        if moved {
-            self.select_task(&kind, other);
-        }
-        Ok(())
+        self.reorder(storage, kind, index, other)
     }
 
     /// Returns the number of completed tasks in the inbox and in the todo
     /// list. The archive key moves these tasks.
     pub fn unarchived(&self) -> usize {
         [ListKind::Inbox, ListKind::Todo]
-            .iter()
+            .into_iter()
             .flat_map(|kind| self.vault.list(kind).file().tasks())
             .filter(|task| task.is_completed())
             .count()
@@ -277,8 +255,7 @@ impl App {
 
     /// Moves the selected task from the inbox to the end of the todo list.
     pub fn move_to_todo<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
-        let Some((kind, index)) = self.current_task() else {
-            self.message = NEEDS_TASK.to_string();
+        let Some((kind, index)) = self.task_or_say() else {
             return Ok(());
         };
         if kind != ListKind::Inbox {
@@ -291,12 +268,25 @@ impl App {
 
     /// Asks for the list that the selected task moves to.
     pub fn ask_move(&mut self) {
-        match self.current_task() {
-            Some((kind, index)) => {
-                self.message.clear();
-                self.mode = Mode::MoveTo(kind, index);
-            }
-            None => self.message = NEEDS_TASK.to_string(),
+        self.ask_about_task(Mode::MoveTo);
+    }
+
+    /// Returns the list and the line of the selected task. Without a
+    /// selected task, the status line says that the key needs one.
+    fn task_or_say(&mut self) -> Option<(ListKind, usize)> {
+        let task = self.current_task();
+        if task.is_none() {
+            self.message = NEEDS_TASK.to_string();
+        }
+        task
+    }
+
+    /// Opens a question about the selected task, such as the question
+    /// before a delete.
+    fn ask_about_task(&mut self, question: fn(ListKind, usize) -> Mode) {
+        if let Some((kind, index)) = self.task_or_say() {
+            self.message.clear();
+            self.mode = question(kind, index);
         }
     }
 
@@ -313,8 +303,8 @@ impl App {
         // A move to the archive completes the task on this date.
         let today = self.today;
         self.change(storage, |vault| {
-            let moved = vault.move_to(&kind, index, &to, Position::Bottom, today)?;
-            Ok(format!("moved to {}", task_ref(&to, moved.index)))
+            let moved = vault.move_to(kind, index, to, Position::Bottom, today)?;
+            Ok(format!("moved to {}", task_ref(to, moved.index)))
         })?;
         Ok(())
     }
@@ -349,7 +339,7 @@ impl App {
                 let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
                 let kept = self.kept_selection();
                 self.vault = on_disk;
-                self.refresh_after_reload(kept);
+                self.refresh_after_reload(kept, CHANGED_ON_DISK);
                 self.show_error(CHANGED_ON_DISK.to_string());
                 Ok(false)
             }
@@ -361,8 +351,8 @@ impl App {
     }
 
     /// Selects the row of a task, if the tab shows the task.
-    pub(super) fn select_task(&mut self, kind: &ListKind, index: usize) {
-        let wanted = RowKind::Task(*kind, index);
+    pub(super) fn select_task(&mut self, kind: ListKind, index: usize) {
+        let wanted = RowKind::Task(kind, index);
         if let Some(position) = self.rows.iter().position(|row| row.kind == wanted) {
             self.select_list(position);
         }

@@ -1,11 +1,11 @@
 use super::*;
-use cairn_core::Rules;
 use cairn_core::{Date, MemoryStorage};
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::Terminal;
 use tui_input::Input;
 
+use crate::tui::state::testing::{load, today};
 use crate::tui::state::Prompt;
 
 fn screen(width: u16, height: u16) -> Rect {
@@ -69,8 +69,7 @@ fn draws_the_tabs_the_list_the_details_and_the_status_line() {
         "todo.txt",
         "Call Bob @phone due:2026-11-28\nOrder tiles +kitchen\n",
     )]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     app.move_by(1);
 
     let mut terminal = Terminal::new(TestBackend::new(100, 16)).unwrap();
@@ -81,7 +80,7 @@ fn draws_the_tabs_the_list_the_details_and_the_status_line() {
                 frame,
                 &app,
                 &mut list_state,
-                Some("work 18:42  Order tiles"),
+                Some((Phase::Work, "work 18:42  Order tiles")),
             )
         })
         .unwrap();
@@ -129,8 +128,7 @@ fn assert_keys(app: &App, with: &[&str], without: &[&str]) {
 #[test]
 fn a_click_on_a_key_of_the_bottom_rows_finds_the_key() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob +work\nSend mail\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let app = App::load(&storage, Rules::standard(), today).unwrap();
+    let app = load(&storage);
     let areas = Areas::for_app(screen(200, 30), &app);
     // A wide screen has all the keys in one row, below the row with
     // the timer.
@@ -168,8 +166,7 @@ fn a_click_on_a_key_of_the_bottom_rows_finds_the_key() {
 #[test]
 fn a_click_answers_the_question_before_a_delete() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     app.ask_delete();
     assert!(matches!(app.mode(), Mode::ConfirmDelete(..)));
     let areas = Areas::for_app(screen(100, 30), &app);
@@ -199,8 +196,7 @@ fn the_bottom_rows_have_only_the_keys_that_can_do_something() {
         ("notes/plan.md", "# Plan\n"),
         ("notes/projects/tiles.md", "# Tiles\n"),
     ]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
 
     // The Next tab has two tasks, and the first one has a project.
     assert_keys(
@@ -234,7 +230,7 @@ fn the_bottom_rows_have_only_the_keys_that_can_do_something() {
     // In the details pane, the selected row is the project of the
     // task. It is not a task, so the keys for a task are gone.
     app.select_first();
-    app.toggle_focus();
+    app.cycle_focus(1);
     assert_keys(
         &app,
         &["Enter go to", "h left pane", "j/k move"],
@@ -344,8 +340,7 @@ fn drawn_at(app: &App, width: u16, height: u16) -> String {
 fn the_scrollbar_is_where_the_mouse_finds_it() {
     let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
     let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let app = App::load(&storage, Rules::standard(), today).unwrap();
+    let app = load(&storage);
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     let mut list_state = ListState::default();
     terminal
@@ -373,8 +368,7 @@ fn the_scrollbar_is_where_the_mouse_finds_it() {
 #[test]
 fn the_help_screen_floats_in_the_middle_and_shows_every_key() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\nSend mail\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     assert_eq!(
         super::super::keys::action_for(&app, KeyCode::Char('?')),
         Some(super::super::keys::Action::Help)
@@ -421,8 +415,7 @@ fn the_help_screen_floats_in_the_middle_and_shows_every_key() {
 #[test]
 fn the_help_screen_scrolls_to_every_key_on_a_small_screen() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\nSend mail\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     app.set_help(true);
     let screen = Rect::new(0, 0, MIN_WIDTH, 12);
     // A low and narrow screen has room for one column of few rows. The
@@ -460,8 +453,7 @@ fn the_help_screen_scrolls_to_every_key_on_a_small_screen() {
 #[test]
 fn an_error_in_the_status_line_has_a_mark() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
 
     app.message = "completed todo:1".to_string();
     let text = drawn(&app);
@@ -476,8 +468,7 @@ fn an_error_in_the_status_line_has_a_mark() {
 #[test]
 fn a_terminal_below_the_smallest_size_shows_only_a_message() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let app = App::load(&storage, Rules::standard(), today).unwrap();
+    let app = load(&storage);
     let message = "The terminal is too small.";
 
     let text = drawn_at(&app, MIN_WIDTH - 1, MIN_HEIGHT);
@@ -501,8 +492,7 @@ fn a_terminal_below_the_smallest_size_shows_only_a_message() {
 fn the_bottom_row_shows_the_input_line_the_question_and_the_filter() {
     let mut storage =
         MemoryStorage::with_files(&[("todo.txt", "Call Bob @phone\nOrder tiles +kitchen\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
 
     app.ask(Prompt::Add);
     *app.input_mut().unwrap() = Input::new("Buy grout".to_string());
@@ -533,8 +523,7 @@ fn the_notes_tab_has_three_columns_in_a_wide_terminal() {
         ("notes/projects/plan.md", "# Plan\n\nBuy tiles first.\n"),
         ("notes/idea.md", "# Idea\n"),
     ]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     // Another tab has two parts.
     let plain = Areas::for_app(screen(100, 30), &app);
     assert_eq!(plain.parent_frame, None);
@@ -602,8 +591,8 @@ fn the_agenda_tab_draws_the_month_grid() {
         "todo.txt",
         "Call Bob due:2026-11-27\nPay rent due:2026-11-30\n",
     )]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let today = today();
+    let mut app = load(&storage);
     app.set_tab(Tab::Agenda);
     app.set_view(AgendaView::Month);
     let text = drawn_at(&app, 120, 20);
@@ -648,8 +637,8 @@ fn the_agenda_tab_draws_the_ganzhi_month_grid() {
         "todo.txt",
         "Call Bob due:2026-11-27\nPay rent due:2026-12-10\n",
     )]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let today = today();
+    let mut app = load(&storage);
     app.set_tab(Tab::Agenda);
     app.set_ganzhi(true);
     app.set_view(AgendaView::Month);
@@ -701,8 +690,8 @@ fn the_agenda_tab_draws_the_ganzhi_month_grid() {
 #[test]
 fn the_year_view_draws_the_ganzhi_months() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob due:2026-11-27\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let today = today();
+    let mut app = load(&storage);
     app.set_tab(Tab::Agenda);
     app.set_ganzhi(true);
     app.set_view(AgendaView::Year);
@@ -735,8 +724,8 @@ fn the_year_view_draws_the_ganzhi_months() {
 #[test]
 fn the_year_view_draws_each_month() {
     let storage = MemoryStorage::with_files(&[("todo.txt", "Call Bob due:2026-11-27\n")]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let today = today();
+    let mut app = load(&storage);
     app.set_tab(Tab::Agenda);
     app.set_view(AgendaView::Year);
     // The grid has 130 of the 200 columns, which is room for 4 months
@@ -786,8 +775,8 @@ fn a_large_screen_shows_the_tasks_and_the_notes_in_each_day() {
         ),
         ("journal/2026-11-27.md", "# Friday\n"),
     ]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let today = today();
+    let mut app = load(&storage);
     app.set_tab(Tab::Agenda);
     app.set_view(AgendaView::Month);
     let text = drawn_at(&app, 160, 40);
@@ -815,7 +804,8 @@ fn a_large_screen_shows_the_tasks_and_the_notes_in_each_day() {
     // Two days share one line of their borders, so a day is 14
     // columns from the next one. The height of a week depends on the
     // number of bottom rows with keys.
-    let grid = Grid::fit(areas.list.width, areas.list.height, 6);
+    let november = Month::gregorian(today).unwrap();
+    let grid = Grid::for_month(&november, areas.list.width, areas.list.height);
     assert_eq!(grid.cell_width, 14);
     assert!(!grid.is_compact());
     let (left, top) = (1 + 4 * 14, 3 + 2 + 4 * grid.cell_height);
@@ -844,16 +834,16 @@ fn a_large_screen_shows_the_tasks_and_the_notes_in_each_day() {
 
 #[test]
 fn a_day_with_too_many_lines_says_how_many_do_not_fit() {
-    let texts = ["a", "b", "c"].map(str::to_string);
+    let items = ["a", "b", "c"].map(|name| DayItem::Project(name.to_string()));
     let shown = |rows: usize| -> Vec<String> {
-        day_lines(Theme::default(), &texts, rows)
+        day_lines(Theme::default(), &items, rows)
             .iter()
             .map(ToString::to_string)
             .collect()
     };
-    assert_eq!(shown(3), vec!["a", "b", "c"]);
-    assert_eq!(shown(5), vec!["a", "b", "c"]);
-    assert_eq!(shown(2), vec!["a", "+2 more"]);
+    assert_eq!(shown(3), vec!["+a", "+b", "+c"]);
+    assert_eq!(shown(5), vec!["+a", "+b", "+c"]);
+    assert_eq!(shown(2), vec!["+a", "+2 more"]);
     assert_eq!(shown(1), vec!["+3 more"]);
     assert!(shown(0).is_empty());
 }
@@ -921,8 +911,7 @@ fn an_open_task_has_its_styles_in_every_pane() {
         "todo.txt",
         "Call Bob +work @phone due:2026-11-27\nPay rent +home @bank due:2026-11-27\n",
     )]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     assert_open_task_styles(&app, 0, "the Next tab");
 
     app.set_tab(Tab::Agenda);
@@ -955,8 +944,7 @@ fn the_template_picker_floats_in_the_middle_and_shows_templates() {
         ("notes/templates/meeting.md", "# {{title}}\n"),
         ("notes/templates/work/standup.md", "# Standup\n"),
     ]);
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     app.open_template_picker(&storage).unwrap();
     let text = drawn(&app);
     assert!(text.contains("New note from template"), "{text}");
@@ -968,8 +956,7 @@ fn the_template_picker_floats_in_the_middle_and_shows_templates() {
 #[test]
 fn a_click_on_ctrl_n_in_the_agenda_tab_returns_ctrl_n() {
     let storage = MemoryStorage::new();
-    let today = Date::new(2026, 11, 27).unwrap();
-    let mut app = App::load(&storage, Rules::standard(), today).unwrap();
+    let mut app = load(&storage);
     app.set_tab(Tab::Agenda);
     let areas = Areas::for_app(screen(200, 30), &app);
     let line = key_lines(&app, 200).join("\n");

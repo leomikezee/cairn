@@ -13,16 +13,18 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf, MAIN_SEPARATOR};
+use std::path::{Path, PathBuf, MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
 
-use cairn_core::note::{NOTES_DIR, NOTE_DIRS, TEMPLATES_SUBDIR};
+use cairn_core::note::VAULT_DIRS;
 use cairn_core::settings::SETTINGS_FILE;
+use cairn_core::storage::SEPARATOR;
 use cairn_core::{ListKind, Settings};
 
 use crate::app::{fail, CliError, CliResult};
+use crate::editor::{line_arg_words, LINE_PLACEHOLDER, VI_LINE_PREFIX};
 use crate::tui::theme::{Theme, ThemeSettings};
 
 /// The folder of Cairn in the config directory of the platform.
@@ -102,16 +104,6 @@ impl Default for Tui {
     }
 }
 
-/// The text in a word of `line_arg` that becomes the line number.
-pub const LINE_PLACEHOLDER: &str = "{line}";
-/// The text in a word of `line_arg` that becomes the path of the file.
-pub const FILE_PLACEHOLDER: &str = "{file}";
-/// The character before a line number in the arguments of vi, vim, nano,
-/// and emacs, as in `vim +3 todo.txt`.
-const VI_LINE_PREFIX: char = '+';
-/// The characters that start and end a placeholder.
-const PLACEHOLDER_MARKS: [char; 2] = ['{', '}'];
-
 /// The settings of the editor in `$VISUAL` or `$EDITOR`. A setting that the
 /// config file leaves out takes its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,32 +126,6 @@ impl Default for Editor {
     }
 }
 
-impl Editor {
-    /// Returns an error if `line_arg` has a quote without its end, or a
-    /// placeholder that Cairn does not know.
-    fn check(&self) -> CliResult<()> {
-        let invalid = || {
-            fail(format!(
-                "the config file is not valid: line_arg {:?} is not a list of arguments \
-                 with {LINE_PLACEHOLDER} and {FILE_PLACEHOLDER}",
-                self.line_arg
-            ))
-        };
-        let Some(words) = shlex::split(&self.line_arg) else {
-            return invalid();
-        };
-        for word in words {
-            let rest = word
-                .replace(LINE_PLACEHOLDER, "")
-                .replace(FILE_PLACEHOLDER, "");
-            if rest.contains(PLACEHOLDER_MARKS) {
-                return invalid();
-            }
-        }
-        Ok(())
-    }
-}
-
 /// The config file. A setting that Cairn does not know is an error in
 /// every table, so that a misspelled name does not go unnoticed.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,11 +145,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// Returns true if the full-screen interface reads the mouse.
-    pub fn mouse(&self) -> bool {
-        self.tui.mouse
-    }
-
     /// Returns the command that prints the preview of a note in the
     /// full-screen interface. Returns `None` for the built-in preview.
     pub fn preview_command(&self) -> Option<String> {
@@ -218,7 +179,7 @@ impl Config {
         }
         let config: Config = toml::from_str(text)
             .map_err(|error| CliError::Message(format!("the config file is not valid: {error}")))?;
-        config.editor.check()?;
+        line_arg_words(&config.editor.line_arg)?;
         Ok(config)
     }
 
@@ -317,19 +278,13 @@ pub fn create_vault(folder: &Path) -> CliResult<Vec<String>> {
             created.push(name.to_string());
         }
     }
-    for name in NOTE_DIRS {
-        let path = folder.join(name);
+    for dir in VAULT_DIRS {
+        let path = folder.join(dir);
         if !path.exists() {
             fs::create_dir_all(&path)?;
+            let name = dir.replace(SEPARATOR, MAIN_SEPARATOR_STR);
             created.push(format!("{name}{MAIN_SEPARATOR}"));
         }
-    }
-    let templates = folder.join(NOTES_DIR).join(TEMPLATES_SUBDIR);
-    if !templates.exists() {
-        fs::create_dir_all(&templates)?;
-        created.push(format!(
-            "{NOTES_DIR}{MAIN_SEPARATOR}{TEMPLATES_SUBDIR}{MAIN_SEPARATOR}"
-        ));
     }
     Ok(created)
 }
@@ -366,16 +321,22 @@ fn completed(text: &str, complete: &str, name: &str) -> CliResult<DocumentMut> {
 /// the config file as it is now, or an empty text if there is none. The
 /// result has the path of the folder and every setting with its value.
 fn config_text(text: &str, folder: &Path) -> CliResult<String> {
-    let Some(folder_text) = folder.to_str() else {
-        return fail(format!(
-            "the path {} is not valid UTF-8, so the config file cannot hold it",
-            folder.display()
-        ));
-    };
+    let folder_text = utf8(folder)?;
     let complete = Config::parse(text)?.to_text()?;
     let mut document = completed(text, &complete, "the config file")?;
     document[VAULT_SETTING] = toml_edit::value(folder_text);
     Ok(document.to_string())
+}
+
+/// Returns a path as text. The config file holds text, so a path that is
+/// not valid UTF-8 is an error.
+fn utf8(path: &Path) -> CliResult<&str> {
+    path.to_str().ok_or_else(|| {
+        CliError::Message(format!(
+            "the path {} is not valid UTF-8, so the config file cannot hold it",
+            path.display()
+        ))
+    })
 }
 
 /// Returns the text of the settings file of a vault. `text` is the file as
@@ -405,12 +366,7 @@ pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
     };
     let text = read_or_empty(&config_file)?;
     Config::parse(&text)?;
-    if folder.to_str().is_none() {
-        return fail(format!(
-            "the path {} is not valid UTF-8, so the config file cannot hold it",
-            folder.display()
-        ));
-    }
+    utf8(&folder)?;
     let settings_file = folder.join(SETTINGS_FILE);
     let settings_exists = settings_file.exists();
     let settings_before = read_or_empty(&settings_file)?;
@@ -595,10 +551,11 @@ mod tests {
 
     #[test]
     fn the_mouse_is_on_unless_the_config_turns_it_off() {
-        assert!(Config::parse("").unwrap().mouse());
-        assert!(Config::parse("[tui]\n").unwrap().mouse());
-        assert!(Config::parse("[tui]\nmouse = true\n").unwrap().mouse());
-        assert!(!Config::parse("[tui]\nmouse = false\n").unwrap().mouse());
+        let mouse = |text: &str| Config::parse(text).unwrap().tui.mouse;
+        assert!(mouse(""));
+        assert!(mouse("[tui]\n"));
+        assert!(mouse("[tui]\nmouse = true\n"));
+        assert!(!mouse("[tui]\nmouse = false\n"));
     }
 
     #[test]
@@ -668,7 +625,7 @@ mod tests {
         // The new text is a valid config file with the same values.
         let config = Config::parse(&after).unwrap();
         assert_eq!(config.vault, Some(PathBuf::from("/new/vault")));
-        assert!(!config.mouse());
+        assert!(!config.tui.mouse);
         // A second run changes nothing.
         assert_eq!(config_text(&after, Path::new("/new/vault")).unwrap(), after);
     }
@@ -696,7 +653,7 @@ mod tests {
         ] {
             assert!(after.contains(part), "{part:?} is not in:\n{after}");
         }
-        assert_eq!(Settings::parse(&after).unwrap().lengths().work, 50);
+        assert_eq!(Settings::parse(&after).unwrap().pomo.work, 50);
         // A second run changes nothing.
         assert_eq!(settings_text(&after).unwrap(), after);
         // A new vault gets every setting with its default.

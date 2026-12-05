@@ -242,7 +242,8 @@ impl TodoList {
         &self.file
     }
 
-    pub fn is_dirty(&self) -> bool {
+    #[cfg(test)]
+    fn is_dirty(&self) -> bool {
         self.dirty
     }
 
@@ -254,7 +255,7 @@ impl TodoList {
             .enumerate()
             .filter(|(_, task)| !task.is_blank())
             .map(move |(index, task)| Entry {
-                list: &self.kind,
+                list: self.kind,
                 index,
                 task,
             })
@@ -284,7 +285,7 @@ impl fmt::Display for ProjectSummary<'_> {
 /// task take this index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry<'a> {
-    pub list: &'a ListKind,
+    pub list: ListKind,
     pub index: usize,
     pub task: &'a Task,
 }
@@ -455,7 +456,7 @@ impl Vault {
         Ok(written)
     }
 
-    pub fn list(&self, kind: &ListKind) -> &TodoList {
+    pub fn list(&self, kind: ListKind) -> &TodoList {
         // `load` creates one list for each kind, in the order of
         // `ListKind::ALL`.
         &self.lists[kind.position()]
@@ -467,7 +468,7 @@ impl Vault {
     pub fn check(&self, reference: &CheckedRef) -> Result<TaskRef> {
         if let Some(code) = &reference.code {
             let task = reference.task;
-            let line = self.list(&task.list).file().get(task.index);
+            let line = self.list(task.list).file().get(task.index);
             if line.is_none_or(|line| line_code(line) != *code) {
                 return Err(Error::LineChanged(task));
             }
@@ -475,12 +476,23 @@ impl Vault {
         Ok(reference.task)
     }
 
+    /// Returns the task of a reference, as [`Vault::check`] does, with the
+    /// task on its line. Returns [`Error::NoTask`] for a blank line or a
+    /// line past the end of the list.
+    pub fn task(&self, reference: &CheckedRef) -> Result<(TaskRef, &Task)> {
+        let task = self.check(reference)?;
+        match self.list(task.list).file().get(task.index) {
+            Some(line) if !line.is_blank() => Ok((task, line)),
+            _ => Err(no_task(task.list, task.index)),
+        }
+    }
+
     /// Returns the names of the projects that have an open task in the todo
     /// list, in alphabetical order. A project exists while a task has its
     /// `+name` word.
     pub fn projects(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self
-            .open_in(&ListKind::Todo)
+            .open_in(ListKind::Todo)
             .into_iter()
             .flat_map(|entry| entry.task.projects())
             .collect();
@@ -513,12 +525,12 @@ impl Vault {
     }
 
     /// Returns the tasks of one list, in file order.
-    pub fn entries_in(&self, kind: &ListKind) -> Vec<Entry<'_>> {
+    pub fn entries_in(&self, kind: ListKind) -> Vec<Entry<'_>> {
         self.list(kind).entries().collect()
     }
 
     /// Returns the open tasks of one list, in file order.
-    pub fn open_in(&self, kind: &ListKind) -> Vec<Entry<'_>> {
+    pub fn open_in(&self, kind: ListKind) -> Vec<Entry<'_>> {
         self.list(kind)
             .entries()
             .filter(|entry| !entry.task.is_completed())
@@ -528,7 +540,7 @@ impl Vault {
     /// Returns the open tasks in the todo list that have the word `+name`,
     /// in file order.
     pub fn open_in_project(&self, name: &str) -> Vec<Entry<'_>> {
-        self.list(&ListKind::Todo)
+        self.list(ListKind::Todo)
             .entries()
             .filter(|entry| !entry.task.is_completed() && entry.task.has_project(name))
             .collect()
@@ -556,7 +568,7 @@ impl Vault {
     /// order. Those tasks are the open tasks in the todo list that the next
     /// rules do not hide.
     pub fn next_actions(&self, today: Date) -> Vec<Entry<'_>> {
-        self.open_in(&ListKind::Todo)
+        self.open_in(ListKind::Todo)
             .into_iter()
             .filter(|entry| !self.rules.next.hides(entry.task, today))
             .collect()
@@ -589,7 +601,7 @@ impl Vault {
         let mut due: Vec<(Date, Entry<'_>)> = self
             .entries()
             .into_iter()
-            .filter(|entry| *entry.list != ListKind::Done && !entry.task.is_completed())
+            .filter(|entry| entry.list != ListKind::Done && !entry.task.is_completed())
             .filter(|entry| !self.rules.agenda.hides(entry.task, today))
             .filter_map(|entry| entry.task.due().map(|date| (date, entry)))
             .filter(|(date, _)| *date <= until)
@@ -605,7 +617,7 @@ impl Vault {
     /// completed task keeps its dates. Returns the index of the new task.
     pub fn add(
         &mut self,
-        kind: &ListKind,
+        kind: ListKind,
         text: &str,
         today: Option<Date>,
         position: Position,
@@ -627,18 +639,18 @@ impl Vault {
     /// the line of the completed task. Returns an error for a completed
     /// task. [`Vault::archive`] moves the tasks that a person or another
     /// program completed in place.
-    pub fn complete(&mut self, kind: &ListKind, index: usize, today: Date) -> Result<Moved> {
+    pub fn complete(&mut self, kind: ListKind, index: usize, today: Date) -> Result<Moved> {
         if task_mut(self.list_mut(kind), index)?.is_completed() {
             return Err(Error::AlreadyCompleted);
         }
-        self.move_to(kind, index, &ListKind::Done, Position::Bottom, today)
+        self.move_to(kind, index, ListKind::Done, Position::Bottom, today)
     }
 
     /// Reopens a completed task and returns where the task is. A task in the
     /// archive moves to the end of the todo list, as [`Vault::move_to`]
     /// does. A task in another list stays on its line. Returns an error for
     /// an open task, as [`Vault::complete`] does for a completed task.
-    pub fn uncomplete(&mut self, kind: &ListKind, index: usize) -> Result<TaskRef> {
+    pub fn uncomplete(&mut self, kind: ListKind, index: usize) -> Result<TaskRef> {
         let list = self.list_mut(kind);
         let task = task_mut(list, index)?;
         if !task.is_completed() {
@@ -646,11 +658,11 @@ impl Vault {
         }
         task.uncomplete();
         list.dirty = true;
-        if *kind != ListKind::Done {
-            return Ok(TaskRef { list: *kind, index });
+        if kind != ListKind::Done {
+            return Ok(TaskRef { list: kind, index });
         }
         let to = ListKind::Todo;
-        let placed = self.relocate(kind, index, &to, Position::Bottom)?;
+        let placed = self.relocate(kind, index, to, Position::Bottom)?;
         Ok(TaskRef {
             list: to,
             index: placed,
@@ -658,7 +670,7 @@ impl Vault {
     }
 
     /// Applies `edit` to a task. Keeps the change only if `edit` succeeds.
-    pub fn edit<F>(&mut self, kind: &ListKind, index: usize, edit: F) -> Result<()>
+    pub fn edit<F>(&mut self, kind: ListKind, index: usize, edit: F) -> Result<()>
     where
         F: FnOnce(&mut Task) -> Result<()>,
     {
@@ -674,7 +686,7 @@ impl Vault {
     /// Replaces the whole line of a task with text that a person typed. The
     /// text sets the priority, the dates, and the completion mark too. The
     /// task keeps its position.
-    pub fn replace(&mut self, kind: &ListKind, index: usize, text: &str) -> Result<()> {
+    pub fn replace(&mut self, kind: ListKind, index: usize, text: &str) -> Result<()> {
         let replacement = typed_task(text)?;
         self.edit(kind, index, |task| {
             *task = replacement;
@@ -683,22 +695,19 @@ impl Vault {
     }
 
     /// Deletes a task and returns it.
-    pub fn remove(&mut self, kind: &ListKind, index: usize) -> Result<Task> {
+    pub fn remove(&mut self, kind: ListKind, index: usize) -> Result<Task> {
         let list = self.list_mut(kind);
         task_mut(list, index)?;
-        let task = list
-            .file
-            .remove(index)
-            .ok_or_else(|| no_task(&list.kind, index))?;
+        let task = list.file.remove(index).expect("task_mut checked the index");
         list.dirty = true;
         Ok(task)
     }
 
     /// Moves a task from index `from` to index `to` in the same list.
-    pub fn reorder(&mut self, kind: &ListKind, from: usize, to: usize) -> Result<()> {
+    pub fn reorder(&mut self, kind: ListKind, from: usize, to: usize) -> Result<()> {
         let list = self.list_mut(kind);
         if !list.file.move_task(from, to) {
-            return Err(no_task(&list.kind, from.max(to)));
+            return Err(no_task(list.kind, from.max(to)));
         }
         list.dirty = true;
         Ok(())
@@ -717,9 +726,9 @@ impl Vault {
     /// - A move between the inbox and the todo list keeps the mark.
     pub fn move_to(
         &mut self,
-        from: &ListKind,
+        from: ListKind,
         index: usize,
-        to: &ListKind,
+        to: ListKind,
         position: Position,
         today: Date,
     ) -> Result<Moved> {
@@ -728,12 +737,12 @@ impl Vault {
         }
         let task = task_mut(self.list_mut(from), index)?;
         let mut next = None;
-        if *to == ListKind::Done && !task.is_completed() {
+        if to == ListKind::Done && !task.is_completed() {
             // Build the next task from the open task, which still has its
             // priority at the start of the line.
             next = next_occurrence(task, today);
             task.complete(today);
-        } else if *from == ListKind::Done && task.is_completed() {
+        } else if from == ListKind::Done && task.is_completed() {
             task.uncomplete();
         }
         let placed = self.relocate(from, index, to, position)?;
@@ -752,9 +761,9 @@ impl Vault {
     /// the index of the line in its new list.
     fn relocate(
         &mut self,
-        from: &ListKind,
+        from: ListKind,
         index: usize,
-        to: &ListKind,
+        to: ListKind,
         position: Position,
     ) -> Result<usize> {
         let task = self.remove(from, index)?;
@@ -786,7 +795,7 @@ impl Vault {
         }
         let count = completed.len();
         if count > 0 {
-            let done = self.list_mut(&ListKind::Done);
+            let done = self.list_mut(ListKind::Done);
             for task in completed {
                 done.file.push(task);
             }
@@ -795,7 +804,7 @@ impl Vault {
         count
     }
 
-    fn list_mut(&mut self, kind: &ListKind) -> &mut TodoList {
+    fn list_mut(&mut self, kind: ListKind) -> &mut TodoList {
         &mut self.lists[kind.position()]
     }
 }
@@ -831,12 +840,12 @@ fn task_mut(list: &mut TodoList, index: usize) -> Result<&mut Task> {
     let kind = list.kind;
     match list.file.get_mut(index) {
         Some(task) if !task.is_blank() => Ok(task),
-        _ => Err(no_task(&kind, index)),
+        _ => Err(no_task(kind, index)),
     }
 }
 
-fn no_task(kind: &ListKind, index: usize) -> Error {
-    Error::NoTask(TaskRef { list: *kind, index })
+fn no_task(kind: ListKind, index: usize) -> Error {
+    Error::NoTask(TaskRef { list: kind, index })
 }
 
 #[cfg(test)]
@@ -981,7 +990,7 @@ mod tests {
         let gone: CheckedRef = "todo:99:87z".parse().unwrap();
         assert!(matches!(vault.check(&gone), Err(Error::LineChanged(_))));
         vault
-            .edit(&todo, 0, |task| task.set_body("Call Ann @phone"))
+            .edit(todo, 0, |task| task.set_body("Call Ann @phone"))
             .unwrap();
         assert_eq!(vault.check(&reference), Err(Error::LineChanged(first)));
         assert_eq!(vault.check(&plain), Ok(first));
@@ -994,9 +1003,9 @@ mod tests {
     #[test]
     fn loads_the_three_lists_and_ignores_other_files() {
         let vault = Vault::load(&sample()).unwrap();
-        assert_eq!(vault.entries_in(&ListKind::Inbox).len(), 2);
-        assert_eq!(vault.entries_in(&ListKind::Todo).len(), 7);
-        assert!(vault.entries_in(&ListKind::Done).is_empty());
+        assert_eq!(vault.entries_in(ListKind::Inbox).len(), 2);
+        assert_eq!(vault.entries_in(ListKind::Todo).len(), 7);
+        assert!(vault.entries_in(ListKind::Done).is_empty());
     }
 
     #[test]
@@ -1004,7 +1013,7 @@ mod tests {
         let mut storage = MemoryStorage::new();
         let mut vault = Vault::load(&storage).unwrap();
         for kind in ListKind::ALL {
-            assert!(vault.list(&kind).file().is_empty(), "{kind}");
+            assert!(vault.list(kind).file().is_empty(), "{kind}");
         }
         assert_eq!(vault.save(&mut storage).unwrap(), 0);
         assert_eq!(storage, MemoryStorage::new());
@@ -1023,7 +1032,7 @@ mod tests {
         assert_eq!(vault.projects(), vec!["house", "kitchen", "learn-rust"]);
 
         // A project ends when its last open task is completed.
-        vault.complete(&ListKind::Todo, 1, d("2026-11-27")).unwrap();
+        vault.complete(ListKind::Todo, 1, d("2026-11-27")).unwrap();
         assert_eq!(vault.projects(), vec!["house", "kitchen"]);
     }
 
@@ -1053,8 +1062,8 @@ mod tests {
                 "Quote from Ann +kitchen @waiting due:2026-11-30",
             ]
         );
-        assert_eq!(vault.open_in(&ListKind::Inbox).len(), 2);
-        assert!(vault.open_in(&ListKind::Done).is_empty());
+        assert_eq!(vault.open_in(ListKind::Inbox).len(), 2);
+        assert!(vault.open_in(ListKind::Done).is_empty());
     }
 
     #[test]
@@ -1064,7 +1073,7 @@ mod tests {
             ..Rules::default()
         };
         let mut vault = Vault::load(&sample()).unwrap().with_rules(rules);
-        vault.complete(&ListKind::Todo, 2, d("2026-11-27")).unwrap();
+        vault.complete(ListKind::Todo, 2, d("2026-11-27")).unwrap();
 
         let today = vault.next_actions(d("2026-11-27"));
         assert_eq!(
@@ -1122,8 +1131,8 @@ mod tests {
         )]);
         let next_task = |rules: Rules| {
             let mut vault = Vault::load(&storage).unwrap().with_rules(rules);
-            vault.complete(&ListKind::Todo, 0, d("2026-04-10")).unwrap();
-            vault.list(&ListKind::Todo).file().tasks()[0].to_string()
+            vault.complete(ListKind::Todo, 0, d("2026-04-10")).unwrap();
+            vault.list(ListKind::Todo).file().tasks()[0].to_string()
         };
 
         // The default defer tag is `t`. The settings of a view do not
@@ -1153,7 +1162,7 @@ mod tests {
         assert!(vault.due_on(d("2026-11-29"), today).is_empty());
         assert!(vault.completed_on(today).is_empty());
 
-        vault.complete(&ListKind::Todo, 2, today).unwrap();
+        vault.complete(ListKind::Todo, 2, today).unwrap();
         assert_eq!(
             bodies(&vault.completed_on(today)),
             vec!["x 2026-11-27 Buy milk @errands"]
@@ -1225,16 +1234,16 @@ mod tests {
         let mut storage = sample();
         let mut vault = Vault::load(&storage).unwrap();
         vault
-            .edit(&ListKind::Todo, 4, |task| task.add_word("@waiting"))
+            .edit(ListKind::Todo, 4, |task| task.add_word("@waiting"))
             .unwrap();
         vault
-            .edit(&ListKind::Todo, 6, |task| {
+            .edit(ListKind::Todo, 6, |task| {
                 task.remove_word("@waiting");
                 Ok(())
             })
             .unwrap();
         assert!(vault
-            .edit(&ListKind::Todo, 1, |task| task.add_word("@waiting"))
+            .edit(ListKind::Todo, 1, |task| task.add_word("@waiting"))
             .is_err());
         vault.save(&mut storage).unwrap();
 
@@ -1257,7 +1266,7 @@ mod tests {
         let mut vault = Vault::load(&storage).unwrap();
         let bottom = vault
             .add(
-                &ListKind::Inbox,
+                ListKind::Inbox,
                 "(B) new at the bottom",
                 Some(d("2026-11-27")),
                 Position::Bottom,
@@ -1265,7 +1274,7 @@ mod tests {
             .unwrap();
         let top = vault
             .add(
-                &ListKind::Inbox,
+                ListKind::Inbox,
                 "2026-01-01 new at the top",
                 Some(d("2026-11-27")),
                 Position::Top,
@@ -1274,13 +1283,13 @@ mod tests {
         // Each call returns the index of the new task at that moment.
         assert_eq!((bottom, top), (2, 0));
         vault
-            .add(&ListKind::Inbox, "no date", None, Position::Bottom)
+            .add(ListKind::Inbox, "no date", None, Position::Bottom)
             .unwrap();
         assert!(vault
-            .add(&ListKind::Inbox, "   ", None, Position::Bottom)
+            .add(ListKind::Inbox, "   ", None, Position::Bottom)
             .is_err());
         assert!(vault
-            .add(&ListKind::Inbox, "two\nlines", None, Position::Bottom)
+            .add(ListKind::Inbox, "two\nlines", None, Position::Bottom)
             .is_err());
 
         assert_eq!(vault.save(&mut storage).unwrap(), 1);
@@ -1298,7 +1307,7 @@ mod tests {
         assert_eq!(vault.save(&mut storage).unwrap(), 0);
         assert_eq!(storage, before);
 
-        vault.reorder(&ListKind::Inbox, 1, 0).unwrap();
+        vault.reorder(ListKind::Inbox, 1, 0).unwrap();
         assert_eq!(vault.save(&mut storage).unwrap(), 1);
         assert_eq!(vault.save(&mut storage).unwrap(), 0);
         assert_eq!(
@@ -1356,9 +1365,9 @@ mod tests {
         let mut vault = Vault::load(&storage).unwrap();
         vault
             .move_to(
-                &ListKind::Inbox,
+                ListKind::Inbox,
                 0,
-                &ListKind::Todo,
+                ListKind::Todo,
                 Position::Bottom,
                 d("2026-11-27"),
             )
@@ -1390,13 +1399,7 @@ mod tests {
         storage.write("todo.txt", "Call Bob\nBuy milk\n").unwrap();
         let today = d("2026-11-27");
         vault
-            .move_to(
-                &ListKind::Inbox,
-                0,
-                &ListKind::Todo,
-                Position::Bottom,
-                today,
-            )
+            .move_to(ListKind::Inbox, 0, ListKind::Todo, Position::Bottom, today)
             .unwrap();
         assert_eq!(
             vault.save(&mut storage),
@@ -1415,13 +1418,7 @@ mod tests {
         let mut vault = Vault::load(&storage).unwrap();
         storage.write("done.txt", "x 2026-11-26 Old\n").unwrap();
         vault
-            .move_to(
-                &ListKind::Inbox,
-                0,
-                &ListKind::Todo,
-                Position::Bottom,
-                today,
-            )
+            .move_to(ListKind::Inbox, 0, ListKind::Todo, Position::Bottom, today)
             .unwrap();
         assert_eq!(vault.save(&mut storage), Ok(2));
         assert_eq!(
@@ -1460,21 +1457,21 @@ mod tests {
         // The call returns the line of the task in the archive, and the line
         // of the next task. A task that does not repeat has no next task.
         assert_eq!(
-            vault.complete(&ListKind::Todo, 1, today),
+            vault.complete(ListKind::Todo, 1, today),
             Ok(Moved {
                 index: 0,
                 next: Some(1)
             })
         );
         assert_eq!(
-            vault.complete(&ListKind::Todo, 0, today),
+            vault.complete(ListKind::Todo, 0, today),
             Ok(Moved {
                 index: 1,
                 next: None
             })
         );
         assert_eq!(
-            vault.complete(&ListKind::Done, 0, today),
+            vault.complete(ListKind::Done, 0, today),
             Err(Error::AlreadyCompleted)
         );
         vault.save(&mut storage).unwrap();
@@ -1500,7 +1497,7 @@ mod tests {
         let (inbox, todo, done) = (ListKind::Inbox, ListKind::Todo, ListKind::Done);
         // An open task that moves to the archive is completed.
         assert_eq!(
-            vault.move_to(&inbox, 0, &done, Position::Bottom, today),
+            vault.move_to(inbox, 0, done, Position::Bottom, today),
             Ok(Moved {
                 index: 1,
                 next: None
@@ -1508,7 +1505,7 @@ mod tests {
         );
         // A repeating task leaves its next task on its line.
         assert_eq!(
-            vault.move_to(&todo, 0, &done, Position::Top, today),
+            vault.move_to(todo, 0, done, Position::Top, today),
             Ok(Moved {
                 index: 0,
                 next: Some(0)
@@ -1516,7 +1513,7 @@ mod tests {
         );
         // A task that leaves the archive is open again, with its priority.
         assert_eq!(
-            vault.move_to(&done, 1, &inbox, Position::Bottom, today),
+            vault.move_to(done, 1, inbox, Position::Bottom, today),
             Ok(Moved {
                 index: 0,
                 next: None
@@ -1540,12 +1537,10 @@ mod tests {
     #[test]
     fn blank_lines_and_missing_lines_are_not_tasks() {
         let mut vault = Vault::load(&sample()).unwrap();
-        assert!(vault.complete(&ListKind::Todo, 1, d("2026-11-27")).is_err());
-        assert!(vault
-            .complete(&ListKind::Todo, 99, d("2026-11-27"))
-            .is_err());
-        assert!(vault.remove(&ListKind::Todo, 1).is_err());
-        assert!(vault.reorder(&ListKind::Todo, 0, 99).is_err());
+        assert!(vault.complete(ListKind::Todo, 1, d("2026-11-27")).is_err());
+        assert!(vault.complete(ListKind::Todo, 99, d("2026-11-27")).is_err());
+        assert!(vault.remove(ListKind::Todo, 1).is_err());
+        assert!(vault.reorder(ListKind::Todo, 0, 99).is_err());
     }
 
     #[test]
@@ -1553,32 +1548,32 @@ mod tests {
         let mut vault = Vault::load(&sample()).unwrap();
         let todo = ListKind::Todo;
         vault
-            .replace(&todo, 0, "(B) 2026-11-01 Call Ann @phone")
+            .replace(todo, 0, "(B) 2026-11-01 Call Ann @phone")
             .unwrap();
         assert_eq!(
-            vault.list(&todo).file().tasks()[0].to_string(),
+            vault.list(todo).file().tasks()[0].to_string(),
             "(B) 2026-11-01 Call Ann @phone"
         );
 
         // Text that is not a task changes nothing, and so does a line that
         // is not a task.
-        assert!(vault.replace(&todo, 0, "   ").is_err());
-        assert!(vault.replace(&todo, 0, "two\nlines").is_err());
-        assert!(vault.replace(&todo, 1, "on a blank line").is_err());
-        assert!(vault.replace(&todo, 99, "past the end").is_err());
+        assert!(vault.replace(todo, 0, "   ").is_err());
+        assert!(vault.replace(todo, 0, "two\nlines").is_err());
+        assert!(vault.replace(todo, 1, "on a blank line").is_err());
+        assert!(vault.replace(todo, 99, "past the end").is_err());
         assert_eq!(
-            vault.list(&todo).file().tasks()[0].to_string(),
+            vault.list(todo).file().tasks()[0].to_string(),
             "(B) 2026-11-01 Call Ann @phone"
         );
-        assert_eq!(vault.list(&todo).file().tasks()[1].to_string(), "");
+        assert_eq!(vault.list(todo).file().tasks()[1].to_string(), "");
     }
 
     #[test]
     fn reopening_an_open_task_is_an_error_and_changes_nothing() {
         let mut vault = Vault::load(&sample()).unwrap();
         let todo = ListKind::Todo;
-        assert_eq!(vault.uncomplete(&todo, 0), Err(Error::NotCompleted));
-        assert!(!vault.list(&todo).is_dirty());
+        assert_eq!(vault.uncomplete(todo, 0), Err(Error::NotCompleted));
+        assert!(!vault.list(todo).is_dirty());
     }
 
     #[test]
@@ -1586,41 +1581,41 @@ mod tests {
         let mut vault = Vault::load(&sample()).unwrap();
         let (todo, done) = (ListKind::Todo, ListKind::Done);
         // A task that a person completed in the todo list stays on its line.
-        vault.replace(&todo, 2, "x 2026-11-26 Buy milk").unwrap();
+        vault.replace(todo, 2, "x 2026-11-26 Buy milk").unwrap();
         assert_eq!(
-            vault.uncomplete(&todo, 2),
+            vault.uncomplete(todo, 2),
             Ok(TaskRef {
                 list: todo,
                 index: 2
             })
         );
-        assert_eq!(vault.list(&todo).file().tasks()[2].to_string(), "Buy milk");
+        assert_eq!(vault.list(todo).file().tasks()[2].to_string(), "Buy milk");
 
         // A task of the archive goes to the end of the todo list.
-        vault.complete(&todo, 0, d("2026-11-27")).unwrap();
+        vault.complete(todo, 0, d("2026-11-27")).unwrap();
         assert_eq!(
-            vault.uncomplete(&done, 0),
+            vault.uncomplete(done, 0),
             Ok(TaskRef {
                 list: todo,
                 index: 7
             })
         );
         assert_eq!(
-            vault.list(&todo).file().tasks()[7].to_string(),
+            vault.list(todo).file().tasks()[7].to_string(),
             "(A) Call Bob @phone due:2026-11-28"
         );
-        assert!(vault.list(&done).file().is_empty());
+        assert!(vault.list(done).file().is_empty());
     }
 
     #[test]
     fn a_failed_edit_changes_nothing() {
         let mut vault = Vault::load(&sample()).unwrap();
-        let result = vault.edit(&ListKind::Todo, 0, |task| {
+        let result = vault.edit(ListKind::Todo, 0, |task| {
             task.set_body("changed")?;
             task.set_priority(Some('?'))
         });
         assert!(result.is_err());
-        let list = vault.list(&ListKind::Todo);
+        let list = vault.list(ListKind::Todo);
         assert_eq!(
             list.file().tasks()[0].to_string(),
             "(A) Call Bob @phone due:2026-11-28"
@@ -1628,9 +1623,9 @@ mod tests {
         assert!(!list.is_dirty());
 
         vault
-            .edit(&ListKind::Todo, 0, |task| task.set_priority(Some('B')))
+            .edit(ListKind::Todo, 0, |task| task.set_priority(Some('B')))
             .unwrap();
-        let list = vault.list(&ListKind::Todo);
+        let list = vault.list(ListKind::Todo);
         assert_eq!(
             list.file().tasks()[0].to_string(),
             "(B) Call Bob @phone due:2026-11-28"
@@ -1646,19 +1641,17 @@ mod tests {
         let mut vault = Vault::load(&storage).unwrap();
         let today = d("2026-11-27");
         let (inbox, todo) = (ListKind::Inbox, ListKind::Todo);
-        let top = vault
-            .move_to(&inbox, 0, &todo, Position::Top, today)
-            .unwrap();
+        let top = vault.move_to(inbox, 0, todo, Position::Top, today).unwrap();
         let bottom = vault
-            .move_to(&inbox, 0, &todo, Position::Bottom, today)
+            .move_to(inbox, 0, todo, Position::Bottom, today)
             .unwrap();
         // Each call returns the index of the task in the todo list.
         assert_eq!((top.index, bottom.index), (0, 2));
         assert!(vault
-            .move_to(&inbox, 0, &todo, Position::Bottom, today)
+            .move_to(inbox, 0, todo, Position::Bottom, today)
             .is_err());
         assert!(vault
-            .move_to(&todo, 0, &todo, Position::Bottom, today)
+            .move_to(todo, 0, todo, Position::Bottom, today)
             .is_err());
         vault.save(&mut storage).unwrap();
 

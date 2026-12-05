@@ -1,21 +1,12 @@
 //! The `cairn note` commands.
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 use cairn_core::note::{edit_template, list_templates};
-use cairn_core::storage::SEPARATOR;
 use cairn_core::task::PROJECT_PREFIX;
 use cairn_core::{Link, NewNote, Note, NoteIndex, Related, Vault};
 
-use crate::app::{command_line, fail, join_words, listed_ref, CliResult, Ctx};
+use crate::app::{entry_line, fail, join_words, CliResult, Ctx};
 use crate::cli::{NoteCommand, TemplateCommand};
-use crate::config::{FILE_PLACEHOLDER, LINE_PLACEHOLDER};
-
-/// The line that a command prints in place of opening the editor when no
-/// editor is set.
-pub const NO_EDITOR_HINT: &str = "Set $EDITOR to open files from cairn.";
+use crate::editor;
 
 pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut index = NoteIndex::load(&ctx.storage)?;
@@ -28,7 +19,7 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             no_edit,
             title,
         } => {
-            let id = index.free_id(ctx.today, ctx.hour, ctx.minute)?;
+            let id = index.free_id(ctx.clock.local)?;
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
             let new_note = NewNote {
                 title: &join_words(&title),
@@ -42,15 +33,13 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                     &id,
                     &new_note,
                     name,
-                    ctx.today,
-                    ctx.hour,
-                    ctx.minute,
+                    ctx.clock.local,
                 )?,
                 None => index.create(&mut ctx.storage, &id, &new_note)?,
             };
             writeln!(ctx.out, "{}", note.path)?;
             if !no_edit {
-                open_in_editor(ctx, &note.path)?;
+                editor::open(ctx, &note.path)?;
             }
         }
         NoteCommand::List { tag, query } => {
@@ -71,14 +60,14 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         }
         NoteCommand::Edit { note } => {
             let path = find(&index, &note)?.path.clone();
-            open_in_editor(ctx, &path)?;
+            editor::open(ctx, &path)?;
         }
         NoteCommand::Journal { date, no_edit } => {
-            let day = date.unwrap_or(ctx.today);
+            let day = date.unwrap_or(ctx.clock.today());
             let note = index.journal(&mut ctx.storage, day)?;
             writeln!(ctx.out, "{}", note.path)?;
             if !no_edit {
-                open_in_editor(ctx, &note.path)?;
+                editor::open(ctx, &note.path)?;
             }
         }
         NoteCommand::Related { note } => {
@@ -108,7 +97,7 @@ fn run_template(command: TemplateCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         TemplateCommand::Edit { name } => {
             let (path, _) = edit_template(&mut ctx.storage, &name)?;
             writeln!(ctx.out, "{path}")?;
-            open_in_editor(ctx, &path)?;
+            editor::open(ctx, &path)?;
         }
     }
     Ok(())
@@ -161,119 +150,14 @@ fn print_related(ctx: &mut Ctx<'_>, related: &Related<'_>) -> CliResult<()> {
     }
     writeln!(ctx.out, "Tasks: {}", related.tasks.len())?;
     for entry in &related.tasks {
-        writeln!(ctx.out, "  {}  {}", listed_ref(entry), entry.task)?;
-    }
-    Ok(())
-}
-
-/// Opens a file of the vault in the editor and waits for the editor to
-/// exit. Prints a hint if no editor is set. The full-screen interface calls
-/// this function too, after it gives the terminal to the editor.
-pub fn open_in_editor(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
-    let file = vault_file(ctx, path);
-    open_file_in_editor(ctx, &file)
-}
-
-/// Opens a file of the vault in the editor with the cursor on a line, and
-/// waits for the editor to exit. The line number starts at 1. The
-/// `line_arg` setting says how the editor reads the line.
-pub fn open_in_editor_at(ctx: &mut Ctx<'_>, path: &str, line: usize) -> CliResult<()> {
-    let file = vault_file(ctx, path);
-    let arguments = line_arguments(&ctx.line_arg, line, &file)?;
-    run_editor(ctx, arguments)
-}
-
-/// Opens any file path in the editor and waits for the editor to exit.
-/// Prints a hint if no editor is set.
-pub fn open_file_in_editor(ctx: &mut Ctx<'_>, file: &Path) -> CliResult<()> {
-    run_editor(ctx, vec![file.as_os_str().to_os_string()])
-}
-
-/// Returns the path on disk of a file of the vault.
-fn vault_file(ctx: &Ctx<'_>, path: &str) -> PathBuf {
-    let mut file = ctx.storage.root().to_path_buf();
-    for part in path.split(SEPARATOR) {
-        file.push(part);
-    }
-    file
-}
-
-/// Returns the arguments that open `file` at `line`, from the `line_arg`
-/// setting. Each word of the setting gets the line number in place of
-/// `{line}` and the path in place of `{file}`. If no word has `{file}`,
-/// the path follows the words.
-fn line_arguments(line_arg: &str, line: usize, file: &Path) -> CliResult<Vec<OsString>> {
-    // The config file checks the setting, so this error is rare.
-    let Some(words) = shlex::split(line_arg) else {
-        return fail(format!("line_arg {line_arg:?} has a quote without its end"));
-    };
-    let mut arguments = Vec::new();
-    let mut has_file = false;
-    for word in words {
-        let word = word.replace(LINE_PLACEHOLDER, &line.to_string());
-        // The path can be text that is not valid UTF-8, so the argument is
-        // built from parts and not with `replace`.
-        let mut parts = word.split(FILE_PLACEHOLDER);
-        let mut argument = OsString::from(parts.next().unwrap_or_default());
-        for part in parts {
-            argument.push(file);
-            argument.push(part);
-            has_file = true;
-        }
-        arguments.push(argument);
-    }
-    if !has_file {
-        arguments.push(file.as_os_str().to_os_string());
-    }
-    Ok(arguments)
-}
-
-/// Runs the editor with `arguments` after the arguments of `$VISUAL` or
-/// `$EDITOR`, and waits for the editor to exit. Prints a hint if no editor
-/// is set.
-fn run_editor(ctx: &mut Ctx<'_>, arguments: Vec<OsString>) -> CliResult<()> {
-    let Some(editor) = &ctx.editor else {
-        writeln!(ctx.out, "{NO_EDITOR_HINT}")?;
-        return Ok(());
-    };
-    // The editor value can contain arguments, as in `code --wait`.
-    let (program, editor_arguments) = command_line("the editor in $VISUAL or $EDITOR", editor)?;
-    let status = Command::new(&program)
-        .args(editor_arguments)
-        .args(arguments)
-        .status()?;
-    if !status.success() {
-        return fail(format!("{program} exited with {status}"));
+        writeln!(ctx.out, "  {}", entry_line(entry))?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::path::Path;
-
-    use super::line_arguments;
     use crate::app::testing::{cairn, file};
-
-    #[test]
-    fn the_line_argument_puts_the_line_and_the_file_in_place() {
-        let file = Path::new("/vault/todo.txt");
-        let words =
-            |line_arg: &str| -> Vec<OsString> { line_arguments(line_arg, 3, file).unwrap() };
-        let strings =
-            |words: &[&str]| -> Vec<OsString> { words.iter().map(OsString::from).collect() };
-        // Without `{file}`, the path follows the words.
-        assert_eq!(words("+{line}"), strings(&["+3", "/vault/todo.txt"]));
-        assert_eq!(words("{file}:{line}"), strings(&["/vault/todo.txt:3"]));
-        assert_eq!(
-            words("-g {file}:{line}"),
-            strings(&["-g", "/vault/todo.txt:3"])
-        );
-        // An empty value opens the file at its start.
-        assert_eq!(words(""), strings(&["/vault/todo.txt"]));
-        assert!(line_arguments("'+{line}", 3, file).is_err());
-    }
 
     #[test]
     fn creates_lists_and_finds_notes() {

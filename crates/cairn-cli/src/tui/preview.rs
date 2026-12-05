@@ -58,11 +58,10 @@ pub struct Invocation {
 pub fn invocation(command: &str, path: &str, width: u16) -> CliResult<Invocation> {
     // The interface shows the error after the name of the setting.
     let (program, words) = command_line("the value", command)?;
-    let mut has_path = false;
+    let has_path = words.iter().any(|word| word.contains(PATH_PLACEHOLDER));
     let mut arguments: Vec<String> = words
         .iter()
         .map(|word| {
-            has_path |= word.contains(PATH_PLACEHOLDER);
             word.replace(PATH_PLACEHOLDER, path)
                 .replace(WIDTH_PLACEHOLDER, &width.to_string())
         })
@@ -336,20 +335,21 @@ impl Previewer {
         let Some(job) = &self.job else {
             return false;
         };
-        let lines = match job.result.try_recv() {
-            Ok(lines) => lines,
-            Err(TryRecvError::Empty) => return false,
+        match job.result.try_recv() {
+            Err(TryRecvError::Empty) => false,
             // The thread ended without a result, which happens only if it
             // panicked. The next look at the note runs the program again.
             Err(TryRecvError::Disconnected) => {
                 self.job = None;
-                return true;
+                true
             }
-        };
-        if let Some(job) = self.job.take() {
-            self.store(job.key, lines);
+            Ok(lines) => {
+                if let Some(job) = self.job.take() {
+                    self.store(job.key, lines);
+                }
+                true
+            }
         }
-        true
     }
 
     /// Puts a preview in the cache, and removes the oldest previews while

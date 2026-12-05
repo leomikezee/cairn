@@ -17,11 +17,13 @@
 //! - [`agenda`]: what a calendar shows for each day.
 //! - [`calendar`]: the Gregorian and 干支 months and years of a calendar.
 //! - [`note`]: Markdown notes, wikilinks, and backlinks.
+//! - [`browse`]: the folders of the notes, for a front end that shows them.
 //! - [`pomodoro`]: the pomodoro timer and the log of work sessions.
 //! - [`settings`]: the settings file of a vault, `cairn.toml`.
 //! - [`storage`]: access to the files of a vault.
 
 pub mod agenda;
+pub mod browse;
 pub mod calendar;
 pub mod date;
 pub mod error;

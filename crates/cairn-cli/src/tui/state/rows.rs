@@ -23,6 +23,9 @@ pub enum RowKind {
     Note(usize),
     /// A line of text. No action works on it.
     Heading,
+    /// A line of text below a title, such as a pomodoro session. No action
+    /// works on it.
+    Indented,
     /// The title of a group of rows, such as the name of a day or the
     /// count of the tasks that are due. No action works on it.
     Title,
@@ -35,7 +38,7 @@ impl RowKind {
     /// person cannot select such a row in the details pane, and no action
     /// works on it.
     pub fn is_text(&self) -> bool {
-        matches!(self, RowKind::Heading | RowKind::Title)
+        matches!(self, RowKind::Heading | RowKind::Indented | RowKind::Title)
     }
 }
 
@@ -104,10 +107,14 @@ pub(super) fn session_count(sessions: &[&Session]) -> String {
 }
 
 /// Returns a row with its line moved to the right, for a row below a title.
+/// A line of text becomes an indented line.
 pub(super) fn indented(row: Row) -> Row {
     Row {
         text: format!("{REVIEW_INDENT}{}", row.text),
-        kind: row.kind,
+        kind: match row.kind {
+            RowKind::Heading => RowKind::Indented,
+            kind => kind,
+        },
     }
 }
 
@@ -125,7 +132,7 @@ pub(super) fn task_rows(entries: &[Entry<'_>]) -> Vec<Row> {
         .zip(references)
         .map(|(entry, reference)| Row {
             text: format!("{reference:<width$}  {}", entry.task),
-            kind: RowKind::Task(*entry.list, entry.index),
+            kind: RowKind::Task(entry.list, entry.index),
         })
         .collect()
 }

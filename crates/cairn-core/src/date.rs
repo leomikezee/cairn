@@ -22,6 +22,26 @@ pub use jiff::civil::Weekday;
 pub const DATE_SEPARATOR: char = '-';
 /// The length of a date in the form `YYYY-MM-DD`, in bytes.
 pub const DATE_LEN: usize = 10;
+/// The number of days in a week.
+pub const DAYS_IN_WEEK: i64 = 7;
+/// The number of months in a Gregorian year.
+pub const MONTHS_IN_YEAR: i64 = 12;
+/// The number of hours in a day.
+pub const HOURS_IN_DAY: u32 = 24;
+/// The number of minutes in an hour.
+pub const MINUTES_IN_HOUR: u32 = 60;
+/// The character between the hour and the minute of a time of day.
+pub const TIME_SEPARATOR: char = ':';
+
+/// The unit of a step through the calendar, and of the interval of a
+/// repeating task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    Day,
+    Week,
+    Month,
+    Year,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date(civil::Date);
@@ -86,23 +106,22 @@ impl Date {
     }
 
     /// Returns the first day of the month of the date.
-    pub fn month_start(&self) -> Option<Date> {
-        Date::new(self.year(), self.month(), 1)
+    pub fn month_start(&self) -> Date {
+        Date(self.0.first_of_month())
     }
 
     /// Returns the days of the month of the date, from the first day.
     pub fn month_days(&self) -> Vec<Date> {
-        let Some(first) = self.month_start() else {
-            return Vec::new();
-        };
-        let count = match first.add_months(1) {
-            Some(next) => first.days_until(next),
-            // The last month of the supported years is December.
-            None => 31,
-        };
-        (0..count)
+        let first = self.month_start();
+        (0..i64::from(self.0.days_in_month()))
             .filter_map(|offset| first.add_days(offset))
             .collect()
+    }
+
+    /// Formats the date with a `strftime` pattern of the `jiff` crate, such
+    /// as `%B %-Y` for `November 2026`.
+    pub fn format(&self, pattern: &str) -> String {
+        self.0.strftime(pattern).to_string()
     }
 
     /// Returns the date `days` days later. A negative number gives an
@@ -120,6 +139,19 @@ impl Date {
     pub fn add_months(&self, months: i64) -> Option<Date> {
         let span = Span::new().try_months(months).ok()?;
         self.0.checked_add(span).ok().and_then(Date::checked)
+    }
+
+    /// Returns the date `count` periods later. A negative number gives an
+    /// earlier date. A step of a month or a year keeps the day of the month,
+    /// as [`Date::add_months`] does. Returns `None` if the result is outside
+    /// the supported years.
+    pub fn add_periods(&self, period: Period, count: i64) -> Option<Date> {
+        match period {
+            Period::Day => self.add_days(count),
+            Period::Week => self.add_days(count.saturating_mul(DAYS_IN_WEEK)),
+            Period::Month => self.add_months(count),
+            Period::Year => self.add_months(count.saturating_mul(MONTHS_IN_YEAR)),
+        }
     }
 
     /// Returns the number of days from this date to `other`. The number is
@@ -151,6 +183,57 @@ impl fmt::Display for Date {
             self.0.month(),
             self.0.day()
         )
+    }
+}
+
+/// A date and a time of day in the time zone of the user. The hour and the
+/// minute are always in range, because [`LocalTime::new`] checks them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    date: Date,
+    hour: u32,
+    minute: u32,
+}
+
+impl LocalTime {
+    /// Returns `None` if the hour or the minute is out of range.
+    pub fn new(date: Date, hour: u32, minute: u32) -> Option<LocalTime> {
+        (hour < HOURS_IN_DAY && minute < MINUTES_IN_HOUR).then_some(LocalTime {
+            date,
+            hour,
+            minute,
+        })
+    }
+
+    /// Parses a time of day in the form `HH:MM` on a date.
+    pub fn parse_time(date: Date, time: &str) -> Option<LocalTime> {
+        let (hour, minute) = time.split_once(TIME_SEPARATOR)?;
+        if hour.len() != 2 || minute.len() != 2 {
+            return None;
+        }
+        LocalTime::new(date, hour.parse().ok()?, minute.parse().ok()?)
+    }
+
+    pub fn date(self) -> Date {
+        self.date
+    }
+
+    pub fn hour(self) -> u32 {
+        self.hour
+    }
+
+    pub fn minute(self) -> u32 {
+        self.minute
+    }
+
+    /// Returns the minutes after midnight.
+    pub fn minute_of_day(self) -> u32 {
+        self.hour * MINUTES_IN_HOUR + self.minute
+    }
+
+    /// Returns the time of day in the form `HH:MM`.
+    pub fn time(self) -> String {
+        format!("{:02}{TIME_SEPARATOR}{:02}", self.hour, self.minute)
     }
 }
 
@@ -237,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_month_has_its_days() {
-        assert_eq!(d("2026-11-27").month_start(), Some(d("2026-11-01")));
+        assert_eq!(d("2026-11-27").month_start(), d("2026-11-01"));
         let november = d("2026-11-27").month_days();
         assert_eq!(november.len(), 30);
         assert_eq!(november.first(), Some(&d("2026-11-01")));

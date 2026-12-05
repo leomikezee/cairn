@@ -1,15 +1,32 @@
 //! The places of the days of a calendar on the screen: the month grid and
 //! the year grid of the Agenda tab. `cairn_core::calendar` gives the days of
-//! a month and of a year. This module gives the size of a day on the screen
-//! and the day at a place of the screen. It does not draw.
+//! a month and of a year. This module gives the size of a day on the screen,
+//! the day at a place of the screen, and the kinds of line in a day. It
+//! does not draw.
 
 use cairn_core::calendar::{Month, Year};
 use cairn_core::Date;
 
+/// One line of a day of a grid. The theme gives each kind its style, and
+/// the state of the Agenda tab gives each kind its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DayItem {
+    /// The number of tasks that are due.
+    Due(usize),
+    /// The number of tasks that were completed on the day.
+    Done(usize),
+    /// The name of a project of the tasks of the day.
+    Project(String),
+    /// The text of the journal note of the day.
+    Journal(String),
+    /// The number of finished pomodoro work sessions.
+    Pomodoros(usize),
+}
+
 /// The number of columns of the screen that one day of the small Gregorian
 /// grid takes: two digits, one mark, and one space. The name of a weekday
 /// has three letters, and it fits above a day.
-pub const CELL_WIDTH: u16 = 4;
+const CELL_WIDTH: u16 = 4;
 /// The number of columns of one day of the small 干支 grid: two digits,
 /// one mark, and the two characters of the day pillar. The days sit next
 /// to each other, so that the grid still fits a narrow terminal.
@@ -33,7 +50,7 @@ const MAX_CELL_WIDTH: u16 = 28;
 const MAX_CELL_HEIGHT: u16 = 7;
 /// The number of columns and of rows that the border of a month of the
 /// year takes on each side.
-pub const MONTH_BORDER: u16 = 1;
+const MONTH_BORDER: u16 = 1;
 /// The number of columns of one month of the year: the 7 days of the small
 /// Gregorian grid inside a border. The year view keeps the small Gregorian
 /// grid, and its month titles name the 干支 months.
@@ -82,20 +99,23 @@ impl Grid {
         cell_height: 1,
     };
 
+    /// Returns the largest grid for a month that fits a part of the screen.
+    /// Without room for a large grid, a 干支 month gets the small 干支 grid,
+    /// which shows the day pillar of each day, and a Gregorian month gets
+    /// the small Gregorian grid.
+    pub fn for_month(month: &Month, width: u16, height: u16) -> Grid {
+        let compact = if month.is_ganzhi() {
+            Grid::COMPACT_GANZHI
+        } else {
+            Grid::COMPACT
+        };
+        Grid::fit(width, height, month.weeks().len(), compact)
+    }
+
     /// Returns the largest grid that fits a part of the screen, for a month
-    /// with this number of weeks. Returns the small Gregorian grid if a day
+    /// with this number of weeks. Returns the small grid `compact` if a day
     /// would be too narrow or too low for a line of text below its number.
-    pub fn fit(width: u16, height: u16, weeks: usize) -> Grid {
-        Grid::fit_with(width, height, weeks, Grid::COMPACT)
-    }
-
-    /// Returns the largest grid for the 干支 calendar. Without room for a
-    /// large grid, the days show their day pillar in the small grid.
-    pub fn fit_ganzhi(width: u16, height: u16, weeks: usize) -> Grid {
-        Grid::fit_with(width, height, weeks, Grid::COMPACT_GANZHI)
-    }
-
-    fn fit_with(width: u16, height: u16, weeks: usize, compact: Grid) -> Grid {
+    fn fit(width: u16, height: u16, weeks: usize, compact: Grid) -> Grid {
         let weeks = u16::try_from(weeks.max(1)).unwrap_or(u16::MAX);
         // The last day of a week and the last week have a border of their
         // own at the far side, which takes one column and one row.
@@ -137,24 +157,25 @@ pub struct YearGrid {
 }
 
 impl YearGrid {
-    /// Returns the places of the months for a part of the screen. `month`
-    /// is the selected month, from 1 for the first month of the year.
-    pub fn fit(width: u16, height: u16, month: u32) -> YearGrid {
+    /// Returns the places of the months for a part of the screen.
+    /// `selected` is the position of the selected month in the year, from 0
+    /// for the first month.
+    pub fn fit(width: u16, height: u16, selected: usize) -> YearGrid {
         let columns = (width / MONTH_WIDTH).clamp(1, MAX_YEAR_COLUMNS);
         let visible = (height / MONTH_HEIGHT).max(1);
-        let selected = month_index(month) / columns;
+        let row = u16::try_from(selected).unwrap_or(u16::MAX) / columns;
         YearGrid {
             columns,
-            first_row: (selected + 1).saturating_sub(visible),
+            first_row: row.saturating_add(1).saturating_sub(visible),
         }
     }
 
     /// Returns the column and the row of the top left corner of the border
     /// of a month, from the top left corner of the part of the screen.
-    /// Returns `None` for a month above the first row that shows. `month`
-    /// counts from 1.
-    pub fn origin(&self, month: u32) -> Option<(u16, u16)> {
-        let index = month_index(month);
+    /// Returns `None` for a month above the first row that shows. `index`
+    /// is the position of the month in the year, from 0.
+    pub fn origin(&self, index: usize) -> Option<(u16, u16)> {
+        let index = u16::try_from(index).ok()?;
         let row = (index / self.columns).checked_sub(self.first_row)?;
         Some((
             (index % self.columns) * MONTH_WIDTH,
@@ -163,19 +184,16 @@ impl YearGrid {
     }
 
     /// Returns the month at a place of the year, with the place inside the
-    /// border of the month. The month counts from 0 from the first month
-    /// of the year. `column` and `row` count from the top left corner of
-    /// the part of the screen.
-    pub fn cell_at(&self, column: u16, row: u16) -> Option<(usize, u16, u16)> {
+    /// border of the month. The month is its position in the year, from 0,
+    /// and it can be past the last month of the year. `column` and `row`
+    /// count from the top left corner of the part of the screen.
+    fn cell_at(&self, column: u16, row: u16) -> Option<(usize, u16, u16)> {
         let across = column / MONTH_WIDTH;
         if across >= self.columns {
             return None;
         }
         let down = row / MONTH_HEIGHT + self.first_row;
-        let number = u32::from(down) * u32::from(self.columns) + u32::from(across);
-        if number >= 12 {
-            return None;
-        }
+        let index = usize::from(down) * usize::from(self.columns) + usize::from(across);
         // The place inside the border of the month. A place on the border
         // is no day.
         let inside = (column % MONTH_WIDTH).checked_sub(MONTH_BORDER)?;
@@ -183,13 +201,8 @@ impl YearGrid {
         if inside >= Grid::COMPACT.width() || below >= MONTH_INNER_ROWS {
             return None;
         }
-        Some((usize::try_from(number).ok()?, inside, below))
+        Some((index, inside, below))
     }
-}
-
-/// Returns the position of a month in the year, from 0 for the first month.
-fn month_index(month: u32) -> u16 {
-    u16::try_from(month.clamp(1, 12) - 1).unwrap_or(0)
 }
 
 /// Returns the day at a place of the grid of a month. `column` and `row`
@@ -204,6 +217,7 @@ pub fn month_date_at(month: &Month, column: u16, row: u16, grid: Grid) -> Option
 /// the top left corner of the part of the screen.
 pub fn year_date_at(year: &Year, layout: YearGrid, column: u16, row: u16) -> Option<Date> {
     let (index, inside, below) = layout.cell_at(column, row)?;
+    // A place after the last month is no day.
     let month = year.months().get(index)?;
     // Inside the border, the names of the weekdays are the only row above
     // the weeks. The small grid of the month view has one row more, for its
@@ -256,18 +270,19 @@ mod tests {
     #[test]
     fn the_grid_grows_with_the_screen() {
         // A small part of the screen gets the small grid.
-        assert_eq!(Grid::fit(60, 20, 6), Grid::COMPACT);
-        assert_eq!(Grid::fit(200, 8, 6), Grid::COMPACT);
+        assert_eq!(Grid::fit(60, 20, 6, Grid::COMPACT), Grid::COMPACT);
+        assert_eq!(Grid::fit(200, 8, 6, Grid::COMPACT), Grid::COMPACT);
         assert!(Grid::COMPACT.is_compact());
         assert_eq!(Grid::COMPACT.width(), 28);
         // The small 干支 grid has room for the day pillar.
-        assert_eq!(Grid::fit_ganzhi(200, 8, 6), Grid::COMPACT_GANZHI);
+        let ganzhi = Month::ganzhi(date(2026, 11, 27)).unwrap();
+        assert_eq!(Grid::for_month(&ganzhi, 200, 8), Grid::COMPACT_GANZHI);
         assert_eq!(Grid::COMPACT_GANZHI.width(), 49);
 
         // The days share their borders. 106 columns give 15 for each day
         // and 1 for the last border. 27 rows give 4 for each of the 6
         // weeks, 2 for the header, and 1 for the last border.
-        let grid = Grid::fit(106, 27, 6);
+        let grid = Grid::fit(106, 27, 6, Grid::COMPACT);
         assert_eq!(
             grid,
             Grid {
@@ -278,10 +293,10 @@ mod tests {
         assert!(!grid.is_compact());
         assert_eq!(grid.width(), 105);
         // A month with fewer weeks has higher days.
-        assert_eq!(Grid::fit(106, 27, 4).cell_height, 6);
+        assert_eq!(Grid::fit(106, 27, 4, Grid::COMPACT).cell_height, 6);
         // A large screen does not stretch the days without limit.
         assert_eq!(
-            Grid::fit(400, 100, 5),
+            Grid::fit(400, 100, 5, Grid::COMPACT),
             Grid {
                 cell_width: 28,
                 cell_height: 7
@@ -321,7 +336,8 @@ mod tests {
     fn the_months_of_a_year_fit_the_screen() {
         // 130 columns have room for 4 months of 30 columns, and 40 rows
         // for the 3 rows of months of 9 rows.
-        let grid = YearGrid::fit(130, 40, 11);
+        // November is the month at position 10.
+        let grid = YearGrid::fit(130, 40, 10);
         assert_eq!(
             grid,
             YearGrid {
@@ -329,14 +345,14 @@ mod tests {
                 first_row: 0
             }
         );
-        assert_eq!(grid.origin(1), Some((0, 0)));
-        assert_eq!(grid.origin(4), Some((90, 0)));
-        assert_eq!(grid.origin(5), Some((0, 9)));
-        assert_eq!(grid.origin(11), Some((60, 18)));
+        assert_eq!(grid.origin(0), Some((0, 0)));
+        assert_eq!(grid.origin(3), Some((90, 0)));
+        assert_eq!(grid.origin(4), Some((0, 9)));
+        assert_eq!(grid.origin(10), Some((60, 18)));
 
         // A narrow and low part of the screen shows one row of 2 months,
         // and it scrolls to the selected month.
-        let small = YearGrid::fit(65, 10, 11);
+        let small = YearGrid::fit(65, 10, 10);
         assert_eq!(
             small,
             YearGrid {
@@ -344,18 +360,18 @@ mod tests {
                 first_row: 5
             }
         );
-        assert_eq!(small.origin(11), Some((0, 0)));
-        assert_eq!(small.origin(12), Some((30, 0)));
-        assert_eq!(small.origin(10), None);
-        assert_eq!(YearGrid::fit(65, 10, 1).first_row, 0);
+        assert_eq!(small.origin(10), Some((0, 0)));
+        assert_eq!(small.origin(11), Some((30, 0)));
+        assert_eq!(small.origin(9), None);
+        assert_eq!(YearGrid::fit(65, 10, 0).first_row, 0);
         // A part that is too narrow for one month still shows one column.
-        assert_eq!(YearGrid::fit(10, 5, 3).columns, 1);
+        assert_eq!(YearGrid::fit(10, 5, 2).columns, 1);
     }
 
     #[test]
     fn a_place_of_the_year_gives_its_day() {
         let year = Year::gregorian(date(2026, 11, 27)).unwrap();
-        let grid = YearGrid::fit(130, 40, year.selected_number());
+        let grid = YearGrid::fit(130, 40, year.selected_index());
         // November is the third month of the third row. Its border starts
         // at column 60 and row 18. Inside the border, the names of the
         // weekdays are the first row. The 27th is the fifth day of the
@@ -375,7 +391,7 @@ mod tests {
         assert_eq!(year_date_at(&year, grid, 13, 8), None);
         assert_eq!(year_date_at(&year, grid, 125, 2), None);
         // In a year that scrolls, the first row that shows is not January.
-        let small = YearGrid::fit(65, 10, year.selected_number());
+        let small = YearGrid::fit(65, 10, year.selected_index());
         assert_eq!(
             year_date_at(&year, small, 1 + 16, 6),
             Some(date(2026, 11, 27))
@@ -385,7 +401,7 @@ mod tests {
         // 10th month starts on Saturday 2026-11-07, which is the sixth day
         // of the first week of that month.
         let ganzhi = Year::ganzhi(date(2026, 11, 27)).unwrap();
-        let grid = YearGrid::fit(130, 40, ganzhi.selected_number());
+        let grid = YearGrid::fit(130, 40, ganzhi.selected_index());
         assert_eq!(
             year_date_at(&ganzhi, grid, 30 + 1 + 20, 18 + 1 + 1),
             Some(date(2026, 11, 7))

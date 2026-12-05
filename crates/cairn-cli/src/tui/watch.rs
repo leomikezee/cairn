@@ -24,7 +24,7 @@ pub enum Change {
     Settings,
 }
 
-/// The changes that the watcher reported since the last call of
+/// The changes that the watcher reported between two calls of
 /// [`Watch::take`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pending {
@@ -53,7 +53,6 @@ pub struct Watch {
     /// so this field keeps it alive.
     _watcher: RecommendedWatcher,
     changes: Receiver<Change>,
-    pending: Pending,
 }
 
 impl Watch {
@@ -89,21 +88,17 @@ impl Watch {
         Some(Watch {
             _watcher: watcher,
             changes,
-            pending: Pending::default(),
         })
     }
 
-    /// Collects the reports that arrived. Returns true if a change waits.
-    pub fn poll(&mut self) -> bool {
-        while let Ok(change) = self.changes.try_recv() {
-            self.pending.add(change);
+    /// Returns the changes that arrived since the last call. Returns `None`
+    /// if nothing changed.
+    pub fn take(&mut self) -> Option<Pending> {
+        let mut pending = Pending::default();
+        for change in self.changes.try_iter() {
+            pending.add(change);
         }
-        !self.pending.is_empty()
-    }
-
-    /// Returns the changes that wait, and forgets them.
-    pub fn take(&mut self) -> Pending {
-        std::mem::take(&mut self.pending)
+        (!pending.is_empty()).then_some(pending)
     }
 }
 
@@ -216,11 +211,12 @@ mod tests {
         // The report comes from another thread. Wait for it, but not for
         // ever.
         for _ in 0..100 {
-            if watch.poll() {
-                break;
+            if let Some(pending) = watch.take() {
+                assert!(pending.lists);
+                return;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(watch.take().lists);
+        panic!("the watcher reported no change");
     }
 }

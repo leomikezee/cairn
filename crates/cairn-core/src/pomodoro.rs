@@ -11,7 +11,9 @@
 //!
 //! This module does not read the clock. The caller passes the current time.
 
-use crate::date::Date;
+use serde::{Deserialize, Serialize};
+
+use crate::date::{Date, LocalTime, TIME_SEPARATOR};
 use crate::error::{Error, Result};
 use crate::storage::Storage;
 use crate::task::Task;
@@ -27,8 +29,6 @@ const MINUTES_SUFFIX: char = 'm';
 /// The text before the name of a break in a line of the log, as in
 /// `phase:short-break`.
 const PHASE_PREFIX: &str = "phase:";
-/// The character between the hour and the minute of a time.
-const TIME_SEPARATOR: char = ':';
 /// The character between the parts of a line of the log, and between the
 /// date and the time of a stored timer.
 const PART_SEPARATOR: char = ' ';
@@ -75,9 +75,10 @@ impl Phase {
     }
 }
 
-/// The length of each phase in minutes. The values come from the user's
-/// settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The length of each phase in minutes. The values come from the `[pomo]`
+/// table of the settings file, which refuses a length of 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Lengths {
     pub work: u32,
     pub short_break: u32,
@@ -123,38 +124,15 @@ impl Lengths {
     }
 }
 
-/// A date and a time of day in the time zone of the user. The log shows the
-/// start of a session in this form.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalTime {
-    pub date: Date,
-    pub hour: u32,
-    pub minute: u32,
+/// Returns a time as `YYYY-MM-DD HH:MM`. The log shows the start of a
+/// session in this form.
+fn local_text(local: LocalTime) -> String {
+    format!("{}{PART_SEPARATOR}{}", local.date(), local.time())
 }
 
-impl LocalTime {
-    /// Returns the time as `YYYY-MM-DD HH:MM`.
-    fn to_text(self) -> String {
-        format!(
-            "{}{PART_SEPARATOR}{:02}{TIME_SEPARATOR}{:02}",
-            self.date, self.hour, self.minute
-        )
-    }
-
-    /// Parses `YYYY-MM-DD` and `HH:MM`.
-    fn parse(date: &str, time: &str) -> Option<LocalTime> {
-        let date = Date::parse(date)?;
-        let (hour, minute) = time.split_once(TIME_SEPARATOR)?;
-        if hour.len() != 2 || minute.len() != 2 {
-            return None;
-        }
-        let hour: u32 = hour.parse().ok()?;
-        let minute: u32 = minute.parse().ok()?;
-        if hour > 23 || minute > 59 {
-            return None;
-        }
-        Some(LocalTime { date, hour, minute })
-    }
+/// Parses `YYYY-MM-DD` and `HH:MM`.
+fn parse_local(date: &str, time: &str) -> Option<LocalTime> {
+    LocalTime::parse_time(Date::parse(date)?, time)
 }
 
 /// A timer that was started. The timer does not change while it runs. A
@@ -215,7 +193,7 @@ impl Timer {
     /// Returns the seconds that remain at the time `now`. The value is 0 or
     /// less after the end of the phase.
     pub fn remaining(&self, now: i64) -> i64 {
-        self.seconds - (now - self.started_at).max(0)
+        self.seconds - self.elapsed(now)
     }
 
     /// Returns the seconds that passed at the time `now`.
@@ -225,6 +203,16 @@ impl Timer {
 
     pub fn is_finished(&self, now: i64) -> bool {
         self.remaining(now) <= 0
+    }
+
+    /// Returns what a stop at the time `now` does. The caller logs a
+    /// finished session and removes the stored timer.
+    pub fn stop(&self, now: i64) -> Stopped {
+        if self.is_finished(now) {
+            Stopped::Finished(self.session())
+        } else {
+            Stopped::Early(self.phase, self.elapsed(now))
+        }
     }
 
     /// Returns the session for the log. A break gives a session too, so the
@@ -251,7 +239,7 @@ impl Timer {
         line(KEY_PHASE, self.phase.name());
         line(KEY_STARTED_AT, &self.started_at.to_string());
         line(KEY_SECONDS, &self.seconds.to_string());
-        line(KEY_STARTED_LOCAL, &self.started_local.to_text());
+        line(KEY_STARTED_LOCAL, &local_text(self.started_local));
         if let Some(task) = &self.task {
             line(KEY_TASK, task);
         }
@@ -272,7 +260,7 @@ impl Timer {
             .ok_or_else(broken)?;
         let started_local = value(KEY_STARTED_LOCAL)
             .and_then(|value| value.split_once(PART_SEPARATOR))
-            .and_then(|(date, time)| LocalTime::parse(date, time))
+            .and_then(|(date, time)| parse_local(date, time))
             .ok_or_else(broken)?;
         let task = value(KEY_TASK)
             .map(str::trim)
@@ -321,7 +309,7 @@ impl Session {
     pub fn to_line(&self) -> String {
         let head = format!(
             "{}{PART_SEPARATOR}{}{MINUTES_SUFFIX}",
-            self.start.to_text(),
+            local_text(self.start),
             self.minutes
         );
         if self.phase.is_break() {
@@ -340,24 +328,20 @@ impl Session {
     /// that `u32` reads, such as `025`.
     pub fn parse(line: &str) -> Option<Session> {
         let mut parts = line.trim_end().splitn(HEAD_PARTS + 1, PART_SEPARATOR);
-        let start = LocalTime::parse(parts.next()?, parts.next()?)?;
+        let start = parse_local(parts.next()?, parts.next()?)?;
         let minutes: u32 = parts.next()?.strip_suffix(MINUTES_SUFFIX)?.parse().ok()?;
         let text = parts.next().unwrap_or("").trim();
         // A text that is the phase tag of a break marks a break. Any other
         // text is the task of a work session.
-        Some(match break_phase(text) {
-            Some(phase) => Session {
-                phase,
-                start,
-                minutes,
-                task: String::new(),
-            },
-            None => Session {
-                phase: Phase::Work,
-                start,
-                minutes,
-                task: text.to_string(),
-            },
+        let (phase, task) = match break_phase(text) {
+            Some(phase) => (phase, String::new()),
+            None => (Phase::Work, text.to_string()),
+        };
+        Some(Session {
+            phase,
+            start,
+            minutes,
+            task,
         })
     }
 }
@@ -428,7 +412,7 @@ pub fn totals<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Totals {
 pub fn sessions_on(sessions: &[Session], date: Date) -> usize {
     sessions
         .iter()
-        .filter(|session| session.phase == Phase::Work && session.start.date == date)
+        .filter(|session| session.phase == Phase::Work && session.start.date() == date)
         .count()
 }
 
@@ -459,18 +443,6 @@ pub enum Stopped {
     /// The person stopped the phase before its end. The log does not get
     /// it. The values are the phase and the seconds that passed.
     Early(Phase, i64),
-}
-
-impl Timer {
-    /// Returns what a stop at the time `now` does. The caller logs a
-    /// finished session and removes the stored timer.
-    pub fn stop(&self, now: i64) -> Stopped {
-        if self.is_finished(now) {
-            Stopped::Finished(self.session())
-        } else {
-            Stopped::Early(self.phase, self.elapsed(now))
-        }
-    }
 }
 
 /// Returns the phase of a break that starts on the date `today`. With
@@ -511,13 +483,9 @@ mod tests {
 
     #[test]
     fn a_running_timer_blocks_a_new_phase_and_a_finished_one_goes_to_the_log() {
-        let local = LocalTime {
-            date: Date::new(2026, 11, 27).unwrap(),
-            hour: 10,
-            minute: 30,
-        };
-        let timer = Timer::start(Phase::Work, 25, START, local, Some("Order tiles")).unwrap();
-        let minute = 60;
+        let timer =
+            Timer::start(Phase::Work, 25, START, local(10, 30), Some("Order tiles")).unwrap();
+        let minute = MINUTE;
         assert_eq!(settle(None, START), Ok(None));
         let running = Error::TimerRuns(Phase::Work, 24 * minute);
         assert_eq!(settle(Some(&timer), START + minute), Err(running.clone()));
@@ -546,11 +514,7 @@ mod tests {
         let today = Date::new(2026, 11, 27).unwrap();
         let work = |minute| Session {
             phase: Phase::Work,
-            start: LocalTime {
-                date: today,
-                hour: 9,
-                minute,
-            },
+            start: LocalTime::new(today, 9, minute).unwrap(),
             minutes: 25,
             task: String::new(),
         };
@@ -573,11 +537,7 @@ mod tests {
     }
 
     fn local(hour: u32, minute: u32) -> LocalTime {
-        LocalTime {
-            date: Date::parse("2026-11-27").unwrap(),
-            hour,
-            minute,
-        }
+        LocalTime::new(Date::parse("2026-11-27").unwrap(), hour, minute).unwrap()
     }
 
     fn work(task: Option<&str>) -> Timer {
@@ -775,11 +735,7 @@ mod tests {
 
     #[test]
     fn a_work_session_cannot_have_the_text_of_a_break() {
-        let local = LocalTime {
-            date: Date::new(2026, 11, 27).unwrap(),
-            hour: 10,
-            minute: 30,
-        };
+        let local = local(10, 30);
         assert!(Timer::start(Phase::Work, 25, START, local, Some("phase:short-break")).is_err());
         assert!(Timer::start(Phase::Work, 25, START, local, Some("phase:work")).is_ok());
     }

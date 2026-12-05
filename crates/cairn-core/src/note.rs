@@ -13,10 +13,11 @@ use pulldown_cmark::{
 };
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
+use std::str::Lines;
 
 use serde_yaml_ng::{Mapping, Value};
 
-use crate::date::Date;
+use crate::date::{Date, LocalTime, HOURS_IN_DAY, MINUTES_IN_HOUR};
 use crate::error::{Error, Result};
 use crate::storage::{join, walk, Storage, HIDDEN_PREFIX, SEPARATOR};
 use crate::task::Task;
@@ -84,6 +85,11 @@ const FIELD_ALIASES: &str = "aliases";
 
 /// The directories that contain notes, relative to the vault root.
 pub const NOTE_DIRS: [&str; 2] = [NOTES_DIR, JOURNAL_DIR];
+/// The directories of a new vault, relative to the vault root: the
+/// directories of the notes and the directory of the templates. With the
+/// files of the todo lists, they make a vault. The storage holds files only,
+/// so the front end that creates a vault creates these directories.
+pub const VAULT_DIRS: [&str; 3] = [NOTES_DIR, JOURNAL_DIR, TEMPLATES_DIR];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -249,17 +255,14 @@ impl Note {
     /// blank lines at the start. A front end shows these lines as the text
     /// of the note.
     pub fn body_lines(&self) -> impl Iterator<Item = &str> {
-        let mut lines = self.text.lines().peekable();
-        if lines.peek().is_some_and(|line| line.trim_end() == FENCE) {
-            lines.next();
-            // Skip to the line after the fence that ends the front matter.
-            for line in lines.by_ref() {
-                if is_closing_fence(line) {
-                    break;
-                }
-            }
-        }
-        lines.skip_while(|line| line.trim().is_empty())
+        let (_, rest) = split_front_matter(&self.text);
+        rest.skip_while(|line| line.trim().is_empty())
+    }
+
+    /// Returns true if the note has the tag. Case does not matter.
+    pub fn has_tag(&self, tag: &str) -> bool {
+        let tag = tag.to_lowercase();
+        self.tags.iter().any(|own| own.to_lowercase() == tag)
     }
 }
 
@@ -347,19 +350,17 @@ pub struct NewNote<'a> {
 }
 
 /// Returns the id for a note with this creation time, in the form
-/// `YYYYMMDDHHMM`. Returns `None` if the hour or the minute is out of range.
-pub fn note_id(date: Date, hour: u32, minute: u32) -> Option<String> {
-    if hour > 23 || minute > 59 {
-        return None;
-    }
-    Some(format!(
+/// `YYYYMMDDHHMM`.
+pub fn note_id(at: LocalTime) -> String {
+    let date = at.date();
+    format!(
         "{:04}{:02}{:02}{:02}{:02}",
         date.year(),
         date.month(),
         date.day(),
-        hour,
-        minute
-    ))
+        at.hour(),
+        at.minute()
+    )
 }
 
 /// Builds the slug of a file name from a title. Changes the title to
@@ -444,6 +445,20 @@ pub fn remove_template<S: Storage + ?Sized>(storage: &mut S, name: &str) -> Resu
     Ok(path)
 }
 
+/// The fields of a new note after [`NoteIndex::prepare_new`] checked them.
+struct Prepared<'a> {
+    /// The title without whitespace at its ends.
+    title: &'a str,
+    /// The folder below `notes/`, without a separator at its ends.
+    folder: &'a str,
+    /// The vault path of the new file.
+    path: String,
+    /// The `type` field, or `None` for an empty one.
+    kind: Option<&'a str>,
+    /// The tags, without whitespace and without a leading `#`.
+    tags: Vec<&'a str>,
+}
+
 /// The template variables passed to Handlebars when creating a note from a
 /// template.
 #[derive(Serialize)]
@@ -466,22 +481,37 @@ fn is_closing_fence(line: &str) -> bool {
     line == FENCE || line == CLOSING_FENCE
 }
 
-/// Returns the YAML between the `---` line at the start of `text` and the
-/// line that ends the front matter, or `None` if the text does not start
-/// with front matter.
-fn front_matter_of(text: &str) -> Option<String> {
+/// Splits the lines of `text` at its front matter. Returns the lines
+/// between the `---` line at the start and the line that ends the front
+/// matter, and the lines after that line.
+///
+/// The front matter is `None` if the text does not start with `---`, and
+/// then the rest is every line. It is also `None` if no line ends the front
+/// matter, and then the rest is empty.
+fn split_front_matter(text: &str) -> (Option<Vec<&str>>, Lines<'_>) {
     let mut lines = text.lines();
-    if lines.next()?.trim_end() != FENCE {
-        return None;
+    if text
+        .lines()
+        .next()
+        .is_none_or(|first| first.trim_end() != FENCE)
+    {
+        return (None, lines);
     }
+    lines.next();
     let mut yaml = Vec::new();
-    for line in lines {
+    for line in lines.by_ref() {
         if is_closing_fence(line) {
-            return Some(yaml.join("\n"));
+            return (Some(yaml), lines);
         }
         yaml.push(line);
     }
-    None
+    (None, lines)
+}
+
+/// Returns the YAML of the front matter at the start of `text`, or `None`
+/// if the text does not start with front matter.
+fn front_matter_of(text: &str) -> Option<String> {
+    split_front_matter(text).0.map(|yaml| yaml.join("\n"))
 }
 
 /// Builds the YAML front matter block for a new note.
@@ -607,15 +637,14 @@ impl Lookup {
         if name.is_empty() {
             return None;
         }
-        let exact = self.ids.get(name).or_else(|| self.stems.get(name));
-        let index = match exact {
-            Some(index) => Some(index),
-            None => {
+        self.ids
+            .get(name)
+            .or_else(|| self.stems.get(name))
+            .or_else(|| {
                 let lower = name.to_lowercase();
                 self.titles.get(&lower).or_else(|| self.aliases.get(&lower))
-            }
-        };
-        index.copied()
+            })
+            .copied()
     }
 }
 
@@ -698,31 +727,25 @@ impl NoteIndex {
     /// If a note already has the id of this minute, returns the id of the
     /// next free minute of the same day. Two notes that a person creates in the
     /// same minute therefore get different ids.
-    pub fn free_id(&self, date: Date, hour: u32, minute: u32) -> Result<String> {
-        if hour > 23 || minute > 59 {
-            return Err(Error::Invalid(format!(
-                "{hour}:{minute} is not a time of day"
-            )));
-        }
-        for minute_of_day in (hour * 60 + minute)..(24 * 60) {
-            let candidate = note_id(date, minute_of_day / 60, minute_of_day % 60);
-            if let Some(id) = candidate {
-                if !self.notes.iter().any(|note| note.id == id) {
-                    return Ok(id);
-                }
-            }
-        }
-        Err(Error::Invalid(format!("no free note id left on {date}")))
+    pub fn free_id(&self, at: LocalTime) -> Result<String> {
+        let date = at.date();
+        (at.minute_of_day()..HOURS_IN_DAY * MINUTES_IN_HOUR)
+            .filter_map(|minute| {
+                LocalTime::new(date, minute / MINUTES_IN_HOUR, minute % MINUTES_IN_HOUR)
+            })
+            .map(note_id)
+            .find(|id| !self.notes.iter().any(|note| note.id == *id))
+            .ok_or_else(|| Error::Invalid(format!("no free note id left on {date}")))
     }
 
-    /// Validates the fields of a new note and returns its trimmed title,
-    /// normalized folder, and target vault path.
+    /// Checks the fields of a new note and returns them in the form that
+    /// the note gets.
     fn prepare_new<'a, S: Storage + ?Sized>(
         &self,
         storage: &S,
         id: &str,
         new: &'a NewNote<'a>,
-    ) -> Result<(&'a str, &'a str, String)> {
+    ) -> Result<Prepared<'a>> {
         let title = new.title.trim();
         if title.is_empty() || title.contains('\n') || title.contains('\r') {
             return Err(Error::Invalid("a note title is one line of text".into()));
@@ -762,7 +785,22 @@ impl NoteIndex {
         if storage.exists(&path)? {
             return Err(Error::FileExists(path));
         }
-        Ok((title, folder, path))
+        Ok(Prepared {
+            title,
+            folder,
+            path,
+            kind: new.kind.map(str::trim).filter(|kind| !kind.is_empty()),
+            tags: normalize_tags(new.tags),
+        })
+    }
+
+    /// Adds the note at `path` with the text `text` to the index, and
+    /// returns it.
+    fn push(&mut self, path: &str, text: &str) -> Note {
+        let note = Note::parse(path, text);
+        self.lookup.add(self.notes.len(), &note);
+        self.notes.push(note.clone());
+        note
     }
 
     /// Creates the note `<id>-<slug>.md` with front matter, writes the file,
@@ -776,16 +814,10 @@ impl NoteIndex {
         id: &str,
         new: &NewNote<'_>,
     ) -> Result<Note> {
-        let (title, _, path) = self.prepare_new(storage, id, new)?;
-        let kind = new.kind.map(str::trim).filter(|kind| !kind.is_empty());
-        let tags = normalize_tags(new.tags);
-        let text = build_front_matter(id, title, kind, &tags)?;
-
-        storage.write(&path, &text)?;
-        let note = Note::parse(&path, &text);
-        self.lookup.add(self.notes.len(), &note);
-        self.notes.push(note.clone());
-        Ok(note)
+        let new = self.prepare_new(storage, id, new)?;
+        let text = build_front_matter(id, new.title, new.kind, &new.tags)?;
+        storage.write(&new.path, &text)?;
+        Ok(self.push(&new.path, &text))
     }
 
     /// Creates a note from a Handlebars / Mustache template in
@@ -794,39 +826,29 @@ impl NoteIndex {
     /// If the rendered template starts with YAML front matter, the rendered
     /// text is written as the file. Otherwise, Cairn puts the standard front
     /// matter above the rendered text.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_from_template<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,
         id: &str,
         new: &NewNote<'_>,
         template: &str,
-        date: Date,
-        hour: u32,
-        minute: u32,
+        at: LocalTime,
     ) -> Result<Note> {
-        if hour > 23 || minute > 59 {
-            return Err(Error::Invalid(format!(
-                "{hour}:{minute} is not a time of day"
-            )));
-        }
-        let (title, folder, path) = self.prepare_new(storage, id, new)?;
+        let new = self.prepare_new(storage, id, new)?;
         let (template_name, source_path) = template_path(template)?;
         let Some(source) = storage.read(&source_path)? else {
             return Err(Error::NoTemplate(template_name));
         };
 
-        let kind = new.kind.map(str::trim).filter(|kind| !kind.is_empty());
-        let tags = normalize_tags(new.tags);
         let vars = TemplateVars {
             id,
-            title,
-            slug: slug(title),
-            date: date.to_string(),
-            time: format!("{hour:02}:{minute:02}"),
-            kind,
-            tags: tags.clone(),
-            folder,
+            title: new.title,
+            slug: slug(new.title),
+            date: at.date().to_string(),
+            time: at.time(),
+            kind: new.kind,
+            tags: new.tags.clone(),
+            folder: new.folder,
         };
         let mut handlebars = Handlebars::new();
         // Markdown uses characters such as `>`, `&`, and quotes directly.
@@ -851,21 +873,17 @@ impl NoteIndex {
             }
             rendered
         } else {
-            let header = build_front_matter(id, title, kind, &tags)?;
+            let header = build_front_matter(id, new.title, new.kind, &new.tags)?;
             let body = rendered.trim_start_matches(['\r', '\n']);
             format!("{header}{body}")
         };
-
-        storage.write(&path, &text)?;
-        let note = Note::parse(&path, &text);
-        self.lookup.add(self.notes.len(), &note);
-        self.notes.push(note.clone());
-        Ok(note)
+        storage.write(&new.path, &text)?;
+        Ok(self.push(&new.path, &text))
     }
 
-    /// Returns the journal note of a day, the note
-    /// `journal/YYYY-MM-DD.md`. If the day has no journal note, creates `journal/YYYY-MM-DD.md` with one heading, the
-    /// date, and adds the note to the index. A journal note that exists
+    /// Returns the journal note of a day, the note `journal/YYYY-MM-DD.md`.
+    /// If the day has no journal note, creates the file with one heading,
+    /// the date, and adds the note to the index. A journal note that exists
     /// stays as it is.
     pub fn journal<S: Storage + ?Sized>(&mut self, storage: &mut S, day: Date) -> Result<Note> {
         if let Some(note) = self
@@ -886,10 +904,7 @@ impl NoteIndex {
                 text
             }
         };
-        let note = Note::parse(&path, &text);
-        self.lookup.add(self.notes.len(), &note);
-        self.notes.push(note.clone());
-        Ok(note)
+        Ok(self.push(&path, &text))
     }
 
     /// Returns the note that a wikilink or a note tag refers to. Compares
@@ -930,11 +945,8 @@ impl NoteIndex {
 
     /// Returns the notes that have the tag. Case does not matter.
     pub fn tagged(&self, tag: &str) -> Vec<&Note> {
-        let wanted = tag.trim_start_matches(TAG_MARK).to_lowercase();
-        self.notes
-            .iter()
-            .filter(|note| note.tags.iter().any(|tag| tag.to_lowercase() == wanted))
-            .collect()
+        let tag = tag.trim_start_matches(TAG_MARK);
+        self.notes.iter().filter(|note| note.has_tag(tag)).collect()
     }
 
     /// Returns the notes that belong to a project, in index order. A note
@@ -951,12 +963,13 @@ impl NoteIndex {
             .filter_map(|entry| entry.task.note_id())
             .filter_map(|id| self.resolve(id))
             .collect();
-        let tagged = self.tagged(name);
-        let belongs = |note: &Note| {
-            let same = |other: &&Note| std::ptr::eq(*other, note);
-            tagged.iter().any(same) || referred.iter().any(same)
-        };
-        self.notes.iter().filter(|note| belongs(note)).collect()
+        let tag = name.trim_start_matches(TAG_MARK);
+        self.notes
+            .iter()
+            .filter(|note| {
+                note.has_tag(tag) || referred.iter().any(|other| std::ptr::eq(*other, *note))
+            })
+            .collect()
     }
 
     /// Returns the things that belong to a note: the notes that it links
@@ -987,19 +1000,15 @@ impl NoteIndex {
             target.is_some_and(|target| std::ptr::eq(target, note))
         };
         let tasks: Vec<Entry<'a>> = [ListKind::Inbox, ListKind::Todo]
-            .iter()
+            .into_iter()
             .flat_map(|kind| vault.open_in(kind))
             .filter(|entry| refers(entry.task))
             .collect();
 
-        let has_tag = |name: &str| {
-            let name = name.to_lowercase();
-            note.tags.iter().any(|tag| tag.to_lowercase() == name)
-        };
         let mut projects: BTreeSet<&'a str> = vault
             .projects()
             .into_iter()
-            .filter(|name| has_tag(name))
+            .filter(|name| note.has_tag(name))
             .collect();
         for entry in &tasks {
             projects.extend(entry.task.projects());
@@ -1321,12 +1330,11 @@ mod tests {
 
     #[test]
     fn makes_ids_from_the_creation_time() {
-        assert_eq!(
-            note_id(d("2026-11-27"), 9, 5).as_deref(),
-            Some("202611270905")
-        );
-        assert_eq!(note_id(d("2026-11-27"), 24, 0), None);
-        assert_eq!(note_id(d("2026-11-27"), 0, 60), None);
+        assert_eq!(note_id(at(d("2026-11-27"), 9, 5)), "202611270905");
+    }
+
+    fn at(date: Date, hour: u32, minute: u32) -> LocalTime {
+        LocalTime::new(date, hour, minute).unwrap()
     }
 
     #[test]
@@ -1472,12 +1480,7 @@ mod tests {
     fn refuses_to_create_over_an_existing_note() {
         let mut storage = MemoryStorage::with_files(&[("notes/7-taken.md", "mine\n")]);
         let mut index = NoteIndex::load(&storage).unwrap();
-        let new = NewNote {
-            title: "Taken",
-            kind: None,
-            tags: &[],
-            folder: "",
-        };
+        let new = titled("Taken");
         let before = storage.clone();
 
         // The file `notes/7-taken.md` exists. Its id is "7-taken", not "7".
@@ -1501,10 +1504,8 @@ mod tests {
         let mut storage = MemoryStorage::with_files(&[("notes/7-first.md", "# First\n")]);
         let mut index = NoteIndex::load(&storage).unwrap();
         let new = |folder| NewNote {
-            title: "Tile choices",
-            kind: None,
-            tags: &[],
             folder,
+            ..titled("Tile choices")
         };
 
         // The folder does not exist yet. A slash at an end changes nothing.
@@ -1548,22 +1549,16 @@ mod tests {
     fn finds_a_free_id_when_the_minute_is_taken() {
         let mut storage = MemoryStorage::new();
         let mut index = NoteIndex::default();
-        let new = NewNote {
-            title: "First",
-            kind: None,
-            tags: &[],
-            folder: "",
-        };
+        let new = titled("First");
         let day = d("2026-11-27");
-        assert_eq!(index.free_id(day, 10, 59).unwrap(), "202611271059");
+        assert_eq!(index.free_id(at(day, 10, 59)).unwrap(), "202611271059");
         index.create(&mut storage, "202611271059", &new).unwrap();
-        assert_eq!(index.free_id(day, 10, 59).unwrap(), "202611271100");
-        assert_eq!(index.free_id(day, 10, 58).unwrap(), "202611271058");
-        assert!(index.free_id(day, 25, 0).is_err());
+        assert_eq!(index.free_id(at(day, 10, 59)).unwrap(), "202611271100");
+        assert_eq!(index.free_id(at(day, 10, 58)).unwrap(), "202611271058");
 
         // No minute of the same day comes after 23:59.
         index.create(&mut storage, "202611272359", &new).unwrap();
-        assert!(index.free_id(day, 23, 59).is_err());
+        assert!(index.free_id(at(day, 23, 59)).is_err());
     }
 
     #[test]
@@ -1647,18 +1642,19 @@ mod tests {
             .unwrap();
         let mut index = NoteIndex::load(&storage).unwrap();
         let title = r#"Say "hi" to C:\temp"#;
-        let new = NewNote {
-            title,
-            kind: None,
-            tags: &[],
-            folder: "",
-        };
+        let new = titled(title);
         let day = d("2026-11-27");
 
         // The starter template writes the title with the `yaml` helper, so
         // the front matter stays valid and the note keeps its title.
         let note = index
-            .create_from_template(&mut storage, "202611271030", &new, "starter", day, 10, 30)
+            .create_from_template(
+                &mut storage,
+                "202611271030",
+                &new,
+                "starter",
+                at(day, 10, 30),
+            )
             .unwrap();
         assert_eq!(note.title, title);
         assert_eq!(note.id, "202611271030");
@@ -1666,7 +1662,7 @@ mod tests {
         // A template that writes the title in quotes gives YAML that is not
         // valid. Cairn refuses it and writes no note.
         let error = index
-            .create_from_template(&mut storage, "202611271031", &new, "old", day, 10, 31)
+            .create_from_template(&mut storage, "202611271031", &new, "old", at(day, 10, 31))
             .unwrap_err();
         assert!(error.to_string().contains("not valid YAML"), "{error}");
         assert!(!storage
@@ -1696,10 +1692,8 @@ mod tests {
                 &mut storage,
                 "202611271029",
                 &NewNote {
-                    title: "Not a template",
-                    kind: None,
-                    tags: &[],
                     folder: "templates",
+                    ..titled("Not a template")
                 },
             )
             .is_err());
@@ -1711,15 +1705,11 @@ mod tests {
                 &mut storage,
                 "202611271030",
                 &NewNote {
-                    title: "Design review",
-                    kind: None,
                     tags: &["#work"],
-                    folder: "",
+                    ..titled("Design review")
                 },
                 "meeting",
-                day,
-                10,
-                30,
+                at(day, 10, 30),
             )
             .unwrap();
         assert_eq!(meeting.path, "notes/202611271030-design-review.md");
@@ -1741,15 +1731,13 @@ mod tests {
                 &mut storage,
                 "202611271031",
                 &NewNote {
-                    title: "Q4 plan",
                     kind: Some("permanent"),
                     tags: &["work"],
                     folder: "projects",
+                    ..titled("Q4 plan")
                 },
                 "work/brief.md",
-                day,
-                10,
-                31,
+                at(day, 10, 31),
             )
             .unwrap();
         assert_eq!(brief.path, "notes/projects/202611271031-q4-plan.md");
@@ -1765,55 +1753,36 @@ mod tests {
 
         // Missing or broken templates fail without writing a note.
         let before = storage.clone();
+        for (title, template) in [("Broken", "broken"), ("Escape", "../notes/a")] {
+            let result = index.create_from_template(
+                &mut storage,
+                "202611271032",
+                &titled(title),
+                template,
+                at(day, 10, 32),
+            );
+            assert!(result.is_err(), "{template:?}");
+        }
         assert_eq!(
             index.create_from_template(
                 &mut storage,
                 "202611271032",
-                &NewNote {
-                    title: "Nope",
-                    kind: None,
-                    tags: &[],
-                    folder: "",
-                },
+                &titled("Nope"),
                 "missing",
-                day,
-                10,
-                32,
+                at(day, 10, 32),
             ),
             Err(Error::NoTemplate("missing".to_string()))
         );
-        assert!(index
-            .create_from_template(
-                &mut storage,
-                "202611271032",
-                &NewNote {
-                    title: "Broken",
-                    kind: None,
-                    tags: &[],
-                    folder: "",
-                },
-                "broken",
-                day,
-                10,
-                32,
-            )
-            .is_err());
-        assert!(index
-            .create_from_template(
-                &mut storage,
-                "202611271032",
-                &NewNote {
-                    title: "Escape",
-                    kind: None,
-                    tags: &[],
-                    folder: "",
-                },
-                "../notes/a",
-                day,
-                10,
-                32,
-            )
-            .is_err());
         assert_eq!(storage, before);
+    }
+
+    /// Returns a new note with a title and no other field.
+    fn titled(title: &str) -> NewNote<'_> {
+        NewNote {
+            title,
+            kind: None,
+            tags: &[],
+            folder: "",
+        }
     }
 }

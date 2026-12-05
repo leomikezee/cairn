@@ -2,13 +2,15 @@
 //! and the rows of each view.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use cairn_core::agenda::{self, day_summaries, Day};
-use cairn_core::calendar::{self, long_date, Period};
+use cairn_core::calendar::{self, long_date};
 use cairn_core::ganzhi::GanZhi;
 
 use super::rows::{pomodoro_count, session_count, task_count};
 use super::*;
+use crate::tui::calendar::DayItem;
 
 /// The number of days after today that the schedule of the Agenda tab
 /// shows.
@@ -29,6 +31,18 @@ fn journal_text(note: &Note) -> String {
     match note.label() {
         "" => EMPTY_JOURNAL.to_string(),
         label => label.to_string(),
+    }
+}
+
+impl fmt::Display for DayItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DayItem::Due(count) => f.write_str(&task_count(*count)),
+            DayItem::Done(count) => write!(f, "{count} done"),
+            DayItem::Project(name) => write!(f, "{PROJECT_PREFIX}{name}"),
+            DayItem::Journal(text) => write!(f, "{NOTE_ITEM_MARK}{text}"),
+            DayItem::Pomodoros(count) => f.write_str(&pomodoro_count(*count)),
+        }
     }
 }
 
@@ -55,13 +69,7 @@ impl App {
     /// Opens the next view of the Agenda tab, or the view before for a
     /// negative step. The views go round.
     pub fn cycle_view(&mut self, step: isize) {
-        let count = AgendaView::ALL.len();
-        let position = AgendaView::ALL
-            .iter()
-            .position(|view| *view == self.view)
-            .unwrap_or(0);
-        let next = (position + count).saturating_add_signed(step) % count;
-        self.set_view(AgendaView::ALL[next]);
+        self.set_view(cycle(&AgendaView::ALL, self.view, step));
     }
 
     /// Opens the view with more detail for the selected day: the month from
@@ -138,12 +146,8 @@ impl App {
     /// in the year view. With the 干支 calendar, a month is a 干支 month
     /// and a year is a 干支 year.
     pub fn move_period(&mut self, steps: i64) {
-        let period = match self.agenda_view() {
-            Some(AgendaView::Day) => Period::Day,
-            Some(AgendaView::Week) => Period::Week,
-            Some(AgendaView::Month) => Period::Month,
-            Some(AgendaView::Year) => Period::Year,
-            Some(AgendaView::Schedule) | None => return,
+        let Some(period) = self.agenda_view().and_then(AgendaView::period) else {
+            return;
         };
         if let Some(day) = calendar::shift(self.day, period, steps, self.ganzhi) {
             self.select_day(day);
@@ -246,7 +250,7 @@ impl App {
     ///    order of their names.
     /// 4. One line for the journal note of the day.
     /// 5. One line with the number of finished pomodoro work sessions.
-    pub fn month_items(&self, first: Date, last: Date) -> BTreeMap<Date, Vec<String>> {
+    pub fn month_items(&self, first: Date, last: Date) -> BTreeMap<Date, Vec<DayItem>> {
         let days = day_summaries(
             &self.vault,
             &self.notes,
@@ -261,21 +265,21 @@ impl App {
                 // The day view has the tasks.
                 let mut lines = Vec::new();
                 if day.due > 0 {
-                    lines.push(task_count(day.due));
+                    lines.push(DayItem::Due(day.due));
                 }
                 if day.done > 0 {
-                    lines.push(format!("{} done", day.done));
+                    lines.push(DayItem::Done(day.done));
                 }
                 // Each project has its own line, so that a narrow day shows
                 // the whole name of each one.
                 for name in &day.projects {
-                    lines.push(format!("{PROJECT_PREFIX}{name}"));
+                    lines.push(DayItem::Project(name.to_string()));
                 }
-                for note in &day.journal {
-                    lines.push(format!("{NOTE_ITEM_MARK}{}", journal_text(note)));
+                if let Some(note) = day.journal {
+                    lines.push(DayItem::Journal(journal_text(note)));
                 }
                 if day.pomodoros > 0 {
-                    lines.push(pomodoro_count(day.pomodoros));
+                    lines.push(DayItem::Pomodoros(day.pomodoros));
                 }
                 (date, lines)
             })
@@ -302,7 +306,7 @@ impl App {
                         relative_day(self.today.days_until(date)),
                         entry.task.body()
                     ),
-                    kind: RowKind::Task(*entry.list, entry.index),
+                    kind: RowKind::Task(entry.list, entry.index),
                 }
             })
             .collect()

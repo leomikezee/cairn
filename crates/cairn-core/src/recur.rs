@@ -5,7 +5,7 @@
 //! `+` makes the interval strict, so a late completion does not delay the
 //! later due dates.
 
-use crate::date::Date;
+use crate::date::{Date, Period};
 use crate::task::{Task, DEFER_KEY, RECURRENCE_KEY};
 
 /// The character at the start of a strict interval, as in `+2w`.
@@ -17,18 +17,10 @@ const UNIT_MONTH: char = 'm';
 const UNIT_YEAR: char = 'y';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unit {
-    Day,
-    Week,
-    Month,
-    Year,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recurrence {
     pub strict: bool,
     pub count: u32,
-    pub unit: Unit,
+    pub unit: Period,
 }
 
 impl Recurrence {
@@ -40,10 +32,10 @@ impl Recurrence {
             None => (false, value),
         };
         let unit = match rest.chars().next_back()? {
-            UNIT_DAY => Unit::Day,
-            UNIT_WEEK => Unit::Week,
-            UNIT_MONTH => Unit::Month,
-            UNIT_YEAR => Unit::Year,
+            UNIT_DAY => Period::Day,
+            UNIT_WEEK => Period::Week,
+            UNIT_MONTH => Period::Month,
+            UNIT_YEAR => Period::Year,
             _ => return None,
         };
         let number = &rest[..rest.len() - 1];
@@ -64,13 +56,7 @@ impl Recurrence {
     /// Returns the date one interval after `from`. Returns `None` if that
     /// date is outside the supported years.
     pub fn advance(&self, from: Date) -> Option<Date> {
-        let count = i64::from(self.count);
-        match self.unit {
-            Unit::Day => from.add_days(count),
-            Unit::Week => from.add_days(count * 7),
-            Unit::Month => from.add_months(count),
-            Unit::Year => from.add_months(count * 12),
-        }
+        from.add_periods(self.unit, i64::from(self.count))
     }
 }
 
@@ -103,18 +89,14 @@ pub fn next_occurrence(task: &Task, completed_on: Date) -> Option<Task> {
         // This call cannot fail, because the copy is not completed.
         let _ = copy.set_creation_date(Some(completed_on));
     }
-    match anchor {
-        Some(anchor) => {
-            if due.is_some() {
-                copy.set_due(Some(next));
-            }
-            if let Some(date) = defer {
-                let moved = next.add_days(anchor.days_until(date));
-                // This call cannot fail, because the key is a valid tag key.
-                let _ = copy.set_date_tag(DEFER_KEY, moved);
-            }
-        }
-        None => copy.set_due(Some(next)),
+    // A task without dates gets a due date.
+    if due.is_some() || defer.is_none() {
+        copy.set_due(Some(next));
+    }
+    if let (Some(anchor), Some(date)) = (anchor, defer) {
+        let moved = next.add_days(anchor.days_until(date));
+        // This call cannot fail, because the key is a valid tag key.
+        let _ = copy.set_date_tag(DEFER_KEY, moved);
     }
     Some(copy)
 }
@@ -172,7 +154,7 @@ mod tests {
             Some(Recurrence {
                 strict: false,
                 count: 3,
-                unit: Unit::Day
+                unit: Period::Day
             })
         );
         assert_eq!(
@@ -180,7 +162,7 @@ mod tests {
             Some(Recurrence {
                 strict: true,
                 count: 1,
-                unit: Unit::Month
+                unit: Period::Month
             })
         );
         for bad in [

@@ -18,7 +18,7 @@ pub(crate) const CR: char = '\r';
 /// The character that ends a line.
 const LINE_FEED: char = '\n';
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TodoFile {
     tasks: Vec<Task>,
     /// For each line in `tasks`, the line ends in `\r\n` instead of `\n`.
@@ -28,65 +28,42 @@ pub struct TodoFile {
     /// A new line ends in `\r\n`. True when every line ending that the file
     /// had was `\r\n`.
     new_crlf: bool,
-    /// The last line has a line ending.
+    /// The last line has a line ending. An empty file has no lines, so the
+    /// value does not matter until [`TodoFile::push`] sets it.
     final_newline: bool,
-}
-
-impl Default for TodoFile {
-    fn default() -> Self {
-        TodoFile::new()
-    }
 }
 
 impl TodoFile {
     /// Creates an empty file. New lines in the file end in `\n`.
     pub fn new() -> TodoFile {
-        TodoFile {
-            tasks: Vec::new(),
-            crlf: Vec::new(),
-            new_crlf: false,
-            final_newline: true,
-        }
+        TodoFile::default()
     }
 
     pub fn parse(text: &str) -> TodoFile {
-        if text.is_empty() {
-            return TodoFile::new();
-        }
-        let final_newline = text.ends_with(LINE_FEED);
-        let content = text.strip_suffix(LINE_FEED).unwrap_or(text);
-        let lines: Vec<&str> = content.split(LINE_FEED).collect();
-        // The number of lines that have a line ending in the file.
-        let terminated = if final_newline {
-            lines.len()
-        } else {
-            lines.len() - 1
-        };
+        let lines: Vec<&str> = text.split_inclusive(LINE_FEED).collect();
         // New lines get `\r\n` only when every line ending is `\r\n`.
-        let new_crlf = terminated > 0 && lines[..terminated].iter().all(|line| line.ends_with(CR));
+        let mut endings = lines
+            .iter()
+            .filter(|line| line.ends_with(LINE_FEED))
+            .peekable();
+        let new_crlf = endings.peek().is_some() && endings.all(|line| line.ends_with(CRLF));
         let mut tasks = Vec::with_capacity(lines.len());
         let mut crlf = Vec::with_capacity(lines.len());
-        for (index, line) in lines.iter().enumerate() {
-            // A `\r` at the end of the last line, with no `\n` after it, is
-            // not a line ending, so it stays in the body.
-            let ending = if index < terminated {
-                line.strip_suffix(CR)
+        for line in lines {
+            let (body, line_crlf) = if let Some(body) = line.strip_suffix(CRLF) {
+                (body, true)
+            } else if let Some(body) = line.strip_suffix(LINE_FEED) {
+                (body, false)
             } else {
-                None
+                // The last line has no line ending, so a `\r` at its end
+                // stays in the body. It gets the ending of a new line if
+                // another line comes after it.
+                (line, new_crlf)
             };
-            match ending {
-                Some(body) => {
-                    tasks.push(Task::parse(body));
-                    crlf.push(true);
-                }
-                None => {
-                    tasks.push(Task::parse(line));
-                    // The last line without an ending gets the ending of a
-                    // new line if another line comes after it.
-                    crlf.push(index >= terminated && new_crlf);
-                }
-            }
+            tasks.push(Task::parse(body));
+            crlf.push(line_crlf);
         }
+        let final_newline = text.ends_with(LINE_FEED);
         TodoFile {
             tasks,
             crlf,

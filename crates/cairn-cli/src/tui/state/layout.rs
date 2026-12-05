@@ -95,12 +95,24 @@ impl App {
         if kind != other_kind || !self.in_file_order() {
             return Ok(());
         }
+        self.reorder(storage, kind, index, other)
+    }
+
+    /// Moves a task of a list to the line of another task of the list, and
+    /// writes the change. The selection follows the task.
+    pub(super) fn reorder<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        kind: ListKind,
+        index: usize,
+        other: usize,
+    ) -> CliResult<()> {
         let moved = self.change(storage, |vault| {
-            vault.reorder(&kind, index, other)?;
-            Ok(format!("moved to {}", task_ref(&kind, other)))
+            vault.reorder(kind, index, other)?;
+            Ok(format!("moved to {}", task_ref(kind, other)))
         })?;
         if moved {
-            self.select_task(&kind, other);
+            self.select_task(kind, other);
         }
         Ok(())
     }

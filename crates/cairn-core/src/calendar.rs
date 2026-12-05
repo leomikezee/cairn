@@ -11,41 +11,18 @@
 //! The week starts on Monday. This module does not know the size of a
 //! screen.
 
-use crate::agenda::DAYS_IN_WEEK;
-use crate::date::Date;
+pub use crate::date::Period;
+use crate::date::{Date, DAYS_IN_WEEK, MONTHS_IN_YEAR};
 use crate::ganzhi::{GanZhiMonth, GanZhiYear};
 
 /// The number of days in a week, as the length of a [`Week`].
-const WEEK: usize = 7;
-/// The number of months in a year.
-const MONTHS_IN_YEAR: i64 = 12;
+const WEEK: usize = DAYS_IN_WEEK as usize;
 /// The short names of the weekdays, from Monday, for the top of a grid.
 pub const WEEKDAY_SHORT_NAMES: [&str; WEEK] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-/// The names of the weekdays, from Monday.
-const WEEKDAY_NAMES: [&str; WEEK] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-/// The names of the months, from January.
-const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
+/// The pattern of the title of a Gregorian month, such as `November 2026`.
+const MONTH_TITLE_PATTERN: &str = "%B %-Y";
+/// The pattern of a date in words, such as `Friday 27 November 2026`.
+const LONG_DATE_PATTERN: &str = "%A %-d %B %-Y";
 
 /// One week of a month, from Monday to Sunday. A place before the first
 /// day or after the last day of the month is `None`.
@@ -74,10 +51,10 @@ pub struct Month {
 impl Month {
     /// Returns the Gregorian month of a date.
     pub fn gregorian(date: Date) -> Option<Month> {
-        let first = date.month_start()?;
+        let first = date.month_start();
         let days = first.month_days();
         let last = *days.last()?;
-        let title = format!("{} {}", month_name(first), first.year());
+        let title = first.format(MONTH_TITLE_PATTERN);
         Some(Month {
             first,
             last,
@@ -166,10 +143,10 @@ impl Year {
     /// Returns the Gregorian year of a date.
     pub fn gregorian(date: Date) -> Option<Year> {
         let year = date.year();
-        let months: Vec<Month> = (1..=12)
+        let months: Vec<Month> = (1..=MONTHS_IN_YEAR as u32)
             .filter_map(|month| Date::new(year, month, 1).and_then(Month::gregorian))
             .collect();
-        if months.len() != MONTH_NAMES.len() {
+        if months.len() != MONTHS_IN_YEAR as usize {
             return None;
         }
         let selected = usize::try_from(date.month().saturating_sub(1)).ok()?;
@@ -205,12 +182,6 @@ impl Year {
     pub fn selected_index(&self) -> usize {
         self.selected
     }
-
-    /// Returns the position of the month of the date that made the year,
-    /// from 1.
-    pub fn selected_number(&self) -> u32 {
-        u32::try_from(self.selected + 1).unwrap_or(1)
-    }
 }
 
 /// Returns the month of a day, Gregorian or 干支. A date outside the years
@@ -233,15 +204,6 @@ pub fn year(ganzhi: bool, date: Date) -> Option<Year> {
     }
 }
 
-/// The unit of a step through the calendar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Period {
-    Day,
-    Week,
-    Month,
-    Year,
-}
-
 /// Returns the day a number of periods after `day`, or before it for a
 /// negative number. Returns `None` outside the supported years.
 ///
@@ -250,28 +212,19 @@ pub enum Period {
 /// `ganzhi`, a month is a 干支 month and a year is a 干支 year. A date
 /// outside the years of the 干支 calendar steps by Gregorian months.
 pub fn shift(day: Date, period: Period, steps: i64, ganzhi: bool) -> Option<Date> {
-    match period {
-        Period::Day => day.add_days(steps),
-        Period::Week => day.add_days(steps.saturating_mul(DAYS_IN_WEEK)),
-        Period::Month => ganzhi
-            .then(|| ganzhi_month_shift(day, steps))
-            .flatten()
-            .or_else(|| day.add_months(steps)),
-        Period::Year => ganzhi
-            .then(|| ganzhi_year_shift(day, steps))
-            .flatten()
-            .or_else(|| day.add_months(steps.saturating_mul(MONTHS_IN_YEAR))),
-    }
+    let ganzhi_step = match period {
+        Period::Month if ganzhi => ganzhi_month_shift(day, steps),
+        Period::Year if ganzhi => ganzhi_year_shift(day, steps),
+        _ => None,
+    };
+    ganzhi_step.or_else(|| day.add_periods(period, steps))
 }
 
 /// Returns the same place in another 干支 month. Returns `None` outside the
 /// years of the 干支 calendar.
 fn ganzhi_month_shift(day: Date, steps: i64) -> Option<Date> {
     let month = GanZhiMonth::of(day)?;
-    let target = month.shift(steps)?;
-    let offset = month.first.days_until(day);
-    let last = i64::try_from(target.days.len().saturating_sub(1)).ok()?;
-    target.first.add_days(offset.min(last))
+    same_place(day, &month, &month.shift(steps)?)
 }
 
 /// Returns the same place in the same month of another 干支 year. Returns
@@ -280,27 +233,19 @@ fn ganzhi_year_shift(day: Date, steps: i64) -> Option<Date> {
     let year = GanZhiYear::of(day)?;
     let index = year.month_index(day)?;
     let target_year = year.shift(steps)?;
-    let month = year.months.get(index)?;
-    let target = target_year.months.get(index)?;
-    let offset = month.first.days_until(day);
-    let last = i64::try_from(target.days.len().saturating_sub(1)).ok()?;
-    target.first.add_days(offset.min(last))
+    same_place(day, year.months.get(index)?, target_year.months.get(index)?)
 }
 
-fn month_name(date: Date) -> &'static str {
-    let index = usize::try_from(date.month().saturating_sub(1)).unwrap_or(0);
-    MONTH_NAMES.get(index).copied().unwrap_or_default()
+/// Returns the day of `target` that has the place of `day` in `month`. A
+/// place past the end of `target` gives its last day.
+fn same_place(day: Date, month: &GanZhiMonth, target: &GanZhiMonth) -> Option<Date> {
+    let last = i64::try_from(target.days.len().saturating_sub(1)).ok()?;
+    target.first.add_days(month.first.days_until(day).min(last))
 }
 
 /// Returns a date in words, such as `Friday 27 November 2026`.
 pub fn long_date(date: Date) -> String {
-    format!(
-        "{} {} {} {}",
-        WEEKDAY_NAMES[date.weekday_index()],
-        date.day(),
-        month_name(date),
-        date.year()
-    )
+    date.format(LONG_DATE_PATTERN)
 }
 
 #[cfg(test)]
@@ -368,12 +313,11 @@ mod tests {
         assert_eq!(year.months()[9].short_title(), "己亥月");
         assert_eq!(year.months()[11].short_title(), "辛丑月");
         assert_eq!(year.selected_index(), 9);
-        assert_eq!(year.selected_number(), 10);
         assert!(Year::ganzhi(date(1582, 1, 1)).is_none());
         // A Gregorian year starts in January.
         let gregorian = super::year(false, date(2026, 11, 27)).unwrap();
         assert_eq!(gregorian.first(), Some(date(2026, 1, 1)));
-        assert_eq!(gregorian.selected_number(), 11);
+        assert_eq!(gregorian.selected_index(), 10);
     }
 
     #[test]

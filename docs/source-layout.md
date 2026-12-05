@@ -10,7 +10,7 @@ The repository has two crates. `cairn-core` is the core library, and
 | `lib.rs` | The crate root and the public exports |
 | `agenda.rs` | What a calendar shows for each day |
 | `calendar.rs` | The Gregorian and 干支 months and years of a calendar, their weeks and titles, and the steps by a day, a week, a month, or a year |
-| `date.rs` | Calendar dates, built on the `jiff` crate |
+| `date.rs` | Calendar dates, built on the `jiff` crate, the steps by a day, a week, a month, or a year, and a date with a time of day (`LocalTime`) |
 | `ganzhi.rs` | The 干支 calendar, the solar terms, and the lunar date, built on the `tyme4rs` crate |
 | `task.rs` | One line of a todo file |
 | `todo_file.rs` | One todo file |
@@ -19,7 +19,8 @@ The repository has two crates. `cairn-core` is the core library, and
 | `query.rs` | The task filter |
 | `review.rs` | The lists of a weekly review |
 | `settings.rs` | The settings file of a vault, `cairn.toml`: the views, the pomodoro lengths, and the calendar |
-| `note.rs` | Notes, wikilinks, backlinks, search, journal notes, the things that belong to a note, and the Handlebars templates |
+| `note.rs` | Notes, wikilinks, backlinks, search, journal notes, the things that belong to a note, the Handlebars templates, and the folders of a new vault |
+| `browse.rs` | The folders of the notes, for a front end that shows them |
 | `pomodoro.rs` | The pomodoro timer, the log of work sessions, the totals of a group of sessions, and the rules of the cycle: which break comes next, and what a stop or a new phase does with the running timer |
 | `storage.rs` | The `Storage` trait, with storage in memory and in a directory |
 | `error.rs` | The error type |
@@ -36,9 +37,10 @@ ls crates/cairn-core/src
 |---|---|
 | `main.rs` | The entry point. Reads the arguments and the environment, and runs the command. |
 | `cli.rs` | The command-line grammar |
-| `app.rs` | The context of one run, the clock, the error type, and the names of lists and tasks |
+| `app.rs` | The context of one run, the clock, the error type, the external commands, and the names of lists and tasks |
 | `task.rs` | The `cairn task` commands |
 | `note.rs` | The `cairn note` commands |
+| `editor.rs` | The editor in `$VISUAL` or `$EDITOR`, and the `line_arg` setting that opens a file at a line |
 | `pomo.rs` | The `cairn pomo` commands |
 | `tui/mod.rs` | The full-screen interface: the terminal, the keys, and the mouse |
 | `tui/state.rs` | The state of the interface: the loaded vault, the tab, the focus, and the selection |
@@ -48,7 +50,6 @@ ls crates/cairn-core/src
 | `tui/state/notes.rs` | The folders of the Notes tab, the preview of a note, and the things that belong to a note |
 | `tui/state/rows.rs` | The rows of a pane, and the functions that build them |
 | `tui/state/tests.rs` | The tests of the state of the interface |
-| `tui/browse.rs` | The folders of the notes, for the Notes tab |
 | `tui/calendar.rs` | The size of a day of the month and year grids on the screen, and the day at a place of the screen |
 | `tui/keys.rs` | The table of the keys: what each key does and when the bottom rows show it |
 | `tui/preview.rs` | The program that previews a note, from the config file |

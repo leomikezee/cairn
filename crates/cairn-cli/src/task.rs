@@ -1,12 +1,10 @@
 //! The `cairn task` commands.
 
-use cairn_core::{
-    CheckedRef, Entry, Error, Filter, ListKind, Position, Section, Show, Task, Vault,
-};
+use cairn_core::{Entry, Filter, ListKind, Position, Section, Show, Vault};
 
-use crate::app::{fail, join_words, listed_ref, print_entries, CliResult, Ctx};
+use crate::app::{entry_line, fail, join_words, print_entries, CliResult, Ctx};
 use crate::cli::TaskCommand;
-use crate::note::open_in_editor_at;
+use crate::editor;
 
 /// The label for an overdue task in the agenda.
 const OVERDUE_LABEL: &str = "overdue";
@@ -16,14 +14,19 @@ const NEXT_LABEL: &str = "next";
 const DEFAULT_LISTS: [ListKind; 2] = [ListKind::Inbox, ListKind::Todo];
 
 pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.rules.clone());
+    let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.settings.rules());
     // The lines about a change. The command prints them after the save, so
     // that it reports only what is in the files.
     let mut report: Vec<String> = Vec::new();
     match command {
         TaskCommand::Add { list, top, text } => {
-            let index = vault.add(&list, &join_words(&text), Some(ctx.today), position(top))?;
-            report.extend(task_line(&vault, &list, index));
+            let index = vault.add(
+                list,
+                &join_words(&text),
+                Some(ctx.clock.today()),
+                position(top),
+            )?;
+            report.extend(task_line(&vault, list, index));
         }
         TaskCommand::List { lists, query } => {
             let mut filter = Filter::from_query(&join_words(&query));
@@ -36,12 +39,12 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 lists
             };
             filter.show = Show::All;
-            print_entries(ctx.out, &vault.listed(&filter, ctx.today))?;
+            print_entries(ctx.out, &vault.listed(&filter, ctx.clock.today()))?;
         }
         TaskCommand::Next { query } => {
             let filter = Filter::from_query(&join_words(&query));
             let entries: Vec<Entry<'_>> = vault
-                .next_actions(ctx.today)
+                .next_actions(ctx.clock.today())
                 .into_iter()
                 .filter(|entry| filter.matches(entry))
                 .collect();
@@ -51,30 +54,32 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let task = vault.check(&task)?;
             // A move to done completes the task, and a move out of done
             // reopens it.
-            let moved = vault.move_to(&task.list, task.index, &list, position(top), ctx.today)?;
-            report.extend(task_line(&vault, &list, moved.index));
+            let moved = vault.move_to(
+                task.list,
+                task.index,
+                list,
+                position(top),
+                ctx.clock.today(),
+            )?;
+            report.extend(task_line(&vault, list, moved.index));
             // The next task of a repeating task is on the line that the
             // completed task left.
             let next = moved
                 .next
-                .and_then(|next| task_line(&vault, &task.list, next));
+                .and_then(|next| task_line(&vault, task.list, next));
             report.extend(next.map(|line| format!("{NEXT_LABEL}  {line}")));
         }
         TaskCommand::Edit { task } => {
-            let task = vault.check(&task)?;
             // The editor changes the file, so this command writes nothing.
             // It only checks that the line is a task, as the other commands
             // do.
-            let line = vault.list(&task.list).file().get(task.index);
-            if line.is_none_or(Task::is_blank) {
-                return Err(Error::NoTask(task).into());
-            }
+            let (task, _) = vault.task(&task)?;
             // The line number in the file starts at 1.
-            return open_in_editor_at(ctx, task.list.file_name(), task.index + 1);
+            return editor::open_at(ctx, task.list.file_name(), task.index + 1);
         }
         TaskCommand::Rm { task } => {
             let task = vault.check(&task)?;
-            let removed = vault.remove(&task.list, task.index)?;
+            let removed = vault.remove(task.list, task.index)?;
             report.push(format!("removed  {removed}"));
         }
         TaskCommand::Archive => {
@@ -82,25 +87,24 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             report.push(format!("archived {count} completed tasks"));
         }
         TaskCommand::Agenda { days } => {
-            let Some(until) = ctx.today.add_days(i64::from(days)) else {
+            let Some(until) = ctx.clock.today().add_days(i64::from(days)) else {
                 return fail("the number of days is too large");
             };
-            for (date, entry) in vault.agenda(ctx.today, until) {
-                let mark = if date < ctx.today { OVERDUE_LABEL } else { "" };
+            for (date, entry) in vault.agenda(ctx.clock.today(), until) {
+                let mark = if date < ctx.clock.today() {
+                    OVERDUE_LABEL
+                } else {
+                    ""
+                };
                 // The column of the mark is as wide as the label, so the
                 // references start in one column.
                 let width = OVERDUE_LABEL.len();
-                writeln!(
-                    ctx.out,
-                    "{date}  {mark:<width$}  {}  {}",
-                    listed_ref(&entry),
-                    entry.task
-                )?;
+                writeln!(ctx.out, "{date}  {mark:<width$}  {}", entry_line(&entry))?;
             }
         }
         TaskCommand::Review => review(&vault, ctx)?,
         TaskCommand::Projects => {
-            for summary in vault.project_summaries(ctx.today) {
+            for summary in vault.project_summaries(ctx.clock.today()) {
                 writeln!(ctx.out, "{summary}")?;
             }
         }
@@ -122,14 +126,18 @@ fn position(top: bool) -> Position {
 
 /// Returns the reference and the text of one line. Returns `None` if the
 /// list has no such line.
-fn task_line(vault: &Vault, kind: &ListKind, index: usize) -> Option<String> {
+fn task_line(vault: &Vault, kind: ListKind, index: usize) -> Option<String> {
     let task = vault.list(kind).file().get(index)?;
-    Some(format!("{}  {task}", CheckedRef::of(*kind, index, task)))
+    Some(entry_line(&Entry {
+        list: kind,
+        index,
+        task,
+    }))
 }
 
 /// Prints the lists that a weekly review goes through.
 fn review(vault: &Vault, ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let Some(review) = vault.review(ctx.today) else {
+    let Some(review) = vault.review(ctx.clock.today()) else {
         return fail("the date is out of range");
     };
     for section in &review.sections {
@@ -157,7 +165,7 @@ fn print_section(ctx: &mut Ctx<'_>, section: &Section<'_>) -> CliResult<()> {
         section.entries.len()
     )?;
     for entry in &section.entries {
-        writeln!(ctx.out, "  {}  {}", listed_ref(entry), entry.task)?;
+        writeln!(ctx.out, "  {}", entry_line(entry))?;
     }
     Ok(())
 }

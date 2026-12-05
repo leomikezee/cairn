@@ -11,8 +11,9 @@
 //! - [`notes`] has the folders, the preview, and the details of a note.
 //! - [`rows`] has the rows and the functions that build them.
 
+use cairn_core::browse::{self, Item};
+use cairn_core::calendar::Period;
 use cairn_core::pomodoro::{self, read_log, Session};
-use cairn_core::storage::SEPARATOR;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
     Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Section, Show, Storage, Task, Vault,
@@ -32,7 +33,6 @@ use self::rows::{
     clamp_row, heading, indented, note_text, prefixed, relative_day, task_rows, title,
 };
 pub use self::rows::{Row, RowKind};
-use super::browse::{self, Item};
 use super::theme::Theme;
 
 /// The line of the details pane for a note that has no link, no project,
@@ -244,6 +244,24 @@ impl AgendaView {
             AgendaView::Month => "Month",
             AgendaView::Year => "Year",
         }
+    }
+
+    /// Returns the unit that `[` and `]` move the selected day by in this
+    /// view. Returns `None` for the schedule, which has no selected day.
+    pub fn period(self) -> Option<Period> {
+        match self {
+            AgendaView::Schedule => None,
+            AgendaView::Day => Some(Period::Day),
+            AgendaView::Week => Some(Period::Week),
+            AgendaView::Month => Some(Period::Month),
+            AgendaView::Year => Some(Period::Year),
+        }
+    }
+
+    /// Returns true for a view with a selected day: every view except the
+    /// schedule.
+    pub fn is_dated(self) -> bool {
+        self.period().is_some()
     }
 }
 
@@ -479,8 +497,7 @@ impl App {
         self.vault = vault;
         self.notes = notes;
         self.sessions = sessions;
-        let lost = self.refresh_after_reload(kept);
-        self.message = if lost { SELECTION_LOST } else { "reloaded" }.to_string();
+        self.refresh_after_reload(kept, "reloaded");
         Ok(())
     }
 
@@ -498,17 +515,13 @@ impl App {
     ) -> CliResult<()> {
         // Read every part before the first assignment, as `reload` does.
         let kept = self.kept_selection();
-        let read_lists = if lists {
-            let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
-            Some((read_log(storage)?, on_disk))
-        } else {
-            None
-        };
-        let read_notes = if notes {
-            Some(NoteIndex::load(storage)?)
-        } else {
-            None
-        };
+        let read_lists = lists
+            .then(|| -> CliResult<_> {
+                let on_disk = Vault::load(storage)?.with_rules(self.vault.rules().clone());
+                Ok((read_log(storage)?, on_disk))
+            })
+            .transpose()?;
+        let read_notes = notes.then(|| NoteIndex::load(storage)).transpose()?;
         let mut changed = false;
         if let Some((sessions, on_disk)) = read_lists {
             // The pomodoro log changes when the interface itself logs a
@@ -524,13 +537,7 @@ impl App {
             changed = true;
         }
         if changed {
-            let lost = self.refresh_after_reload(kept);
-            self.message = if lost {
-                SELECTION_LOST
-            } else {
-                RELOADED_AFTER_CHANGE
-            }
-            .to_string();
+            self.refresh_after_reload(kept, RELOADED_AFTER_CHANGE);
         }
         Ok(())
     }
@@ -559,7 +566,7 @@ impl App {
     fn keep(&self, row: &Row) -> Option<Kept> {
         match &row.kind {
             RowKind::Task(kind, index) => {
-                let task = self.vault.list(kind).file().get(*index)?;
+                let task = self.vault.list(*kind).file().get(*index)?;
                 Some(Kept::Task(*kind, *index, task.to_string()))
             }
             RowKind::Note(index) => {
@@ -580,7 +587,7 @@ impl App {
                 .enumerate()
                 .filter_map(|(position, row)| match &row.kind {
                     RowKind::Task(list, index) if list == kind => {
-                        let task = self.vault.list(list).file().get(*index)?;
+                        let task = self.vault.list(*list).file().get(*index)?;
                         (task.to_string() == *line).then_some((position, *index))
                     }
                     _ => None,
@@ -608,8 +615,8 @@ impl App {
     ///
     /// If the selected task or note is gone, no row takes its place: the
     /// keys for a task or a note do nothing until the person selects a row
-    /// again. Returns true in that case.
-    fn refresh_after_reload(&mut self, kept: KeptSelection) -> bool {
+    /// again, and the status line says so. Otherwise it says `message`.
+    fn refresh_after_reload(&mut self, kept: KeptSelection, message: &str) {
         // A drag holds positions of rows too. They are not right any more.
         self.row_drag = None;
         self.refresh();
@@ -633,7 +640,7 @@ impl App {
             self.settle_detail();
         }
         self.selection_lost = lost;
-        lost
+        self.message = if lost { SELECTION_LOST } else { message }.to_string();
     }
 
     /// Sets the date of today. The interface stays open, so the date can
@@ -794,11 +801,6 @@ impl App {
         self.timer
     }
 
-    /// Gives the focus to the next pane of the round.
-    pub fn toggle_focus(&mut self) {
-        self.cycle_focus(1);
-    }
-
     /// Gives the focus to the next pane of the round, or to the pane
     /// before for a negative step. If the list is the only pane, the
     /// message says why the focus stays.
@@ -808,13 +810,7 @@ impl App {
             self.message = NOTHING_TO_SELECT.to_string();
             return;
         }
-        let count = panes.len();
-        let position = panes
-            .iter()
-            .position(|pane| *pane == self.focus)
-            .unwrap_or(0);
-        let next = (position + count).saturating_add_signed(step) % count;
-        self.set_focus(panes[next]);
+        self.set_focus(cycle(&panes, self.focus, step));
     }
 
     /// Returns the pane at the left of the pane that has the focus, for a
@@ -988,7 +984,7 @@ impl App {
         } else if self.focus == Focus::Preview {
             // The next pane after the preview is the details, if they
             // have a row to select.
-            self.toggle_focus();
+            self.cycle_focus(1);
         } else if self.grid_day().is_some() {
             self.zoom_in();
         } else if matches!(
@@ -998,7 +994,7 @@ impl App {
             self.open_selected();
         } else {
             // The next pane is the preview of a note, or the details.
-            self.toggle_focus();
+            self.cycle_focus(1);
         }
     }
 
@@ -1014,10 +1010,8 @@ impl App {
                 let Some(note) = self.notes.notes().get(index) else {
                     return;
                 };
-                let folder = note
-                    .path
-                    .rsplit_once(SEPARATOR)
-                    .map_or(browse::HOME, |(folder, _)| folder)
+                let folder = browse::parent(&note.path)
+                    .unwrap_or(browse::HOME)
                     .to_string();
                 self.show_in_notes(folder, &RowKind::Note(index));
             }
@@ -1034,7 +1028,7 @@ impl App {
                     self.select_list(position);
                 }
             }
-            RowKind::Task(..) | RowKind::Heading | RowKind::Title => {}
+            RowKind::Task(..) | RowKind::Heading | RowKind::Indented | RowKind::Title => {}
         }
     }
 
@@ -1063,14 +1057,14 @@ impl App {
     /// [`pomodoro::task_text`] makes it for every front end.
     pub fn current_task_text(&self) -> Option<String> {
         let (kind, index) = self.current_task()?;
-        let task = self.vault.list(&kind).file().get(index)?;
+        let task = self.vault.list(kind).file().get(index)?;
         Some(pomodoro::task_text(task))
     }
 
     /// Returns the text of a task without its markers, such as the
     /// question before a delete shows. Returns `None` if the list has no
     /// task at that position.
-    pub fn task_text(&self, kind: &ListKind, index: usize) -> Option<String> {
+    pub fn task_text(&self, kind: ListKind, index: usize) -> Option<String> {
         let task = self.vault.list(kind).file().get(index)?;
         Some(task.body().trim().to_string())
     }
@@ -1088,14 +1082,12 @@ impl App {
 
     /// Moves to the tab at the right, and from the last tab to the first.
     pub fn next_tab(&mut self) {
-        let next = (self.tab.index() + 1) % Tab::ALL.len();
-        self.set_tab(Tab::ALL[next]);
+        self.set_tab(cycle(&Tab::ALL, self.tab, 1));
     }
 
     /// Moves to the tab at the left, and from the first tab to the last.
     pub fn previous_tab(&mut self) {
-        let previous = (self.tab.index() + Tab::ALL.len() - 1) % Tab::ALL.len();
-        self.set_tab(Tab::ALL[previous]);
+        self.set_tab(cycle(&Tab::ALL, self.tab, -1));
     }
 
     /// Selects a row of the pane that has the focus. A position after the
@@ -1185,9 +1177,9 @@ impl App {
     /// every word of the filter.
     fn matches_filter(&self, filter: &Filter, row: &Row) -> bool {
         if let RowKind::Task(kind, index) = &row.kind {
-            if let Some(task) = self.vault.list(kind).file().get(*index) {
+            if let Some(task) = self.vault.list(*kind).file().get(*index) {
                 let entry = Entry {
-                    list: kind,
+                    list: *kind,
                     index: *index,
                     task,
                 };
@@ -1221,8 +1213,8 @@ impl App {
             return self.day_rows(day);
         }
         match self.list_row().map(|row| &row.kind) {
-            Some(RowKind::Task(kind, index)) => match self.vault.list(kind).file().get(*index) {
-                Some(task) => self.task_detail(kind, *index, task),
+            Some(RowKind::Task(kind, index)) => match self.vault.list(*kind).file().get(*index) {
+                Some(task) => self.task_detail(*kind, *index, task),
                 None => Vec::new(),
             },
             Some(RowKind::Project(name)) => self.project_detail(name),
@@ -1230,7 +1222,7 @@ impl App {
                 Some(note) => self.note_detail(note),
                 None => Vec::new(),
             },
-            Some(RowKind::Heading | RowKind::Title) => Vec::new(),
+            Some(RowKind::Heading | RowKind::Indented | RowKind::Title) => Vec::new(),
             Some(RowKind::Folder(path)) => self.folder_detail(path),
             None => vec![heading("Nothing here.".to_string())],
         }
@@ -1253,7 +1245,7 @@ impl App {
     /// Builds the rows of the tab again and keeps the selection in range.
     fn refresh(&mut self) {
         let mut rows = match self.tab {
-            Tab::Inbox => task_rows(&self.vault.entries_in(&ListKind::Inbox)),
+            Tab::Inbox => task_rows(&self.vault.entries_in(ListKind::Inbox)),
             Tab::Next => task_rows(&self.vault.next_actions(self.today)),
             Tab::Agenda => match self.view {
                 AgendaView::Schedule => self.agenda_rows(),
@@ -1349,7 +1341,7 @@ impl App {
             .collect()
     }
 
-    fn task_detail(&self, kind: &ListKind, index: usize, task: &Task) -> Vec<Row> {
+    fn task_detail(&self, kind: ListKind, index: usize, task: &Task) -> Vec<Row> {
         let field = |label: &str, value: String| format!("{label:<9} {value}");
         let mut rows = vec![
             heading(task.body().trim().to_string()),
@@ -1411,7 +1403,7 @@ impl App {
                     task_ref(entry.list, entry.index),
                     entry.task.body().trim()
                 ),
-                kind: RowKind::Task(*entry.list, entry.index),
+                kind: RowKind::Task(entry.list, entry.index),
             });
         }
         let notes = self.notes.of_project(&self.vault, name);
@@ -1428,6 +1420,44 @@ impl App {
     /// Returns true if the details pane has a row that a person can select.
     pub fn can_focus_detail(&self) -> bool {
         self.detail_rows().iter().any(|row| !row.kind.is_text())
+    }
+}
+
+/// Returns the item `step` places after `current` in `all`, or before it
+/// for a negative step. After the last item comes the first again. An item
+/// that is not in `all` counts as the first. `all` must not be empty.
+pub(crate) fn cycle<T: Copy + PartialEq>(all: &[T], current: T, step: isize) -> T {
+    let count = all.len();
+    let position = all.iter().position(|item| *item == current).unwrap_or(0);
+    all[(position + count).saturating_add_signed(step) % count]
+}
+
+/// The setup that the tests of the interface share.
+#[cfg(test)]
+pub mod testing {
+    use cairn_core::date::LocalTime;
+    use cairn_core::{Date, MemoryStorage, Rules, Storage};
+
+    use super::App;
+
+    /// The day that the tests of the interface run on.
+    pub fn today() -> Date {
+        Date::new(2026, 11, 27).unwrap()
+    }
+
+    /// A time of day on `today()`.
+    pub fn at(hour: u32, minute: u32) -> LocalTime {
+        LocalTime::new(today(), hour, minute).unwrap()
+    }
+
+    /// Loads the interface from the files of a storage, on `today()`.
+    pub fn load<S: Storage + ?Sized>(storage: &S) -> App {
+        App::load(storage, Rules::standard(), today()).unwrap()
+    }
+
+    /// Loads the interface from these files.
+    pub fn app_with(files: &[(&str, &str)]) -> App {
+        load(&MemoryStorage::with_files(files))
     }
 }
 

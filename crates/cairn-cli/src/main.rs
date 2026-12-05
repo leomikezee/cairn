@@ -7,6 +7,7 @@
 mod app;
 mod cli;
 mod config;
+mod editor;
 mod note;
 mod pomo;
 mod task;
@@ -54,7 +55,6 @@ fn run(cli: Cli) -> CliResult<()> {
                 Some(path) => config::load(path)?,
                 None => config::Config::default(),
             };
-            let no_color = no_color();
             let vault = config::resolve_vault(cli.vault, &config)?;
             let Some(clock) = Clock::read() else {
                 return fail("the system clock has a date that Cairn does not support");
@@ -66,22 +66,13 @@ fn run(cli: Cli) -> CliResult<()> {
             let settings = Settings::load(&storage)?;
             let mut ctx = Ctx {
                 storage,
-                today: clock.today,
-                hour: clock.hour,
-                minute: clock.minute,
+                clock,
                 editor: editor(),
-                line_arg: config.line_arg(),
+                config,
                 config_path,
-                no_color,
-                rules: settings.rules(),
-                now: clock.now,
+                settings,
+                no_color: no_color(),
                 state_dir,
-                lengths: settings.lengths(),
-                on_finish: config.on_finish(),
-                mouse: config.mouse(),
-                ganzhi: settings.ganzhi(),
-                theme: config.theme(no_color),
-                preview_command: config.preview_command(),
                 out: &mut out,
             };
             app::run(command, &mut ctx)

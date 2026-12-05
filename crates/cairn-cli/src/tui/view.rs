@@ -5,7 +5,7 @@
 //! on the thing that the screen shows at that place.
 
 use ratatui::crossterm::event::KeyEvent;
-use ratatui::layout::{Constraint, Layout, Margin, Rect};
+use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
@@ -19,13 +19,14 @@ use std::collections::BTreeMap;
 
 use cairn_core::calendar::{self, Month, WEEKDAY_SHORT_NAMES};
 use cairn_core::ganzhi::GanZhi;
+use cairn_core::pomodoro::Phase;
 use cairn_core::storage::SEPARATOR;
 use cairn_core::Date;
 
 use crate::app::task_ref;
 
 use super::calendar::{
-    month_date_at, year_date_at, Grid, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH,
+    month_date_at, year_date_at, DayItem, Grid, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH,
     SHARED_BORDER,
 };
 use super::keys::{help, hints, Hint};
@@ -92,6 +93,10 @@ const HELP_MARGIN: u16 = 1;
 /// The empty columns inside the border of the help panel, at its left and
 /// at its right.
 const HELP_PADDING: u16 = 1;
+/// The columns that the border and the padding of a floating panel take.
+const PANEL_FRAME_COLUMNS: u16 = 2 * HELP_PADDING + 2;
+/// The rows that the border of a floating panel takes.
+const PANEL_FRAME_ROWS: u16 = 2;
 /// The space between two columns of the help screen.
 const HELP_COLUMN_GAP: &str = "    ";
 /// The mark before an error in the status line.
@@ -158,9 +163,7 @@ impl Areas {
 
     fn build(screen: Rect, app: Option<&App>) -> Areas {
         let key_rows = app.map_or(0, |app| key_rows(app, screen.width).len());
-        let status_rows = u16::try_from(key_rows)
-            .unwrap_or(u16::MAX)
-            .saturating_add(1);
+        let status_rows = cells(key_rows).saturating_add(1);
         let [tabs, body, status] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(MIN_BODY_ROWS),
@@ -206,6 +209,8 @@ impl Areas {
             }
         }
 
+        // The part of a frame inside its border.
+        let inner = |frame: Rect| frame.inner(Margin::new(1, 1));
         let mut list = inner(list_frame);
         let mut views = None;
         if app.is_some_and(|app| app.agenda_view().is_some()) {
@@ -231,26 +236,16 @@ impl Areas {
 
     /// Returns the tab whose name is at a place of the screen.
     pub fn tab_at(&self, column: u16, row: u16) -> Option<Tab> {
-        if !contains(self.tabs, column, row) {
-            return None;
-        }
-        let mut start = self.tabs.x;
-        for tab in Tab::ALL {
-            let end = start + width(&tab_label(tab));
-            if column >= start && column < end {
-                return Some(tab);
-            }
-            start = end;
-        }
-        None
+        label_at(self.tabs, column, row, Tab::ALL, tab_label)
     }
 
     /// Returns the line between two panes at a place of the screen. The
     /// line is the two columns of the borders where two frames meet.
     pub fn divider_at(&self, column: u16, row: u16) -> Option<Divider> {
+        let place = Position::new(column, row);
         let on_line = |left: Rect, right: Rect| {
             (column == right.x || column + 1 == right.x)
-                && (contains(left, column, row) || contains(right, column, row))
+                && (left.contains(place) || right.contains(place))
         };
         if let Some(detail) = self.detail_frame {
             if on_line(self.list_frame, detail) {
@@ -343,7 +338,8 @@ impl Areas {
 
     /// Returns the pane whose frame is at a place of the screen.
     pub fn pane_at(&self, column: u16, row: u16) -> Option<Focus> {
-        let inside = |area: Option<Rect>| area.is_some_and(|area| contains(area, column, row));
+        let inside =
+            |area: Option<Rect>| area.is_some_and(|area| area.contains(Position::new(column, row)));
         if inside(self.parent_frame) {
             Some(Focus::Parent)
         } else if inside(self.preview_frame) {
@@ -360,30 +356,18 @@ impl Areas {
     /// Returns true if a place of the screen is in the preview of a note.
     pub fn in_preview(&self, column: u16, row: u16) -> bool {
         self.preview_frame
-            .is_some_and(|area| contains(area, column, row))
+            .is_some_and(|area| area.contains(Position::new(column, row)))
     }
 
     /// Returns true if a place of the screen is in the frame of the list.
     pub fn in_list(&self, column: u16, row: u16) -> bool {
-        contains(self.list_frame, column, row)
+        self.list_frame.contains(Position::new(column, row))
     }
 
     /// Returns the view of the Agenda tab whose name is at a place of the
     /// screen.
     pub fn view_at(&self, column: u16, row: u16) -> Option<AgendaView> {
-        let bar = self.views?;
-        if !contains(bar, column, row) {
-            return None;
-        }
-        let mut start = bar.x;
-        for view in AgendaView::ALL {
-            let end = start + width(&view_label(view));
-            if column >= start && column < end {
-                return Some(view);
-            }
-            start = end;
-        }
-        None
+        label_at(self.views?, column, row, AgendaView::ALL, view_label)
     }
 
     /// Returns the day of a grid of days at a place of the screen. The
@@ -399,18 +383,14 @@ impl Areas {
         selected: Date,
         ganzhi: bool,
     ) -> Option<Date> {
-        if !contains(self.list, column, row) {
+        if !self.list.contains(Position::new(column, row)) {
             return None;
         }
         let (across, down) = (column - self.list.x, row - self.list.y);
         match view {
             AgendaView::Month => {
                 let month = calendar::month(ganzhi, selected)?;
-                let grid = if month.is_ganzhi() {
-                    Grid::fit_ganzhi(self.list.width, self.list.height, month.weeks().len())
-                } else {
-                    Grid::fit(self.list.width, self.list.height, month.weeks().len())
-                };
+                let grid = Grid::for_month(&month, self.list.width, self.list.height);
                 // A place at the right of the grid is no day.
                 if across >= grid.width() {
                     return None;
@@ -420,7 +400,7 @@ impl Areas {
             AgendaView::Year => {
                 let year = calendar::year(ganzhi, selected)?;
                 let layout =
-                    YearGrid::fit(self.list.width, self.list.height, year.selected_number());
+                    YearGrid::fit(self.list.width, self.list.height, year.selected_index());
                 year_date_at(&year, layout, across, down)
             }
             _ => None,
@@ -455,7 +435,7 @@ impl Areas {
 /// `count` is the number of rows of the pane. Returns `None` for a place
 /// outside the pane and for a place below the last row.
 fn row_in(area: Rect, column: u16, row: u16, offset: usize, count: usize) -> Option<usize> {
-    if !contains(area, column, row) {
+    if !area.contains(Position::new(column, row)) {
         return None;
     }
     let index = offset + usize::from(row - area.y);
@@ -503,16 +483,6 @@ pub fn list_overflow(app: &App, areas: &Areas) -> usize {
         .saturating_sub(usize::from(areas.list.height))
 }
 
-/// Returns the part of a frame inside its border.
-fn inner(frame: Rect) -> Rect {
-    Rect::new(
-        frame.x.saturating_add(1),
-        frame.y.saturating_add(1),
-        frame.width.saturating_sub(2),
-        frame.height.saturating_sub(2),
-    )
-}
-
 /// Returns two panes side by side. `split` is the right side of the first
 /// pane, in thousandths of the width.
 fn two_panes(body: Rect, split: u16) -> [Rect; 2] {
@@ -522,13 +492,6 @@ fn two_panes(body: Rect, split: u16) -> [Rect; 2] {
         Constraint::Ratio(u32::from(Splits::WHOLE - split), whole),
     ])
     .areas(body)
-}
-
-fn contains(area: Rect, column: u16, row: u16) -> bool {
-    column >= area.x
-        && column < area.x.saturating_add(area.width)
-        && row >= area.y
-        && row < area.y.saturating_add(area.height)
 }
 
 /// Returns the name of a tab as the top row shows it, such as ` 2 Next `.
@@ -542,192 +505,102 @@ pub fn view_label(view: AgendaView) -> String {
     format!(" {} ", view.title())
 }
 
-/// Returns the number of columns of a text. The labels of the tabs, of the
-/// views, and of the input line have only ASCII characters, so each
-/// character takes one column.
-fn width(text: &str) -> u16 {
-    u16::try_from(text.chars().count()).unwrap_or(u16::MAX)
+/// Returns the number of columns that a text takes on the screen.
+fn text_width(text: &str) -> usize {
+    Span::raw(text).width()
 }
 
-/// Draws the whole screen. `timer` is the line about the pomodoro timer.
-pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Option<&str>) {
+/// Returns a number of cells as a size on the screen.
+fn cells(count: usize) -> u16 {
+    u16::try_from(count).unwrap_or(u16::MAX)
+}
+
+/// Returns the item whose label is at a place of a bar. The labels sit
+/// next to each other from the left side of the bar.
+fn label_at<T: Copy>(
+    bar: Rect,
+    column: u16,
+    row: u16,
+    items: impl IntoIterator<Item = T>,
+    label: impl Fn(T) -> String,
+) -> Option<T> {
+    if !bar.contains(Position::new(column, row)) {
+        return None;
+    }
+    let mut start = bar.x;
+    for item in items {
+        let end = start.saturating_add(cells(text_width(&label(item))));
+        if (start..end).contains(&column) {
+            return Some(item);
+        }
+        start = end;
+    }
+    None
+}
+
+/// Returns the line of a bar of labels. The label of the open item has the
+/// style `on`, and the other labels have the style `off`.
+fn label_line<T: Copy + PartialEq>(
+    items: impl IntoIterator<Item = T>,
+    open: T,
+    label: impl Fn(T) -> String,
+    on: Style,
+    off: Style,
+) -> Line<'static> {
+    let spans: Vec<Span> = items
+        .into_iter()
+        .map(|item| Span::styled(label(item), if item == open { on } else { off }))
+        .collect();
+    Line::from(spans)
+}
+
+/// Draws the scrollbar of a pane on the right border of its frame, between
+/// the two corners, while the pane has rows that do not fit. `overflow` is
+/// the number of those rows, and `position` is the first row in view.
+/// [`bar_track`] gives the same place to the mouse.
+fn draw_scrollbar(frame: &mut Frame, outer: Rect, overflow: usize, position: usize) {
+    if overflow == 0 {
+        return;
+    }
+    let mut state = ScrollbarState::new(overflow).position(position);
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight),
+        outer.inner(Margin::new(0, 1)),
+        &mut state,
+    );
+}
+
+/// Draws the whole screen. `timer` is the phase of the pomodoro timer and
+/// its line.
+pub fn draw(
+    frame: &mut Frame,
+    app: &App,
+    list_state: &mut ListState,
+    timer: Option<(Phase, &str)>,
+) {
     if too_small(frame.area()) {
         draw_too_small(frame);
         return;
     }
     let areas = Areas::for_app(frame.area(), app);
-    let theme = app.theme();
-    let today = app.today();
-    let selected_style = Theme::selected();
-
-    let labels: Vec<Span> = Tab::ALL
-        .into_iter()
-        .map(|tab| {
-            let style = if tab == app.tab() {
-                selected_style.add_modifier(Modifier::BOLD)
-            } else {
-                Theme::dim()
-            };
-            Span::styled(tab_label(tab), style)
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(Line::from(labels)), areas.tabs);
-
-    // Each pane has a border with a title, so that a person can tell the
-    // panes apart. The frame of the pane that has the focus stands out, and
-    // the other frames are dim.
-    let frame_style = |focus: Focus| theme.border(app.focus() == focus);
-    let list_frame = Block::bordered()
-        .title(list_title(app))
-        .border_style(frame_style(Focus::List));
-    frame.render_widget(list_frame, areas.list_frame);
-    if let Some(area) = areas.detail_frame {
-        let detail_frame = Block::bordered()
-            .title(detail_title(app))
-            .border_style(frame_style(Focus::Detail));
-        frame.render_widget(detail_frame, area);
-    }
-    if let (Some(outer), Some(area)) = (areas.parent_frame, areas.parent) {
-        let parent_frame = Block::bordered()
-            .title(PARENT_TITLE)
-            .border_style(frame_style(Focus::Parent));
-        frame.render_widget(parent_frame, outer);
-        draw_parent(frame, app, area);
-    }
-
-    // The first line of the details is their title.
-    let detail: Vec<Line<'static>> = app
-        .detail_rows()
-        .iter()
-        .enumerate()
-        .map(|(position, row)| {
-            let line = theme.row(row, today);
-            if position == 0 {
-                line.patch_style(Theme::bold())
-            } else {
-                line
-            }
-        })
-        .collect();
-    if let (Some(bar), Some(open)) = (areas.views, app.agenda_view()) {
-        let labels: Vec<Span> = AgendaView::ALL
-            .into_iter()
-            .map(|view| {
-                let style = if view == open {
-                    selected_style
-                } else {
-                    Style::new()
-                };
-                Span::styled(view_label(view), style)
-            })
-            .collect();
-        frame.render_widget(Paragraph::new(Line::from(labels)), bar);
-    }
-
+    draw_bars(frame, app, &areas);
+    draw_frames(frame, app, &areas);
     if let Some(day) = app.grid_day() {
-        // A narrow terminal has no details pane, so the day goes below the
-        // grid.
-        let below = areas.detail.is_none().then(|| detail.clone());
         if app.agenda_view() == Some(AgendaView::Year) {
             draw_year(frame, app, day, areas.list);
         } else {
+            // A narrow terminal has no details pane, so the day goes below
+            // the grid.
+            let below = areas.detail.is_none().then(|| detail_lines(app));
             draw_calendar(frame, app, day, areas.list, below);
         }
     } else {
-        let items: Vec<ListItem> = app
-            .rows()
-            .iter()
-            .map(|row| ListItem::new(theme.row(row, today)))
-            .enumerate()
-            .map(|(index, item)| {
-                // While the mouse drags a task, the row under the mouse is
-                // the place where the task goes. It is bold and underlined.
-                if app
-                    .row_drag()
-                    .is_some_and(|(from, over)| over == index && over != from)
-                {
-                    item.style(Theme::today())
-                } else {
-                    item
-                }
-            })
-            .collect();
-        let list = List::new(items)
-            .highlight_symbol(SELECTED_MARK)
-            .highlight_style(selected_style);
-        let height = usize::from(areas.list.height);
-        let selected = (!app.rows().is_empty()).then(|| app.selected());
-        match app.list_scroll() {
-            // The mouse wheel scrolled the list. The list stays where the
-            // wheel put it, and the selected row is marked only while it is
-            // in view. A list that marks a row scrolls to that row.
-            Some(offset) => {
-                let last = app.rows().len().saturating_sub(height);
-                let offset = offset.min(last);
-                *list_state.offset_mut() = offset;
-                list_state.select(selected.filter(|row| (offset..offset + height).contains(row)));
-            }
-            // The list follows the selected row.
-            None => list_state.select(selected),
-        }
-        frame.render_stateful_widget(list, areas.list, list_state);
-        // A list with more rows than the pane gets a scrollbar on the
-        // right border of its frame. The scrollbar shows the rows in view.
-        if app.rows().len() > height {
-            let mut scroll = ScrollbarState::new(app.rows().len().saturating_sub(height))
-                .position(list_state.offset());
-            let track = areas.list_frame.inner(Margin::new(0, 1));
-            frame.render_stateful_widget(
-                Scrollbar::new(ScrollbarOrientation::VerticalRight),
-                track,
-                &mut scroll,
-            );
-        }
+        draw_list(frame, app, &areas, list_state);
     }
-
-    if let (Some(outer), Some(area), Some(lines)) =
-        (areas.preview_frame, areas.preview, preview_lines(app))
-    {
-        let preview_frame = Block::bordered()
-            .title(PREVIEW_TITLE)
-            .border_style(frame_style(Focus::Preview));
-        frame.render_widget(preview_frame, outer);
-        // The preview is text to read, so a long line goes on in the next
-        // row. The preview scrolls only as far as its last row.
-        let overflow = wrapped_rows(&lines, area.width).saturating_sub(usize::from(area.height));
-        let scroll = app.preview_scroll().min(overflow);
-        let text = Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0));
-        frame.render_widget(text, area);
-        // A preview with more rows than its pane gets a scrollbar on the
-        // right border of its frame.
-        if overflow > 0 {
-            let mut bar = ScrollbarState::new(overflow).position(scroll);
-            frame.render_stateful_widget(
-                Scrollbar::new(ScrollbarOrientation::VerticalRight),
-                outer.inner(Margin::new(0, 1)),
-                &mut bar,
-            );
-        }
-    }
-
+    draw_preview(frame, app, &areas);
     if let Some(area) = areas.detail {
-        // The details are a list, so that a person can select a row of
-        // them. The selected row shows only while the pane has the focus.
-        let focused = app.focus() == Focus::Detail;
-        let items: Vec<ListItem> = detail.iter().cloned().map(ListItem::new).collect();
-        let mut pane = List::new(items);
-        if focused {
-            pane = pane
-                .highlight_symbol(SELECTED_MARK)
-                .highlight_style(selected_style);
-        }
-        let mut state = ListState::default().with_offset(detail_offset(app, area.height));
-        state.select(focused.then(|| app.detail_selected()));
-        frame.render_stateful_widget(pane, area, &mut state);
+        draw_detail(frame, app, area);
     }
-
     draw_status(frame, app, areas.status, timer);
     if matches!(app.mode(), Mode::PickTemplate { .. }) {
         draw_templates(frame, app);
@@ -735,6 +608,150 @@ pub fn draw(frame: &mut Frame, app: &App, list_state: &mut ListState, timer: Opt
     if app.help_open() {
         draw_help(frame, app);
     }
+}
+
+/// Draws the row of tab names at the top, and the bar with the names of the
+/// views in the Agenda tab.
+fn draw_bars(frame: &mut Frame, app: &App, areas: &Areas) {
+    let selected = Theme::selected();
+    let tabs = label_line(
+        Tab::ALL,
+        app.tab(),
+        tab_label,
+        selected.add_modifier(Modifier::BOLD),
+        Theme::dim(),
+    );
+    frame.render_widget(Paragraph::new(tabs), areas.tabs);
+    if let (Some(bar), Some(open)) = (areas.views, app.agenda_view()) {
+        let views = label_line(AgendaView::ALL, open, view_label, selected, Style::new());
+        frame.render_widget(Paragraph::new(views), bar);
+    }
+}
+
+/// Draws the frame of each pane, and the first column of the Notes tab.
+/// Each pane has a border with a title, so that a person can tell the panes
+/// apart. The frame of the pane that has the focus stands out, and the
+/// other frames are dim.
+fn draw_frames(frame: &mut Frame, app: &App, areas: &Areas) {
+    let theme = app.theme();
+    let framed = |title: String, focus: Focus| {
+        Block::bordered()
+            .title(title)
+            .border_style(theme.border(app.focus() == focus))
+    };
+    frame.render_widget(framed(list_title(app), Focus::List), areas.list_frame);
+    if let Some(area) = areas.detail_frame {
+        frame.render_widget(framed(detail_title(app).to_string(), Focus::Detail), area);
+    }
+    if let (Some(outer), Some(area)) = (areas.parent_frame, areas.parent) {
+        frame.render_widget(framed(PARENT_TITLE.to_string(), Focus::Parent), outer);
+        draw_parent(frame, app, area);
+    }
+}
+
+/// Returns the lines of the details of the selected row. The first line is
+/// their title, and it is bold.
+fn detail_lines(app: &App) -> Vec<Line<'static>> {
+    let theme = app.theme();
+    app.detail_rows()
+        .iter()
+        .enumerate()
+        .map(|(position, row)| {
+            let line = theme.row(row, app.today());
+            if position == 0 {
+                line.patch_style(Theme::bold())
+            } else {
+                line
+            }
+        })
+        .collect()
+}
+
+/// Draws the list of the tab, with a scrollbar while its rows do not fit.
+fn draw_list(frame: &mut Frame, app: &App, areas: &Areas, list_state: &mut ListState) {
+    let theme = app.theme();
+    let items: Vec<ListItem> = app
+        .rows()
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let item = ListItem::new(theme.row(row, app.today()));
+            // While the mouse drags a task, the row under the mouse is the
+            // place where the task goes. It is bold and underlined.
+            if app
+                .row_drag()
+                .is_some_and(|(from, over)| over == index && over != from)
+            {
+                item.style(Theme::today())
+            } else {
+                item
+            }
+        })
+        .collect();
+    let list = List::new(items)
+        .highlight_symbol(SELECTED_MARK)
+        .highlight_style(Theme::selected());
+    let height = usize::from(areas.list.height);
+    let selected = (!app.rows().is_empty()).then(|| app.selected());
+    match app.list_scroll() {
+        // The mouse wheel scrolled the list. The list stays where the wheel
+        // put it, and the selected row is marked only while it is in view.
+        // A list that marks a row scrolls to that row.
+        Some(offset) => {
+            let offset = offset.min(list_overflow(app, areas));
+            *list_state.offset_mut() = offset;
+            list_state.select(selected.filter(|row| (offset..offset + height).contains(row)));
+        }
+        // The list follows the selected row.
+        None => list_state.select(selected),
+    }
+    frame.render_stateful_widget(list, areas.list, list_state);
+    // The scrollbar shows the rows in view.
+    draw_scrollbar(
+        frame,
+        areas.list_frame,
+        list_overflow(app, areas),
+        list_state.offset(),
+    );
+}
+
+/// Draws the preview of a note, while the list shows a note.
+fn draw_preview(frame: &mut Frame, app: &App, areas: &Areas) {
+    let (Some(outer), Some(area), Some(lines)) =
+        (areas.preview_frame, areas.preview, preview_lines(app))
+    else {
+        return;
+    };
+    let block = Block::bordered()
+        .title(PREVIEW_TITLE)
+        .border_style(app.theme().border(app.focus() == Focus::Preview));
+    frame.render_widget(block, outer);
+    // The preview is text to read, so a long line goes on in the next row.
+    // The preview scrolls only as far as its last row.
+    let overflow = overflow_rows(&lines, area);
+    let scroll = app.preview_scroll().min(overflow);
+    let text = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .scroll((cells(scroll), 0));
+    frame.render_widget(text, area);
+    draw_scrollbar(frame, outer, overflow, scroll);
+}
+
+/// Draws the details of the selected row. The details are a list, so that a
+/// person can select a row of them. The selected row shows only while the
+/// pane has the focus.
+fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus() == Focus::Detail;
+    let items: Vec<ListItem> = detail_lines(app).into_iter().map(ListItem::new).collect();
+    let mut pane = List::new(items);
+    if focused {
+        pane = pane
+            .highlight_symbol(SELECTED_MARK)
+            .highlight_style(Theme::selected());
+    }
+    let mut state = ListState::default().with_offset(detail_offset(app, area.height));
+    state.select(focused.then(|| app.detail_selected()));
+    frame.render_stateful_widget(pane, area, &mut state);
 }
 
 /// The help screen, laid out for one size of the screen.
@@ -760,13 +777,10 @@ struct HelpLayout {
 /// the words for the actions line up.
 fn help_layout(app: &App, screen: Rect) -> HelpLayout {
     let entries = help(app);
-    // The border and the padding take this many cells on each axis.
-    let frame_cells = 2 * HELP_PADDING + 2;
-    let around = 2 * HELP_MARGIN + frame_cells;
+    let around = 2 * HELP_MARGIN + PANEL_FRAME_COLUMNS;
     let most_rows = usize::from(screen.height.saturating_sub(around)).max(1);
     let most_width = usize::from(screen.width.saturating_sub(around));
 
-    let text_width = |text: &str| Span::raw(text).width();
     let pad = |text: &str, width: usize| {
         let gap = width.saturating_sub(text_width(text));
         format!("{text}{}", " ".repeat(gap))
@@ -813,21 +827,7 @@ fn help_layout(app: &App, screen: Rect) -> HelpLayout {
     } else {
         HELP_CLOSE
     };
-    let titles = text_width(HELP_TITLE).max(text_width(bottom));
-
-    let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
-    let width = cells(content.max(titles))
-        .saturating_add(frame_cells)
-        .min(screen.width.saturating_sub(2 * HELP_MARGIN));
-    let height = cells(lines.len())
-        .saturating_add(2)
-        .min(screen.height.saturating_sub(2 * HELP_MARGIN));
-    let area = Rect {
-        x: screen.x + (screen.width - width) / 2,
-        y: screen.y + (screen.height - height) / 2,
-        width,
-        height,
-    };
+    let area = floating_panel(screen, content, lines.len(), [HELP_TITLE, bottom]);
     HelpLayout {
         lines,
         area,
@@ -846,6 +846,36 @@ pub fn help_overflow(app: &App, screen: Rect) -> usize {
     }
 }
 
+/// Returns the place of a panel that floats in the middle of the screen,
+/// over the panes. The panel is as large as its contents, its titles, its
+/// border, and its padding, with a margin to the edges of the screen, so
+/// the screen around it stays in view.
+fn floating_panel(screen: Rect, content_width: usize, rows: usize, titles: [&str; 2]) -> Rect {
+    let titles = titles.into_iter().map(text_width).max().unwrap_or(0);
+    let width = cells(content_width.max(titles))
+        .saturating_add(PANEL_FRAME_COLUMNS)
+        .min(screen.width.saturating_sub(2 * HELP_MARGIN));
+    let height = cells(rows)
+        .saturating_add(PANEL_FRAME_ROWS)
+        .min(screen.height.saturating_sub(2 * HELP_MARGIN));
+    Rect {
+        x: screen.x + screen.width.saturating_sub(width) / 2,
+        y: screen.y + screen.height.saturating_sub(height) / 2,
+        width,
+        height,
+    }
+}
+
+/// Returns the frame of a floating panel, with a title at the top and the
+/// keys that work in the panel at the bottom.
+fn panel_block(app: &App, title: &'static str, bottom: &'static str) -> Block<'static> {
+    Block::bordered()
+        .title(title)
+        .title_bottom(bottom)
+        .padding(Padding::horizontal(HELP_PADDING))
+        .border_style(app.theme().border(true))
+}
+
 /// Draws the floating template picker in the middle of the screen.
 fn draw_templates(frame: &mut Frame, app: &App) {
     let Mode::PickTemplate {
@@ -855,33 +885,18 @@ fn draw_templates(frame: &mut Frame, app: &App) {
     else {
         return;
     };
-    let screen = frame.area();
-    let text_width = |text: &str| Span::raw(text).width();
     let longest = templates
         .iter()
         .map(|name| text_width(name) + SELECTED_MARK.len())
         .max()
         .unwrap_or(0);
-    let titles = text_width(TEMPLATE_TITLE).max(text_width(TEMPLATE_BOTTOM));
-    let frame_cells = 2 * HELP_PADDING + 2;
-    let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
-    let width = cells(longest.max(titles))
-        .saturating_add(frame_cells)
-        .min(screen.width.saturating_sub(2 * HELP_MARGIN));
-    let height = cells(templates.len())
-        .saturating_add(2)
-        .min(screen.height.saturating_sub(2 * HELP_MARGIN));
-    let area = Rect {
-        x: screen.x + (screen.width.saturating_sub(width)) / 2,
-        y: screen.y + (screen.height.saturating_sub(height)) / 2,
-        width,
-        height,
-    };
-    let block = Block::bordered()
-        .title(TEMPLATE_TITLE)
-        .title_bottom(TEMPLATE_BOTTOM)
-        .padding(Padding::horizontal(HELP_PADDING))
-        .border_style(app.theme().border(true));
+    let area = floating_panel(
+        frame.area(),
+        longest,
+        templates.len(),
+        [TEMPLATE_TITLE, TEMPLATE_BOTTOM],
+    );
+    let block = panel_block(app, TEMPLATE_TITLE, TEMPLATE_BOTTOM);
     let inner = block.inner(area);
     let items: Vec<ListItem> = templates
         .iter()
@@ -895,45 +910,26 @@ fn draw_templates(frame: &mut Frame, app: &App) {
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     frame.render_stateful_widget(list, inner, &mut state);
-    let visible = usize::from(inner.height);
-    if templates.len() > visible {
-        let mut bar =
-            ScrollbarState::new(templates.len().saturating_sub(visible)).position(state.offset());
-        frame.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight),
-            area.inner(Margin::new(0, 1)),
-            &mut bar,
-        );
-    }
+    let overflow = templates.len().saturating_sub(usize::from(inner.height));
+    draw_scrollbar(frame, area, overflow, state.offset());
 }
 
 /// Draws the help screen. See [`help_layout`].
 fn draw_help(frame: &mut Frame, app: &App) {
     let layout = help_layout(app, frame.area());
     let area = layout.area;
-    let block = Block::bordered()
-        .title(HELP_TITLE)
-        .title_bottom(layout.bottom)
-        .padding(Padding::horizontal(HELP_PADDING))
-        .border_style(app.theme().border(true));
+    let block = panel_block(app, HELP_TITLE, layout.bottom);
     let text_area = block.inner(area);
     let scroll = app.help_scroll().min(layout.overflow);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     frame.render_widget(
-        Paragraph::new(layout.lines).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
+        Paragraph::new(layout.lines).scroll((cells(scroll), 0)),
         text_area,
     );
     // A help screen that scrolls has a scrollbar on its right border, as a
     // pane has.
-    if layout.overflow > 0 {
-        let mut bar = ScrollbarState::new(layout.overflow).position(scroll);
-        frame.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight),
-            area.inner(Margin::new(0, 1)),
-            &mut bar,
-        );
-    }
+    draw_scrollbar(frame, area, layout.overflow, scroll);
 }
 
 /// Returns true if a screen is too narrow for the panes beside the list.
@@ -962,7 +958,7 @@ fn draw_too_small(frame: &mut Frame) {
         .centered(),
         Line::styled("Ctrl+C quits.", Theme::dim()).centered(),
     ];
-    let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let rows = cells(lines.len());
     let top = area.height.saturating_sub(rows) / 2;
     let middle = Rect {
         y: area.y.saturating_add(top),
@@ -1008,15 +1004,16 @@ fn preview_lines(app: &App) -> Option<Vec<Line<'static>>> {
     Some(lines)
 }
 
-/// Returns the number of rows that some lines take in a pane of a width,
-/// when a long line goes on in the next row. The number is an estimate. A
-/// line that breaks between two words can take one row more.
-fn wrapped_rows(lines: &[Line], width: u16) -> usize {
-    let width = usize::from(width.max(1));
-    lines
+/// Returns the number of rows of some lines that do not fit in a pane, when
+/// a long line goes on in the next row. The number is an estimate. A line
+/// that breaks between two words can take one row more.
+fn overflow_rows(lines: &[Line], pane: Rect) -> usize {
+    let width = usize::from(pane.width.max(1));
+    let rows: usize = lines
         .iter()
         .map(|line| line.width().div_ceil(width).max(1))
-        .sum()
+        .sum();
+    rows.saturating_sub(usize::from(pane.height))
 }
 
 /// Returns the number of rows of the preview of a note that do not fit in
@@ -1027,7 +1024,7 @@ pub fn preview_overflow(app: &App, areas: &Areas) -> usize {
     let (Some(area), Some(lines)) = (areas.preview, preview_lines(app)) else {
         return 0;
     };
-    wrapped_rows(&lines, area.width).saturating_sub(usize::from(area.height))
+    overflow_rows(&lines, area)
 }
 
 /// Draws the first column of the Notes tab: the folder above the shown
@@ -1087,11 +1084,7 @@ fn draw_calendar(
         _ => BTreeMap::new(),
     };
     let weeks = month.weeks();
-    let grid = if month.is_ganzhi() {
-        Grid::fit_ganzhi(area.width, area.height, weeks.len())
-    } else {
-        Grid::fit(area.width, area.height, weeks.len())
-    };
+    let grid = Grid::for_month(&month, area.width, area.height);
     if grid.is_compact() {
         let mut lines = vec![Line::styled(month.title().to_string(), Theme::bold())];
         lines.extend(month_lines(
@@ -1143,29 +1136,36 @@ fn draw_calendar(
     // every side, also on the lines that it shares.
     cells.sort_by_key(|(date, _)| *date == day);
     for (date, cell_area) in cells {
-        // The number of the day is in the top border. Today is bold and
-        // underlined.
-        let mut number_style = Style::new();
-        if date == app.today() {
-            number_style = Theme::today();
-        }
-        if date == day {
-            number_style = number_style.add_modifier(Modifier::REVERSED);
-        }
+        // The number of the day is in the top border.
         let label = match (month.is_ganzhi(), GanZhi::of(date)) {
             (true, Some(ganzhi)) => format!(" {} {} ", date.day(), ganzhi.day),
             _ => format!(" {} ", date.day()),
         };
-        let number = Span::styled(label, number_style);
+        let number = Span::styled(label, day_style(date, app.today(), day));
         let border = Block::bordered()
             .title(Line::from(number))
             .border_style(theme.border(date == day))
             .merge_borders(MergeStrategy::Exact);
         let inside = border.inner(cell_area);
         frame.render_widget(border, cell_area);
-        let texts = items.get(&date).map_or(&[][..], Vec::as_slice);
-        let lines = day_lines(theme, texts, item_rows);
+        let day_items = items.get(&date).map_or(&[][..], Vec::as_slice);
+        let lines = day_lines(theme, day_items, item_rows);
         frame.render_widget(Paragraph::new(lines), inside);
+    }
+}
+
+/// Returns the style of the number of a day in a grid: today is bold and
+/// underlined, and the selected day is reversed.
+fn day_style(date: Date, today: Date, selected: Date) -> Style {
+    let style = if date == today {
+        Theme::today()
+    } else {
+        Style::new()
+    };
+    if date == selected {
+        style.add_modifier(Modifier::REVERSED)
+    } else {
+        style
     }
 }
 
@@ -1184,16 +1184,16 @@ fn weekday_line(theme: Theme, cell_width: usize, indent: &str) -> Line<'static> 
 
 /// Returns the lines of a day of a large grid, inside its border. If the
 /// day has more lines than rows, the last row shows how many do not fit.
-fn day_lines(theme: Theme, texts: &[String], rows: usize) -> Vec<Line<'static>> {
-    let styled = |text: &String| theme.day_item(text);
-    if texts.len() <= rows {
-        return texts.iter().map(styled).collect();
+fn day_lines(theme: Theme, items: &[DayItem], rows: usize) -> Vec<Line<'static>> {
+    let styled = |item: &DayItem| theme.day_item(item);
+    if items.len() <= rows {
+        return items.iter().map(styled).collect();
     }
     let shown = rows.saturating_sub(1);
-    let mut lines: Vec<Line<'static>> = texts.iter().take(shown).map(styled).collect();
+    let mut lines: Vec<Line<'static>> = items.iter().take(shown).map(styled).collect();
     if rows > 0 {
         lines.push(Line::styled(
-            format!("+{} more", texts.len() - shown),
+            format!("+{} more", items.len() - shown),
             Theme::dim(),
         ));
     }
@@ -1208,7 +1208,7 @@ fn month_lines(
     app: &App,
     day: Date,
     month: &Month,
-    items: &BTreeMap<Date, Vec<String>>,
+    items: &BTreeMap<Date, Vec<DayItem>>,
     cell_width: u16,
     show_ganzhi: bool,
 ) -> Vec<Line<'static>> {
@@ -1221,13 +1221,7 @@ fn month_lines(
                 spans.push(Span::raw(" ".repeat(cell_width)));
                 continue;
             };
-            let mut style = Style::new();
-            if date == app.today() {
-                style = Theme::today();
-            }
-            if date == day {
-                style = style.add_modifier(Modifier::REVERSED);
-            }
+            let style = day_style(date, app.today(), day);
             spans.push(Span::styled(format!("{:>2}", date.day()), style));
             let mark = if items.contains_key(&date) {
                 DAY_MARK
@@ -1262,10 +1256,9 @@ fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
         return;
     };
     let items = app.month_items(first, last);
-    let layout = YearGrid::fit(area.width, area.height, year.selected_number());
+    let layout = YearGrid::fit(area.width, area.height, year.selected_index());
     for (index, month) in year.months().iter().enumerate() {
-        let number = u32::try_from(index + 1).unwrap_or(1);
-        let Some((across, down)) = layout.origin(number) else {
+        let Some((across, down)) = layout.origin(index) else {
             continue;
         };
         let place = Rect::new(
@@ -1381,7 +1374,7 @@ fn key_rows(app: &App, width: u16) -> Vec<Vec<Hint>> {
 /// as `1-6`, gives no key.
 pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyEvent> {
     let status = areas.status;
-    if !contains(status, column, row) {
+    if !status.contains(Position::new(column, row)) {
         return None;
     }
     // The first bottom row has the timer and the message.
@@ -1403,7 +1396,7 @@ pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyEven
 /// message about the last action, or the input line, or the question
 /// before the interface deletes a task. The rows below it have every key
 /// that works now.
-fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
+fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<(Phase, &str)>) {
     let theme = app.theme();
     let dim = Theme::dim();
     let [first, below] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
@@ -1426,35 +1419,34 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
     match app.mode() {
         Mode::Input { prompt, input } => {
             let label = format!(" {}: ", app.prompt_label(*prompt));
-            let [label_area, text_area] =
-                Layout::horizontal([Constraint::Length(width(&label)), Constraint::Min(1)])
-                    .areas(first);
+            let [label_area, text_area] = Layout::horizontal([
+                Constraint::Length(cells(text_width(&label))),
+                Constraint::Min(1),
+            ])
+            .areas(first);
             frame.render_widget(Paragraph::new(label).style(dim), label_area);
             // A long line scrolls so that the cursor stays in view. One
             // column stays free for the cursor after the last character.
             let columns = usize::from(text_area.width.saturating_sub(1));
             let scroll = input.visual_scroll(columns);
-            let text = Paragraph::new(input.value())
-                .scroll((0, u16::try_from(scroll).unwrap_or(u16::MAX)));
+            let text = Paragraph::new(input.value()).scroll((0, cells(scroll)));
             frame.render_widget(text, text_area);
             let cursor = input.visual_cursor().saturating_sub(scroll);
-            let column = text_area
-                .x
-                .saturating_add(u16::try_from(cursor).unwrap_or(u16::MAX));
+            let column = text_area.x.saturating_add(cells(cursor));
             frame.set_cursor_position((column, text_area.y));
         }
         Mode::ConfirmDelete(kind, index) => {
             // The question names the task. The text of the task comes
             // last, with the styles of a task, so that a narrow screen cuts
             // the text and not the question.
-            let question = format!(" delete {}?  ", task_ref(kind, *index));
-            let text = app.task_text(kind, *index).unwrap_or_default();
+            let question = format!(" delete {}?  ", task_ref(*kind, *index));
+            let text = app.task_text(*kind, *index).unwrap_or_default();
             let mut line = theme.task(&text, app.today());
             line.spans.insert(0, Span::styled(question, Theme::bold()));
             frame.render_widget(Paragraph::new(line), first);
         }
         Mode::MoveTo(kind, index) => {
-            let question = format!(" move {} to which list?", task_ref(kind, *index));
+            let question = format!(" move {} to which list?", task_ref(*kind, *index));
             frame.render_widget(Paragraph::new(question), first);
         }
         Mode::PickTemplate { .. } => {
@@ -1464,7 +1456,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<&str>) {
             // The timer has the color of its phase.
             let mut spans = vec![Span::raw(KEY_INDENT)];
             spans.push(match timer {
-                Some(text) => Span::styled(text.to_string(), theme.timer(text)),
+                Some((phase, text)) => Span::styled(text.to_string(), theme.timer(phase)),
                 None => Span::styled(NO_TIMER, dim),
             });
             if !app.filter().is_empty() {

@@ -9,8 +9,6 @@
 //! The settings that belong to one device, such as the editor and the
 //! colors of a terminal, are not here. Each front end keeps them.
 
-use std::num::NonZeroU32;
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -72,38 +70,6 @@ fn names(field: &Option<Vec<String>>, defaults: &[String]) -> Vec<String> {
     }
 }
 
-/// The lengths of the pomodoro phases. A setting that the file leaves out
-/// takes the value of the pomodoro technique.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Pomo {
-    /// The length of a work session in minutes. The default is 25. A
-    /// length of 0 is not valid, so the type of each length refuses it when
-    /// Cairn reads the file.
-    pub work: NonZeroU32,
-    /// The length of a short break in minutes. The default is 5.
-    pub short_break: NonZeroU32,
-    /// The length of a long break in minutes. The default is 15.
-    pub long_break: NonZeroU32,
-    /// A long break follows this number of work sessions. The default is 4.
-    /// With 0, every break is short.
-    pub long_break_every: u32,
-}
-
-impl Default for Pomo {
-    fn default() -> Pomo {
-        let lengths = Lengths::default();
-        // No default length is 0, so the other value is never used.
-        let minutes = |length| NonZeroU32::new(length).unwrap_or(NonZeroU32::MIN);
-        Pomo {
-            work: minutes(lengths.work),
-            short_break: minutes(lengths.short_break),
-            long_break: minutes(lengths.long_break),
-            long_break_every: lengths.long_break_every,
-        }
-    }
-}
-
 /// The settings of the calendar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -115,27 +81,33 @@ pub struct Calendar {
 
 /// The settings of a vault.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    #[serde(default)]
     pub calendar: Calendar,
-    #[serde(default)]
-    pub pomo: Pomo,
+    /// The lengths of the pomodoro phases. A length that the file leaves
+    /// out takes the value of the pomodoro technique.
+    pub pomo: Lengths,
     /// What the next actions hide.
-    #[serde(default)]
     pub next: View,
     /// What a plain list of tasks hides.
-    #[serde(default)]
     pub list: View,
     /// What the agenda hides.
-    #[serde(default)]
     pub agenda: View,
 }
 
 impl Settings {
-    /// Reads the settings from their text.
+    /// Reads the settings from their text. A pomodoro length of 0 is an
+    /// error.
     pub fn parse(text: &str) -> Result<Settings> {
-        toml::from_str(text).map_err(|error| Error::BadSettings(error.to_string()))
+        let settings: Settings =
+            toml::from_str(text).map_err(|error| Error::BadSettings(error.to_string()))?;
+        let pomo = &settings.pomo;
+        if [pomo.work, pomo.short_break, pomo.long_break].contains(&0) {
+            return Err(Error::BadSettings(
+                "a pomodoro length must be 1 minute or more".to_string(),
+            ));
+        }
+        Ok(settings)
     }
 
     /// Reads the settings file of the vault. Returns the defaults if the
@@ -154,16 +126,6 @@ impl Settings {
             next: self.next.hide(&standard.next),
             list: self.list.hide(&standard.list),
             agenda: self.agenda.hide(&standard.agenda),
-        }
-    }
-
-    /// Returns the length of each pomodoro phase.
-    pub fn lengths(&self) -> Lengths {
-        Lengths {
-            work: self.pomo.work.get(),
-            short_break: self.pomo.short_break.get(),
-            long_break: self.pomo.long_break.get(),
-            long_break_every: self.pomo.long_break_every,
         }
     }
 
@@ -208,7 +170,7 @@ mod tests {
         for text in ["", "[next]\n"] {
             let settings = Settings::parse(text).unwrap();
             assert_eq!(settings.rules(), Rules::standard(), "{text:?}");
-            assert_eq!(settings.lengths(), Lengths::default(), "{text:?}");
+            assert_eq!(settings.pomo, Lengths::default(), "{text:?}");
             assert!(!settings.ganzhi(), "{text:?}");
         }
     }
@@ -242,7 +204,7 @@ mod tests {
     #[test]
     fn the_pomodoro_lengths_can_change_alone() {
         let text = "[pomo]\nwork = 50\nlong_break_every = 0\n";
-        let lengths = Settings::parse(text).unwrap().lengths();
+        let lengths = Settings::parse(text).unwrap().pomo;
         assert_eq!(
             lengths,
             Lengths {

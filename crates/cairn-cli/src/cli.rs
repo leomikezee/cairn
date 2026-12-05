@@ -83,7 +83,7 @@ pub enum PomoCommand {
     /// Show the work sessions and the breaks in the log, with their totals
     Log {
         /// The number of days to show. 1 is today.
-        #[arg(long, default_value_t = 1, value_name = "N")]
+        #[arg(long, default_value_t = 1, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         days: u32,
     },
 }

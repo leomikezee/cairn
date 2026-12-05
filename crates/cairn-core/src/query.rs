@@ -49,37 +49,24 @@ impl Filter {
     /// Returns true if the task meets every condition.
     pub fn matches(&self, entry: &Entry<'_>) -> bool {
         let task = entry.task;
-        if !self.lists.is_empty() && !self.lists.contains(entry.list) {
-            return false;
-        }
-        match self.show {
-            Show::Open if task.is_completed() => return false,
-            Show::Completed if !task.is_completed() => return false,
-            _ => {}
-        }
-        if !self
-            .projects
-            .iter()
-            .all(|project| task.has_project(project))
-        {
-            return false;
-        }
-        if !self
-            .contexts
-            .iter()
-            .all(|context| task.has_context(context))
-        {
-            return false;
-        }
-        if !self.words.iter().all(|word| task.contains_text(word)) {
-            return false;
-        }
-        if let Some(priority) = self.priority {
-            if task.priority() != Some(priority) {
-                return false;
+        (self.lists.is_empty() || self.lists.contains(&entry.list))
+            && match self.show {
+                Show::Open => !task.is_completed(),
+                Show::Completed => task.is_completed(),
+                Show::All => true,
             }
-        }
-        true
+            && self
+                .projects
+                .iter()
+                .all(|project| task.has_project(project))
+            && self
+                .contexts
+                .iter()
+                .all(|context| task.has_context(context))
+            && self.words.iter().all(|word| task.contains_text(word))
+            && self
+                .priority
+                .is_none_or(|priority| task.priority() == Some(priority))
     }
 }
 

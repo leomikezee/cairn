@@ -1,13 +1,13 @@
-//! The folders of the notes, for the Notes tab. Cairn does not prescribe
-//! how a person files notes, so a note can be in any folder below `notes/`
-//! and `journal/`. This module builds the contents of one folder from the
-//! paths of the notes. It does not draw.
+//! The folders of the notes, for a front end that shows them, such as the
+//! Notes tab of the full-screen interface. Cairn does not prescribe how a
+//! person files notes, so a note can be in any folder below `notes/` and
+//! `journal/`. This module builds the contents of one folder from the
+//! paths of the notes.
 
 use std::collections::BTreeMap;
 
-use cairn_core::note::NOTES_DIR;
-use cairn_core::storage::{SEPARATOR, VAULT_ROOT};
-use cairn_core::Note;
+use crate::note::{Note, NOTES_DIR};
+use crate::storage::{SEPARATOR, VAULT_ROOT};
 
 /// One thing in a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]

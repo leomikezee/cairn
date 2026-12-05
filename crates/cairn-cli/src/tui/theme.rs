@@ -13,37 +13,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
 
+use super::calendar::DayItem;
 use super::state::{Row, RowKind};
-
-/// The default color of a `+project` word.
-const PROJECT_COLOR: Color = Color::Cyan;
-/// The default color of an `@context` word.
-const CONTEXT_COLOR: Color = Color::Magenta;
-/// The default color of a note and of a folder.
-const NOTE_COLOR: Color = Color::Blue;
-/// The default color of the priority `A`.
-const PRIORITY_A_COLOR: Color = Color::Red;
-/// The default color of the priority `B`.
-const PRIORITY_B_COLOR: Color = Color::Yellow;
-/// The default color of the priority `C`.
-const PRIORITY_C_COLOR: Color = Color::Green;
-/// The default color of a due date before today.
-const OVERDUE_COLOR: Color = Color::LightRed;
-/// The default color of a due date of today.
-const DUE_TODAY_COLOR: Color = Color::LightYellow;
-/// The default color of the border of the pane that has the focus.
-const BORDER_COLOR: Color = Color::LightBlue;
-/// The default color of a key in the bottom rows.
-const KEY_COLOR: Color = Color::LightCyan;
-/// The default color of the timer in a work session.
-const TIMER_WORK_COLOR: Color = Color::LightMagenta;
-/// The default color of the timer in a break.
-const TIMER_BREAK_COLOR: Color = Color::LightGreen;
-/// The default color of the name of a weekday in a grid of days. The 12
-/// colors of the terminal with a hue each have another purpose, and the
-/// grays look like plain text. So this color is an orange from the 256
-/// colors, which most terminals have.
-const WEEKDAY_COLOR: Color = Color::Indexed(208);
 
 /// The colors of the interface, one for each purpose. The colors of a line
 /// of a task are all different, so that each one means one thing there.
@@ -88,19 +59,22 @@ pub struct Palette {
 /// The colors without a preset. They are the 16 colors of the terminal, so
 /// they follow the theme of the terminal.
 const TERMINAL: Palette = Palette {
-    project: PROJECT_COLOR,
-    context: CONTEXT_COLOR,
-    note: NOTE_COLOR,
-    priority_a: PRIORITY_A_COLOR,
-    priority_b: PRIORITY_B_COLOR,
-    priority_c: PRIORITY_C_COLOR,
-    overdue: OVERDUE_COLOR,
-    due_today: DUE_TODAY_COLOR,
-    border: BORDER_COLOR,
-    key: KEY_COLOR,
-    timer_work: TIMER_WORK_COLOR,
-    timer_break: TIMER_BREAK_COLOR,
-    weekday: WEEKDAY_COLOR,
+    project: Color::Cyan,
+    context: Color::Magenta,
+    note: Color::Blue,
+    priority_a: Color::Red,
+    priority_b: Color::Yellow,
+    priority_c: Color::Green,
+    overdue: Color::LightRed,
+    due_today: Color::LightYellow,
+    border: Color::LightBlue,
+    key: Color::LightCyan,
+    timer_work: Color::LightMagenta,
+    timer_break: Color::LightGreen,
+    // The 12 colors of the terminal with a hue each have another purpose,
+    // and the grays look like plain text. So the weekdays have an orange
+    // from the 256 colors, which most terminals have.
+    weekday: Color::Indexed(208),
 };
 
 /// Returns a color from its `0xrrggbb` value.
@@ -536,20 +510,17 @@ impl Default for Palette {
 /// Reads a color from the text of a setting. The text is the name of one
 /// of the 16 colors of the terminal, such as `red` or `lightblue`, a
 /// number from 0 to 255 of the 256 colors, or a color as `#rrggbb`.
-pub fn parse_color(text: &str) -> Option<Color> {
+fn parse_color(text: &str) -> Option<Color> {
     text.trim().parse().ok()
 }
 
 /// Returns the text of a color for the config file.
-pub fn color_name(color: Color) -> String {
+fn color_name(color: Color) -> String {
     color.to_string().to_lowercase()
 }
+
 /// The character between two words of a line.
 const SPACE: char = ' ';
-/// The text before a note in a day of the month grid.
-const NOTE_ITEM_MARK: char = '#';
-/// The end of the line that counts the completed tasks of a day.
-const DONE_SUFFIX: &str = " done";
 
 /// The styles of the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -602,7 +573,6 @@ impl Theme {
         }
     }
 
-    /// The style of a key in the bottom rows.
     /// The style of an error in the status line. It has the color of a
     /// task that is overdue. Without colors it is still bold, and the
     /// status line puts a mark before it.
@@ -611,20 +581,19 @@ impl Theme {
             .add_modifier(Modifier::BOLD)
     }
 
+    /// The style of a key in the bottom rows.
     pub fn key(self) -> Style {
         self.paint(self.palette.key).add_modifier(Modifier::BOLD)
     }
 
     /// The style of the line about the pomodoro timer. A work session and
     /// a break have different colors.
-    pub fn timer(self, text: &str) -> Style {
-        if text.starts_with(Phase::Work.name()) {
-            self.paint(self.palette.timer_work)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            self.paint(self.palette.timer_break)
-                .add_modifier(Modifier::BOLD)
-        }
+    pub fn timer(self, phase: Phase) -> Style {
+        let color = match phase {
+            Phase::Work => self.palette.timer_work,
+            Phase::ShortBreak | Phase::LongBreak => self.palette.timer_break,
+        };
+        self.paint(color).add_modifier(Modifier::BOLD)
     }
 
     /// The style of the name of a weekday in a grid of days.
@@ -642,19 +611,16 @@ impl Theme {
     /// Returns one line of a day of the large month grid, with the style
     /// for its kind: the projects, the journal note, or the completed
     /// tasks. The other lines are plain.
-    pub fn day_item(self, text: &str) -> Line<'static> {
-        let style = if text.starts_with(PROJECT_PREFIX) {
-            self.paint(self.palette.project)
-        } else if text.starts_with(NOTE_ITEM_MARK) {
-            self.paint(self.palette.note)
-        } else if text.ends_with(DONE_SUFFIX) {
+    pub fn day_item(self, item: &DayItem) -> Line<'static> {
+        let style = match item {
+            DayItem::Project(_) => self.paint(self.palette.project),
+            DayItem::Journal(_) => self.paint(self.palette.note),
             // The completed tasks are dim, as a completed task is in a
             // list.
-            Theme::dim()
-        } else {
-            Style::new()
+            DayItem::Done(_) => Theme::dim(),
+            DayItem::Due(_) | DayItem::Pomodoros(_) => Style::new(),
         };
-        Line::styled(text.to_string(), style)
+        Line::styled(item.to_string(), style)
     }
 
     /// Returns the lines that another program printed, for this theme. The
@@ -690,7 +656,7 @@ impl Theme {
             // A line below a title, such as a pomodoro session, is less
             // important than a task, so it is dim. It can have the text of
             // a task, so its projects and contexts keep their colors.
-            RowKind::Heading if text.starts_with(SPACE) => self.faded(&row.text),
+            RowKind::Indented => self.faded(&row.text),
             RowKind::Heading => self.text(&row.text, today),
         }
     }
@@ -711,19 +677,13 @@ impl Theme {
     /// Returns a dim line of text. A `+project` and an `@context` keep
     /// their colors.
     pub fn faded(self, text: &str) -> Line<'static> {
-        styled_words(text, |_, word| self.faded_word(word))
-    }
-
-    /// Returns the style of one word of a dim line: a completed task, or a
-    /// line below a title. A project and a context keep their colors, so
-    /// that a person can still see where the line belongs. A due date has
-    /// no color, because it is not urgent any more.
-    fn faded_word(self, word: &str) -> Style {
-        self.faded_part(word_kind(word))
+        styled_words(text, |_, word| self.faded_part(word_kind(word)))
     }
 
     /// Returns a line of text with a style for each word. A `+project`, an
-    /// `@context`, and a `key:value` tag look as they do in a task.
+    /// `@context`, and a `key:value` tag look as they do in a task. The
+    /// format decides which words are tags, so a time such as 10:30 and a
+    /// link are plain.
     ///
     /// A line of the details of a task starts with a label, such as
     /// `contexts` or `tags`, and two or more spaces. The label is dim.
@@ -735,7 +695,7 @@ impl Theme {
             if position == 0 && label {
                 Theme::dim()
             } else {
-                self.word(word, today)
+                self.part(word_kind(word), today)
             }
         })
     }
@@ -774,7 +734,7 @@ impl Theme {
             PartKind::Space | PartKind::Text | PartKind::Date | PartKind::CompletionMark => {
                 Style::new()
             }
-            PartKind::Priority(letter) => self.priority(Some(letter)),
+            PartKind::Priority(letter) => self.priority(letter),
             PartKind::Project => self.paint(self.palette.project),
             PartKind::Context => self.paint(self.palette.context),
             PartKind::Due(date) if date < today => self
@@ -801,23 +761,16 @@ impl Theme {
         style.add_modifier(Modifier::DIM)
     }
 
-    fn priority(self, priority: Option<char>) -> Style {
-        let style = match priority {
-            Some('A') => self.paint(self.palette.priority_a),
-            Some('B') => self.paint(self.palette.priority_b),
-            Some('C') => self.paint(self.palette.priority_c),
+    fn priority(self, letter: char) -> Style {
+        let style = match letter {
+            'A' => self.paint(self.palette.priority_a),
+            'B' => self.paint(self.palette.priority_b),
+            'C' => self.paint(self.palette.priority_c),
             // A lower priority is still a marker, so it is bold. It is dim
             // so that it is less visible than the first three.
             _ => Theme::dim(),
         };
         style.add_modifier(Modifier::BOLD)
-    }
-
-    /// Returns the style of one word of a line of text, as the word would
-    /// have in the body of a task. The format decides which words are tags,
-    /// so a time such as 10:30 and a link are plain.
-    fn word(self, word: &str, today: Date) -> Style {
-        self.part(word_kind(word), today)
     }
 }
 
@@ -899,13 +852,13 @@ mod tests {
             words(&line),
             vec![
                 ("todo:3".to_string(), None, Modifier::DIM),
-                ("(A)".to_string(), Some(PRIORITY_A_COLOR), bold),
+                ("(A)".to_string(), Some(TERMINAL.priority_a), bold),
                 ("Call".to_string(), None, none),
                 ("Bob".to_string(), None, none),
-                ("+kitchen".to_string(), Some(PROJECT_COLOR), none),
-                ("@phone".to_string(), Some(CONTEXT_COLOR), none),
+                ("+kitchen".to_string(), Some(TERMINAL.project), none),
+                ("@phone".to_string(), Some(TERMINAL.context), none),
                 // The due date is before today.
-                ("due:2026-11-20".to_string(), Some(OVERDUE_COLOR), bold),
+                ("due:2026-11-20".to_string(), Some(TERMINAL.overdue), bold),
                 ("t:2026-12-01".to_string(), None, Modifier::DIM),
                 ("see:https://a.b".to_string(), None, Modifier::DIM),
             ]
@@ -916,8 +869,8 @@ mod tests {
     fn a_due_date_has_a_color_only_when_it_is_near() {
         let theme = Theme::default();
         let color = |text: &str| words(&theme.task(text, today()))[1].1;
-        assert_eq!(color("Pay due:2026-11-26"), Some(OVERDUE_COLOR));
-        assert_eq!(color("Pay due:2026-11-27"), Some(DUE_TODAY_COLOR));
+        assert_eq!(color("Pay due:2026-11-26"), Some(TERMINAL.overdue));
+        assert_eq!(color("Pay due:2026-11-27"), Some(TERMINAL.due_today));
         assert_eq!(color("Pay due:2026-11-28"), None);
         // A tag with another key is not a due date, and a value that is
         // not a date has no color.
@@ -962,8 +915,8 @@ mod tests {
             // date is before today, and it has no color, because the task
             // is completed.
             let expected = match word.as_str() {
-                "+kitchen" => Some(PROJECT_COLOR),
-                "@phone" => Some(CONTEXT_COLOR),
+                "+kitchen" => Some(TERMINAL.project),
+                "@phone" => Some(TERMINAL.context),
                 _ => None,
             };
             assert_eq!(color, expected, "{word}");
@@ -998,7 +951,7 @@ mod tests {
         assert_eq!(found[1].2, Modifier::BOLD);
         assert_eq!(found[4].2, Modifier::BOLD);
         assert_eq!(Theme::new(false, Palette::default()).key().fg, None);
-        assert_eq!(Theme::default().key().fg, Some(KEY_COLOR));
+        assert_eq!(Theme::default().key().fg, Some(TERMINAL.key));
     }
 
     #[test]
@@ -1027,40 +980,36 @@ mod tests {
     #[test]
     fn no_color_has_two_purposes() {
         // Each default color has one purpose.
-        let palette = Palette::default();
-        assert_eq!(palette.shared_color(), None);
-        let colors = palette.colors();
-        for (position, (name, color)) in colors.iter().enumerate() {
-            for (other_name, other) in &colors[position + 1..] {
-                assert_ne!(color, other, "{name} and {other_name}");
-            }
-        }
+        assert_eq!(Palette::default().shared_color(), None);
 
         // Every place that uses a color uses the color of one purpose.
         // The styles without a purpose of their own have no color.
         let theme = Theme::default();
-        assert_eq!(theme.border(true).fg, Some(BORDER_COLOR));
+        assert_eq!(theme.border(true).fg, Some(TERMINAL.border));
         assert_eq!(theme.border(false).fg, None);
-        assert_eq!(theme.key().fg, Some(KEY_COLOR));
-        assert_eq!(theme.timer("work 10:00").fg, Some(TIMER_WORK_COLOR));
-        assert_eq!(theme.timer("long-break 10:00").fg, Some(TIMER_BREAK_COLOR));
-        assert_eq!(theme.weekday().fg, Some(WEEKDAY_COLOR));
+        assert_eq!(theme.key().fg, Some(TERMINAL.key));
+        assert_eq!(theme.timer(Phase::Work).fg, Some(TERMINAL.timer_work));
+        assert_eq!(theme.timer(Phase::LongBreak).fg, Some(TERMINAL.timer_break));
+        assert_eq!(theme.weekday().fg, Some(TERMINAL.weekday));
         assert_eq!(Theme::today().fg, None);
         assert_eq!(Theme::selected().fg, None);
         assert_eq!(Theme::bold().fg, None);
         assert_eq!(Theme::dim().fg, None);
-        let color = |text: &str| words(&theme.task(text, today()))[0].1;
-        assert_eq!(color("(A) Call"), Some(PRIORITY_A_COLOR));
-        assert_eq!(color("(B) Call"), Some(PRIORITY_B_COLOR));
-        assert_eq!(color("(C) Call"), Some(PRIORITY_C_COLOR));
-        assert_eq!(color("(D) Call"), None);
-        assert_eq!(color("due:2026-11-20"), Some(OVERDUE_COLOR));
-        assert_eq!(color("due:2026-11-27"), Some(DUE_TODAY_COLOR));
+        for (text, color) in [
+            ("(A) Call", Some(TERMINAL.priority_a)),
+            ("(B) Call", Some(TERMINAL.priority_b)),
+            ("(C) Call", Some(TERMINAL.priority_c)),
+            ("(D) Call", None),
+            ("due:2026-11-20", Some(TERMINAL.overdue)),
+            ("due:2026-11-27", Some(TERMINAL.due_today)),
+        ] {
+            assert_eq!(words(&theme.task(text, today()))[0].1, color, "{text}");
+        }
 
         // A person can give two purposes one color in the config file.
         // The check finds the two settings.
         let shared = Palette {
-            key: PROJECT_COLOR,
+            key: TERMINAL.project,
             ..Palette::default()
         };
         assert_eq!(shared.shared_color(), Some(("project", "key")));
@@ -1140,7 +1089,7 @@ mod tests {
         assert_eq!(found[0].1, Some(Color::Rgb(255, 0, 128)));
         assert_eq!(found[2].1, Some(Color::LightGreen));
         // A color that the palette does not change keeps its default.
-        assert_eq!(found[3].1, Some(CONTEXT_COLOR));
+        assert_eq!(found[3].1, Some(TERMINAL.context));
     }
 
     #[test]
@@ -1175,7 +1124,7 @@ mod tests {
             found[0],
             (
                 "+kitchen".to_string(),
-                Some(PROJECT_COLOR),
+                Some(TERMINAL.project),
                 Modifier::empty()
             )
         );
@@ -1185,7 +1134,7 @@ mod tests {
 
         assert_eq!(
             line(&row("plan  Plan", RowKind::Note(0))).style.fg,
-            Some(NOTE_COLOR)
+            Some(TERMINAL.note)
         );
         // The title of a group is bold.
         assert_eq!(
@@ -1207,10 +1156,14 @@ mod tests {
                 ("Call".to_string(), None, Modifier::empty()),
                 (
                     "+kitchen".to_string(),
-                    Some(PROJECT_COLOR),
+                    Some(TERMINAL.project),
                     Modifier::empty()
                 ),
-                ("@phone".to_string(), Some(CONTEXT_COLOR), Modifier::empty()),
+                (
+                    "@phone".to_string(),
+                    Some(TERMINAL.context),
+                    Modifier::empty()
+                ),
                 ("t:2026-12-01".to_string(), None, Modifier::DIM),
             ]
         );
@@ -1221,23 +1174,31 @@ mod tests {
             words(&contexts),
             vec![
                 ("contexts".to_string(), None, Modifier::DIM),
-                ("@phone".to_string(), Some(CONTEXT_COLOR), Modifier::empty()),
-                ("@home".to_string(), Some(CONTEXT_COLOR), Modifier::empty()),
+                (
+                    "@phone".to_string(),
+                    Some(TERMINAL.context),
+                    Modifier::empty()
+                ),
+                (
+                    "@home".to_string(),
+                    Some(TERMINAL.context),
+                    Modifier::empty()
+                ),
             ]
         );
         let tags = line(&row("tags      due:2026-11-20 rec:1w", RowKind::Heading));
-        assert_eq!(words(&tags)[1].1, Some(OVERDUE_COLOR));
+        assert_eq!(words(&tags)[1].1, Some(TERMINAL.overdue));
         assert_eq!(words(&tags)[2].2, Modifier::DIM);
         // The text of a task has no label, so its first word is not dim.
         let body = line(&row("Call Bob +kitchen", RowKind::Heading));
         assert_eq!(words(&body)[0].2, Modifier::empty());
-        assert_eq!(words(&body)[2].1, Some(PROJECT_COLOR));
+        assert_eq!(words(&body)[2].1, Some(TERMINAL.project));
         // A line below a title, such as a pomodoro session, is dim. It has
         // the text of a task, so its project and its context keep their
         // colors.
         let session = line(&row(
             "  2026-11-27 09:00 25m Call Bob +kitchen @phone",
-            RowKind::Heading,
+            RowKind::Indented,
         ));
         assert_eq!(
             session.to_string(),
@@ -1245,26 +1206,38 @@ mod tests {
         );
         for (word, color, modifier) in words(&session) {
             let expected = match word.as_str() {
-                "+kitchen" => Some(PROJECT_COLOR),
-                "@phone" => Some(CONTEXT_COLOR),
+                "+kitchen" => Some(TERMINAL.project),
+                "@phone" => Some(TERMINAL.context),
                 _ => None,
             };
             assert_eq!(color, expected, "{word}");
             assert_eq!(modifier, Modifier::DIM, "{word}");
         }
 
-        assert_eq!(
-            theme.day_item("+garden +kitchen").style.fg,
-            Some(PROJECT_COLOR)
-        );
-        assert_eq!(theme.day_item("# Friday").style.fg, Some(NOTE_COLOR));
-        // The lines without a color of their own have none. The count of
-        // the completed tasks is dim.
-        assert_eq!(theme.day_item("2 done").style.fg, None);
-        assert_eq!(theme.day_item("2 done").style.add_modifier, Modifier::DIM);
-        assert_eq!(theme.day_item("4 pomodoros").style.fg, None);
-        assert_eq!(theme.day_item("3 tasks").style.fg, None);
-        assert_eq!(theme.timer("work 18:42").fg, Some(TIMER_WORK_COLOR));
-        assert_eq!(theme.timer("short-break 04:10").fg, Some(TIMER_BREAK_COLOR));
+        // Each line of a day has the style of its kind. The lines without
+        // a color of their own have none. The count of the completed tasks
+        // is dim.
+        for (item, color, modifier) in [
+            (
+                DayItem::Project("kitchen".into()),
+                Some(TERMINAL.project),
+                Modifier::empty(),
+            ),
+            (
+                DayItem::Journal("Friday".into()),
+                Some(TERMINAL.note),
+                Modifier::empty(),
+            ),
+            (DayItem::Done(2), None, Modifier::DIM),
+            (DayItem::Pomodoros(4), None, Modifier::empty()),
+            (DayItem::Due(3), None, Modifier::empty()),
+        ] {
+            let style = theme.day_item(&item).style;
+            assert_eq!(
+                (style.fg, style.add_modifier),
+                (color, modifier),
+                "{item:?}"
+            );
+        }
     }
 }

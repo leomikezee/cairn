@@ -1,72 +1,59 @@
 //! The parts that the commands and the full-screen interface share: the
 //! context of one run, the error type, and the names of lists and tasks.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cairn_core::pomodoro::Lengths;
+use cairn_core::date::LocalTime;
 use cairn_core::vault::{DONE_NAME, INBOX_NAME, TODO_NAME};
-use cairn_core::{CheckedRef, Date, DirStorage, Entry, ListKind, Rules, TaskRef};
+use cairn_core::{CheckedRef, Date, DirStorage, Entry, ListKind, Settings, TaskRef};
 
 use crate::cli::Command;
+use crate::config::Config;
 use crate::tui::theme::Theme;
 
 /// Everything that a command needs from outside `cairn-core`. Tests supply
 /// a fixed date and a buffer for the output.
 pub struct Ctx<'a> {
     pub storage: DirStorage,
-    pub today: Date,
-    pub hour: u32,
-    pub minute: u32,
+    /// The date and the time of the run. One command reads the clock once.
+    /// The full-screen interface stays open, so it reads the clock again
+    /// and again.
+    pub clock: Clock,
     /// The editor command, from `$VISUAL` or `$EDITOR`.
     pub editor: Option<String>,
-    /// The arguments that open a file at a line in the editor, from the
-    /// `[editor]` table of the config file.
-    pub line_arg: String,
+    /// The config file of this device.
+    pub config: Config,
     /// The path of the config file (`config.toml`). `None` if the platform
     /// has no config directory.
     pub config_path: Option<PathBuf>,
+    /// The settings file of the vault (`cairn.toml`).
+    pub settings: Settings,
     /// True if `NO_COLOR` is set in the environment.
     pub no_color: bool,
-    /// The contexts and the tags that hide a task from each view. The
-    /// values come from the `[next]`, `[list]`, and `[agenda]` tables of the
-    /// config file.
-    pub rules: Rules,
-    /// The current time in seconds after 1970-01-01 00:00 UTC. The pomodoro
-    /// timer measures with it.
-    pub now: i64,
     /// The folder for the state of this device, outside the vault. It holds
     /// the pomodoro timer that runs.
     pub state_dir: PathBuf,
-    /// The length of each pomodoro phase, from the `[pomo]` table of the
-    /// config file.
-    pub lengths: Lengths,
-    /// The command that `cairn pomo wait` runs at the end of a timer, from
-    /// the `[pomo]` table of the config file.
-    pub on_finish: Option<String>,
-    /// True if the full-screen interface reads the mouse, from the `[tui]`
-    /// table of the config file.
-    pub mouse: bool,
-    /// True if the calendar of the full-screen interface shows 干支, from
-    /// the `[calendar]` table of the config file.
-    pub ganzhi: bool,
-    /// The colors and the styles of the full-screen interface, from the
-    /// `[tui]` table of the config file and the environment.
-    pub theme: Theme,
-    /// The command that prints the preview of a note in the full-screen
-    /// interface, from the `[tui]` table of the config file.
-    pub preview_command: Option<String>,
     pub out: &'a mut dyn Write,
+}
+
+impl Ctx<'_> {
+    /// Returns the colors and the styles of the full-screen interface, from
+    /// the config file and the environment.
+    pub fn theme(&self) -> Theme {
+        self.config.theme(self.no_color)
+    }
 }
 
 /// One reading of the system clock, in the local time zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clock {
-    pub today: Date,
-    pub hour: u32,
-    pub minute: u32,
-    /// The time in seconds after 1970-01-01 00:00 UTC.
+    /// The date and the time of day.
+    pub local: LocalTime,
+    /// The time in seconds after 1970-01-01 00:00 UTC. The pomodoro timer
+    /// measures with it.
     pub now: i64,
 }
 
@@ -86,23 +73,13 @@ impl Clock {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         Some(Clock {
-            today,
-            hour: local.hour() as u32,
-            minute: local.minute() as u32,
+            local: LocalTime::new(today, local.hour() as u32, local.minute() as u32)?,
             now: i64::try_from(seconds).unwrap_or(i64::MAX),
         })
     }
-}
 
-impl Ctx<'_> {
-    /// Sets the date and the time of the context from a reading of the
-    /// clock. One command reads the clock once. The full-screen interface
-    /// stays open, so it reads the clock again and again.
-    pub fn set_clock(&mut self, clock: Clock) {
-        self.today = clock.today;
-        self.hour = clock.hour;
-        self.minute = clock.minute;
-        self.now = clock.now;
+    pub fn today(&self) -> Date {
+        self.local.date()
     }
 }
 
@@ -150,6 +127,27 @@ pub fn command_line(name: &str, command: &str) -> CliResult<(String, Vec<String>
     }
 }
 
+/// Runs a command from a setting or from an environment variable, with
+/// `extra` after its own arguments, and waits for it to exit. `name` names
+/// the setting in the error messages, as in [`command_line`]. Returns an
+/// error if the program fails.
+pub fn run_command<S: AsRef<OsStr>>(
+    name: &str,
+    command: &str,
+    extra: impl IntoIterator<Item = S>,
+) -> CliResult<()> {
+    let (program, arguments) = command_line(name, command)?;
+    // `Command` in this module is the command of the `cairn` command line.
+    let status = std::process::Command::new(&program)
+        .args(arguments)
+        .args(extra)
+        .status()?;
+    if !status.success() {
+        return fail(format!("{name}: {program} exited with {status}"));
+    }
+    Ok(())
+}
+
 /// The text of the skill, from `skills/cairn/SKILL.md`. The build copies the
 /// file into the command, so `cairn skill` always prints the skill for this
 /// version of the commands.
@@ -163,8 +161,9 @@ pub fn print_skill(out: &mut dyn Write) -> CliResult<()> {
 
 pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
     match command {
-        Command::Init { .. } => fail("`cairn init` does not run inside a vault context"),
-        Command::Skill => print_skill(ctx.out),
+        Command::Init { .. } | Command::Skill => {
+            unreachable!("main runs the commands that need no vault")
+        }
         Command::Task(command) => crate::task::run(command, ctx),
         Command::Note(command) => crate::note::run(command, ctx),
         Command::Pomo(command) => crate::pomo::run(command, ctx),
@@ -200,8 +199,7 @@ pub fn parse_date(text: &str) -> CliResult<Date> {
 
 /// Returns the reference of a task in the form `LIST:LINE`, such as
 /// `todo:3`. [`TaskRef`] has the form.
-pub fn task_ref(kind: &ListKind, index: usize) -> String {
-    let list = *kind;
+pub fn task_ref(list: ListKind, index: usize) -> String {
     TaskRef { list, index }.to_string()
 }
 
@@ -210,7 +208,13 @@ pub fn task_ref(kind: &ListKind, index: usize) -> String {
 /// only if the line did not change. The full-screen interface shows
 /// [`task_ref`] instead, because it keeps its own rows current.
 pub fn listed_ref(entry: &Entry<'_>) -> String {
-    CheckedRef::of(*entry.list, entry.index, entry.task).to_string()
+    CheckedRef::of(entry.list, entry.index, entry.task).to_string()
+}
+
+/// Returns the line of a task as a command prints it: its reference, as
+/// [`listed_ref`] gives it, and its text.
+pub fn entry_line(entry: &Entry<'_>) -> String {
+    format!("{}  {}", listed_ref(entry), entry.task)
 }
 
 /// Prints one task on each line, with its reference in an aligned column.
@@ -290,25 +294,18 @@ pub mod testing {
         let cli =
             Cli::try_parse_from(argv).map_err(|error| CliError::Message(error.to_string()))?;
         let mut out = Vec::new();
-        let config = crate::config::Config::default();
         let mut ctx = Ctx {
             storage: DirStorage::new(dir),
-            today: Date::new(2026, 11, 27).unwrap(),
-            hour: 10,
-            minute: 30,
+            clock: Clock {
+                local: LocalTime::new(Date::new(2026, 11, 27).unwrap(), 10, 30).unwrap(),
+                now,
+            },
             editor: None,
-            line_arg: config.line_arg(),
+            config: Config::default(),
             config_path: None,
+            settings: Settings::default(),
             no_color: false,
-            rules: Rules::standard(),
-            now,
             state_dir: dir.join(STATE_DIR),
-            lengths: Lengths::default(),
-            on_finish: None,
-            mouse: false,
-            ganzhi: false,
-            theme: Theme::default(),
-            preview_command: None,
             out: &mut out,
         };
         run(cli.command, &mut ctx)?;
@@ -393,8 +390,9 @@ mod tests {
 
     #[test]
     fn prints_the_skill() {
-        let vault = tempfile::tempdir().unwrap();
-        let output = testing::cairn(vault.path(), &["skill"]).unwrap();
+        let mut out = Vec::new();
+        print_skill(&mut out).unwrap();
+        let output = String::from_utf8(out).unwrap();
         assert!(output.starts_with("---\nname: cairn\n"), "{output}");
         assert!(output.contains("cairn task add"), "{output}");
         assert!(output.contains("cairn note add"), "{output}");

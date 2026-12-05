@@ -193,7 +193,6 @@ impl Storage for MemoryStorage {
 pub use dir::DirStorage;
 
 mod dir {
-    use std::fmt;
     use std::fs;
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
@@ -204,28 +203,6 @@ mod dir {
     /// The start and the end of the name of a temporary file.
     const TEMP_PREFIX: &str = ".cairn-";
     const TEMP_SUFFIX: &str = ".tmp";
-
-    /// The operation that failed, for an error message.
-    #[derive(Debug, Clone, Copy)]
-    enum Action {
-        List,
-        Read,
-        Create,
-        Write,
-        Remove,
-    }
-
-    impl fmt::Display for Action {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str(match self {
-                Action::List => "list",
-                Action::Read => "read",
-                Action::Create => "create",
-                Action::Write => "write",
-                Action::Remove => "remove",
-            })
-        }
-    }
 
     /// Storage that keeps the files of a vault in a directory on disk.
     #[derive(Debug, Clone)]
@@ -266,11 +243,11 @@ mod dir {
             let read = match fs::read_dir(&full) {
                 Ok(read) => read,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(error) => return Err(failed(Action::List, &full, &error)),
+                Err(error) => return Err(failed("list", &full, &error)),
             };
             let mut entries = Vec::new();
             for entry in read {
-                let entry = entry.map_err(|error| failed(Action::List, &full, &error))?;
+                let entry = entry.map_err(|error| failed("list", &full, &error))?;
                 // Follow symlinks, so that a symlink to a notes folder works.
                 let is_dir = match fs::metadata(entry.path()) {
                     Ok(metadata) => metadata.is_dir(),
@@ -292,7 +269,7 @@ mod dir {
             match fs::read_to_string(&full) {
                 Ok(text) => Ok(Some(text)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(failed(Action::Read, &full, &error)),
+                Err(error) => Err(failed("read", &full, &error)),
             }
         }
 
@@ -301,7 +278,7 @@ mod dir {
             match fs::metadata(&full) {
                 Ok(metadata) => Ok(metadata.is_file()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-                Err(error) => Err(failed(Action::Read, &full, &error)),
+                Err(error) => Err(failed("read", &full, &error)),
             }
         }
 
@@ -313,7 +290,7 @@ mod dir {
             // other name, so its path stays as it is.
             let full = fs::canonicalize(&full).unwrap_or(full);
             let parent = full.parent().unwrap_or(&self.root).to_path_buf();
-            fs::create_dir_all(&parent).map_err(|error| failed(Action::Create, &parent, &error))?;
+            fs::create_dir_all(&parent).map_err(|error| failed("create", &parent, &error))?;
             // Write a temporary file in the same directory, then rename it
             // to the final name. After a crash, or during a sync, no reader
             // sees a partial file.
@@ -321,21 +298,21 @@ mod dir {
                 .prefix(TEMP_PREFIX)
                 .suffix(TEMP_SUFFIX)
                 .tempfile_in(&parent)
-                .map_err(|error| failed(Action::Write, &full, &error))?;
+                .map_err(|error| failed("write", &full, &error))?;
             temp.write_all(contents.as_bytes())
-                .map_err(|error| failed(Action::Write, &full, &error))?;
+                .map_err(|error| failed("write", &full, &error))?;
             temp.as_file()
                 .sync_all()
-                .map_err(|error| failed(Action::Write, &full, &error))?;
+                .map_err(|error| failed("write", &full, &error))?;
             // A temporary file is readable only by its owner. Copy the
             // permissions of the existing file, so that the people who
             // could read the file before can still read it.
             if let Ok(metadata) = fs::metadata(&full) {
                 fs::set_permissions(temp.path(), metadata.permissions())
-                    .map_err(|error| failed(Action::Write, &full, &error))?;
+                    .map_err(|error| failed("write", &full, &error))?;
             }
             temp.persist(&full)
-                .map_err(|error| failed(Action::Write, &full, &error.error))?;
+                .map_err(|error| failed("write", &full, &error.error))?;
             Ok(())
         }
 
@@ -344,12 +321,14 @@ mod dir {
             match fs::remove_file(&full) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(failed(Action::Remove, &full, &error)),
+                Err(error) => Err(failed("remove", &full, &error)),
             }
         }
     }
 
-    fn failed(action: Action, path: &Path, error: &io::Error) -> Error {
+    /// Returns the error for a file operation. `action` is the verb of the
+    /// operation, for the message.
+    fn failed(action: &str, path: &Path, error: &io::Error) -> Error {
         Error::Storage(format!("cannot {action} {}: {error}", path.display()))
     }
 

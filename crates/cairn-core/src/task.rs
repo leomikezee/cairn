@@ -10,6 +10,7 @@
 //! tags from the body on each call.
 
 use std::fmt;
+use std::ops::Range;
 
 use crate::date::{Date, DATE_LEN};
 use crate::error::{Error, Result};
@@ -29,6 +30,11 @@ pub const CONTEXT_PREFIX: char = '@';
 pub const TAG_SEPARATOR: char = ':';
 /// A value that starts with this text belongs to a URL, not to a tag.
 const URL_VALUE_PREFIX: &str = "//";
+/// The characters other than letters and digits that a tag key can have
+/// after its first letter.
+const TAG_KEY_PUNCTUATION: [char; 2] = ['_', '-'];
+/// The space after each part at the start of a line.
+const HEAD_SPACE: char = ' ';
 
 /// The keys of the tags that have a meaning in the format. They are fixed,
 /// so every device reads a vault the same way. They are the usual names in
@@ -249,10 +255,10 @@ impl Task {
 
     /// Returns the value of the first tag that has this key.
     pub fn tag(&self, key: &str) -> Option<&str> {
-        self.tags()
-            .into_iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, value)| value)
+        self.words().find_map(|word| match word {
+            Word::Tag(k, value) if k == key => Some(value),
+            _ => None,
+        })
     }
 
     /// Sets a tag, or replaces its value. If `value` is `None`, removes the
@@ -262,10 +268,7 @@ impl Task {
             return Err(Error::BadTagKey(key.to_string()));
         }
         if let Some(value) = value {
-            if value.is_empty()
-                || value.starts_with(URL_VALUE_PREFIX)
-                || value.contains(char::is_whitespace)
-            {
+            if !is_tag_value(value) || value.contains(char::is_whitespace) {
                 return Err(Error::BadTagValue(value.to_string()));
             }
         }
@@ -317,20 +320,18 @@ impl Task {
     /// - A tag with any other value hides the task always.
     /// - A task without the tag is not hidden.
     pub fn hidden_by_tag(&self, key: &str, today: Date) -> bool {
-        match self.tag(key) {
-            Some(value) => Date::parse(value).is_none_or(|date| date > today),
-            None => false,
-        }
+        self.tag(key)
+            .is_some_and(|value| Date::parse(value).is_none_or(|date| date > today))
     }
 
     /// Returns true if the task has the word `+name`.
     pub fn has_project(&self, name: &str) -> bool {
-        self.projects().contains(&name)
+        self.words().any(|word| word == Word::Project(name))
     }
 
     /// Returns true if the task has the word `@name`.
     pub fn has_context(&self, name: &str) -> bool {
-        self.contexts().contains(&name)
+        self.words().any(|word| word == Word::Context(name))
     }
 
     /// Returns true if the body has this exact word, such as `+kitchen` or
@@ -355,19 +356,7 @@ impl Task {
     /// Removes every copy of a word. Does not change the rest of the body.
     /// Returns true if the task had the word.
     pub fn remove_word(&mut self, word: &str) -> bool {
-        let mut removed = false;
-        // Each removal changes the byte ranges, so find the next word again.
-        loop {
-            let found = word_spans(&self.body)
-                .into_iter()
-                .find(|&(start, end)| &self.body[start..end] == word);
-            let Some((start, end)) = found else {
-                break;
-            };
-            self.remove_span(start, end);
-            removed = true;
-        }
-        removed
+        self.remove_words(|w| w == word)
     }
 
     /// Returns true if the body contains `needle`. Case does not matter.
@@ -411,35 +400,36 @@ impl Task {
     /// `None`, removes every tag with this key, as [`Task::remove_word`]
     /// removes every copy of a word.
     fn write_tag(&mut self, key: &str, value: Option<&str>) {
-        let find = |body: &str| {
-            word_spans(body)
-                .into_iter()
-                .find(|&(start, end)| match split_tag(&body[start..end]) {
-                    Some((k, _)) => k == key,
-                    None => false,
-                })
-        };
+        let has_key = |word: &str| split_tag(word).is_some_and(|(k, _)| k == key);
         match value {
             Some(value) => {
                 let word = format!("{key}{TAG_SEPARATOR}{value}");
-                match find(&self.body) {
-                    Some((start, end)) => self.body.replace_range(start..end, &word),
+                match find_word(&self.body, has_key) {
+                    Some(span) => self.body.replace_range(span, &word),
                     None => self.append_word(&word),
                 }
             }
             None => {
-                // Each removal changes the byte ranges, so find the next tag
-                // again.
-                while let Some((start, end)) = find(&self.body) {
-                    self.remove_span(start, end);
-                }
+                self.remove_words(has_key);
             }
         }
     }
 
+    /// Removes every word for which `matches` is true. Returns true if it
+    /// removed a word.
+    fn remove_words(&mut self, matches: impl Fn(&str) -> bool) -> bool {
+        let mut removed = false;
+        // Each removal changes the byte ranges, so find the next word again.
+        while let Some(span) = find_word(&self.body, &matches) {
+            self.remove_span(span);
+            removed = true;
+        }
+        removed
+    }
+
     /// Removes the word at a byte range of the body. Removes one adjacent
     /// whitespace character with the word, so that no double space remains.
-    fn remove_span(&mut self, start: usize, end: usize) {
+    fn remove_span(&mut self, Range { start, end }: Range<usize>) {
         let before = self.body[..start].char_indices().next_back();
         let range = match before {
             Some((index, _)) => index..end,
@@ -468,13 +458,13 @@ impl fmt::Display for Task {
         if self.completed {
             f.write_str(COMPLETION_MARKER)?;
             if let Some(date) = self.completion_date {
-                write!(f, "{date} ")?;
+                write!(f, "{date}{HEAD_SPACE}")?;
             }
         } else if let Some(letter) = self.priority {
             write!(f, "{}{HEAD_SPACE}", priority_text(letter))?;
         }
         if let Some(date) = self.creation_date {
-            write!(f, "{date} ")?;
+            write!(f, "{date}{HEAD_SPACE}")?;
         }
         f.write_str(&self.body)
     }
@@ -508,7 +498,13 @@ fn is_tag_key(key: &str) -> bool {
         Some(first) if first.is_alphabetic() => {}
         _ => return false,
     }
-    chars.all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    chars.all(|c| c.is_alphanumeric() || TAG_KEY_PUNCTUATION.contains(&c))
+}
+
+/// Returns true if `value` can be the value of a tag: it is not empty and
+/// does not start like the rest of a URL.
+fn is_tag_value(value: &str) -> bool {
+    !value.is_empty() && !value.starts_with(URL_VALUE_PREFIX)
 }
 
 /// One word of the body of a task, with its meaning in the format. Every
@@ -605,7 +601,8 @@ impl Task {
         if let Some(date) = self.creation_date {
             head(date.to_string(), PartKind::Date);
         }
-        for (text, is_space) in runs(&self.body) {
+        for (span, is_space) in runs(&self.body) {
+            let text = &self.body[span];
             let kind = if is_space {
                 PartKind::Space
             } else {
@@ -628,31 +625,19 @@ pub fn word_kind(word: &str) -> PartKind {
         Word::Project(_) => PartKind::Project,
         Word::Context(_) => PartKind::Context,
         Word::Plain(_) => PartKind::Text,
-        Word::Tag(key, value) => {
-            let due = if key == DUE_KEY {
-                Date::parse(value)
-            } else {
-                None
-            };
-            match due {
-                Some(date) => PartKind::Due(date),
-                None => PartKind::Tag,
-            }
-        }
+        Word::Tag(DUE_KEY, value) => Date::parse(value).map_or(PartKind::Tag, PartKind::Due),
+        Word::Tag(..) => PartKind::Tag,
     }
 }
-
-/// The space after each part at the start of a line.
-const HEAD_SPACE: char = ' ';
 
 /// Returns the text of a priority, such as `(A)`.
 fn priority_text(letter: char) -> String {
     format!("{PRIORITY_OPEN}{letter}{PRIORITY_CLOSE}")
 }
 
-/// Returns the runs of a text: each run is whitespace or a word, with true
-/// for whitespace.
-fn runs(text: &str) -> Vec<(&str, bool)> {
+/// Returns the byte range of each run of a text: each run is whitespace or
+/// a word, with true for whitespace.
+fn runs(text: &str) -> Vec<(Range<usize>, bool)> {
     let mut runs = Vec::new();
     let mut start = 0;
     let mut space = None;
@@ -660,7 +645,7 @@ fn runs(text: &str) -> Vec<(&str, bool)> {
         let is_space = c.is_whitespace();
         match space {
             Some(previous) if previous != is_space => {
-                runs.push((&text[start..index], previous));
+                runs.push((start..index, previous));
                 start = index;
             }
             _ => {}
@@ -668,9 +653,18 @@ fn runs(text: &str) -> Vec<(&str, bool)> {
         space = Some(is_space);
     }
     if let Some(is_space) = space {
-        runs.push((&text[start..], is_space));
+        runs.push((start..text.len(), is_space));
     }
     runs
+}
+
+/// Returns the byte range of the first word in a body for which `matches`
+/// is true. Whitespace separates the words.
+fn find_word(body: &str, matches: impl Fn(&str) -> bool) -> Option<Range<usize>> {
+    runs(body)
+        .into_iter()
+        .find(|(span, is_space)| !is_space && matches(&body[span.clone()]))
+        .map(|(span, _)| span)
 }
 
 /// Splits a `key:value` word into the key and the value. Returns `None` for
@@ -681,30 +675,7 @@ fn runs(text: &str) -> Vec<(&str, bool)> {
 /// read as tags.
 pub fn split_tag(word: &str) -> Option<(&str, &str)> {
     let (key, value) = word.split_once(TAG_SEPARATOR)?;
-    if !is_tag_key(key) || value.is_empty() || value.starts_with(URL_VALUE_PREFIX) {
-        return None;
-    }
-    Some((key, value))
-}
-
-/// Returns the byte range of each word in a body. Whitespace separates the
-/// words.
-fn word_spans(body: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut start = None;
-    for (index, c) in body.char_indices() {
-        if c.is_whitespace() {
-            if let Some(s) = start.take() {
-                spans.push((s, index));
-            }
-        } else if start.is_none() {
-            start = Some(index);
-        }
-    }
-    if let Some(s) = start {
-        spans.push((s, body.len()));
-    }
-    spans
+    (is_tag_key(key) && is_tag_value(value)).then_some((key, value))
 }
 
 #[cfg(test)]
@@ -887,26 +858,25 @@ mod tests {
         task.set_due(None);
         assert_eq!(task.to_string(), "Pay rent  @home");
 
-        let mut first = Task::parse("due:2026-12-01 Pay rent");
-        first.set_due(None);
-        assert_eq!(first.to_string(), "Pay rent");
-
-        let mut middle = Task::parse("Pay due:2026-12-01 rent");
-        middle.set_due(None);
-        assert_eq!(middle.to_string(), "Pay rent");
-
-        let mut only = Task::parse("due:2026-12-01");
-        only.set_due(None);
-        assert_eq!(only.to_string(), "");
-
         let mut empty = Task::parse("");
         empty.set_due(Some(d("2026-12-01")));
         assert_eq!(empty.to_string(), "due:2026-12-01");
 
-        // Removing a tag removes every copy of it.
-        let mut twice = Task::parse("Pay due:2026-12-01 rent due:2026-12-02 @home");
-        twice.set_due(None);
-        assert_eq!(twice.to_string(), "Pay rent @home");
+        let removals = [
+            ("due:2026-12-01 Pay rent", "Pay rent"),
+            ("Pay due:2026-12-01 rent", "Pay rent"),
+            ("due:2026-12-01", ""),
+            // Removing a tag removes every copy of it.
+            (
+                "Pay due:2026-12-01 rent due:2026-12-02 @home",
+                "Pay rent @home",
+            ),
+        ];
+        for (line, expected) in removals {
+            let mut task = Task::parse(line);
+            task.set_due(None);
+            assert_eq!(task.to_string(), expected, "{line:?}");
+        }
     }
 
     #[test]

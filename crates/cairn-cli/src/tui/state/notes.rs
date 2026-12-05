@@ -1,7 +1,9 @@
 //! The Notes tab: the folders, the preview of a note, and the things that
 //! belong to a note.
 
+use cairn_core::date::LocalTime;
 use cairn_core::note::{edit_template, list_templates, NOTES_DIR, TEMPLATES_DIR};
+use cairn_core::storage::SEPARATOR;
 use cairn_core::{Link, NewNote};
 
 use super::*;
@@ -18,7 +20,7 @@ impl App {
     /// note if the day has none. The day is the day of a dated view of the
     /// Agenda tab. In the schedule and in the other tabs, the day is today.
     pub fn journal_note<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<String> {
-        let dated = matches!(self.agenda_view(), Some(view) if view != AgendaView::Schedule);
+        let dated = self.agenda_view().is_some_and(AgendaView::is_dated);
         let day = if dated { self.day } else { self.today };
         Ok(self.notes.journal(storage, day)?.path)
     }
@@ -93,10 +95,9 @@ impl App {
         storage: &mut S,
         title: &str,
         template: Option<&str>,
-        hour: u32,
-        minute: u32,
+        at: LocalTime,
     ) -> CliResult<String> {
-        let id = self.notes.free_id(self.today, hour, minute)?;
+        let id = self.notes.free_id(at)?;
         let folder = self.target_note_folder();
         let new = NewNote {
             title,
@@ -107,7 +108,7 @@ impl App {
         let note = match template {
             Some(name) => self
                 .notes
-                .create_from_template(storage, &id, &new, name, self.today, hour, minute)?,
+                .create_from_template(storage, &id, &new, name, at)?,
             None => self.notes.create(storage, &id, &new)?,
         };
         self.message = format!("created {}", note.path);
@@ -322,7 +323,7 @@ impl App {
             rows.push(title(format!("Links to ({})", related.links.len())));
             rows.extend(related.links.iter().map(|link| match link {
                 Link::To(target) => note_line(target),
-                Link::Broken(text) => heading(format!("{DETAIL_INDENT}{text} (no such note)")),
+                Link::Broken(text) => indented(heading(format!("{text} (no such note)"))),
             }));
         }
         if !related.backlinks.is_empty() {
