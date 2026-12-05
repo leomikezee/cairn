@@ -370,37 +370,37 @@ impl Preset {
 /// each purpose that the person changes. A color that the table sets wins
 /// over the color of the preset. Without a preset, the colors are the 16
 /// colors of the terminal. The name of a field is the name of its setting,
-/// and `color_setting` reads and writes each value.
+/// and the serde feature of ratatui reads and writes each color.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<Preset>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority_a: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority_b: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority_c: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub overdue: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub due_today: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub border: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timer_work: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timer_break: Option<Color>,
-    #[serde(with = "color_setting", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub weekday: Option<Color>,
 }
 
@@ -424,39 +424,6 @@ impl ThemeSettings {
             timer_break: self.timer_break.unwrap_or(base.timer_break),
             weekday: self.weekday.unwrap_or(base.weekday),
         }
-    }
-}
-
-/// Reads and writes a color as the text of a setting in the config file.
-/// The settings leave out a color that the table does not set, so
-/// `serialize` gets only a color that is there.
-mod color_setting {
-    use ratatui::style::Color;
-    use serde::de::Error;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    use super::{color_name, parse_color};
-
-    pub fn serialize<S: Serializer>(
-        color: &Option<Color>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match color {
-            Some(color) => serializer.serialize_str(&color_name(*color)),
-            None => serializer.serialize_none(),
-        }
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Color>, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        parse_color(&text).map(Some).ok_or_else(|| {
-            D::Error::custom(format!(
-                "{text:?} is not a color. Use a name such as red or lightblue, a number from \
-                 0 to 255, or #rrggbb."
-            ))
-        })
     }
 }
 
@@ -505,18 +472,6 @@ impl Default for Palette {
     fn default() -> Palette {
         TERMINAL
     }
-}
-
-/// Reads a color from the text of a setting. The text is the name of one
-/// of the 16 colors of the terminal, such as `red` or `lightblue`, a
-/// number from 0 to 255 of the 256 colors, or a color as `#rrggbb`.
-fn parse_color(text: &str) -> Option<Color> {
-    text.trim().parse().ok()
-}
-
-/// Returns the text of a color for the config file.
-fn color_name(color: Color) -> String {
-    color.to_string().to_lowercase()
 }
 
 /// The character between two words of a line.
@@ -1093,17 +1048,26 @@ mod tests {
     }
 
     #[test]
-    fn reads_and_writes_the_text_of_a_color() {
-        assert_eq!(parse_color("red"), Some(Color::Red));
-        assert_eq!(parse_color(" LightBlue "), Some(Color::LightBlue));
-        assert_eq!(parse_color("#ff0080"), Some(Color::Rgb(255, 0, 128)));
-        assert_eq!(parse_color("208"), Some(Color::Indexed(208)));
-        assert_eq!(parse_color("no such color"), None);
+    fn reads_each_form_of_a_color_and_reads_back_a_written_color() {
+        let read = |text: &str| toml::from_str::<ThemeSettings>(&format!("note = {text:?}"));
+        assert_eq!(read("red").unwrap().note, Some(Color::Red));
+        assert_eq!(read("lightblue").unwrap().note, Some(Color::LightBlue));
+        assert_eq!(read("#ff0080").unwrap().note, Some(Color::Rgb(255, 0, 128)));
+        assert_eq!(read("208").unwrap().note, Some(Color::Indexed(208)));
+        assert!(read("no such color").is_err());
         // The text of each default color reads back as the same color.
         for (name, color) in Palette::default().colors() {
-            assert_eq!(parse_color(&color_name(color)), Some(color), "{name}");
+            let settings = ThemeSettings {
+                note: Some(color),
+                ..ThemeSettings::default()
+            };
+            let text = toml::to_string(&settings).unwrap();
+            assert_eq!(
+                toml::from_str::<ThemeSettings>(&text).unwrap(),
+                settings,
+                "{name}"
+            );
         }
-        assert_eq!(color_name(Color::Cyan), "cyan");
     }
 
     #[test]

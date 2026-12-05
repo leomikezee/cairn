@@ -491,20 +491,20 @@ mod tests {
         assert_eq!(custom, Theme::new(true, palette));
 
         // A value that is not a color is an error of the config file. The
-        // error has the value and says what a color is.
+        // error shows the line with the value.
         let error = Config::parse("[tui.theme]\nnote = \"bluish\"\n").unwrap_err();
         let message = error.to_string();
-        assert!(message.contains("\"bluish\" is not a color"), "{message}");
+        assert!(message.contains("note = \"bluish\""), "{message}");
         // A setting that is not a color of the theme is an error too.
         assert!(Config::parse("[tui.theme]\nnotes = \"blue\"\n").is_err());
 
-        // The written file has each color that the table sets, as the text
-        // that a person types. The other colors come from the preset.
-        let text = Config::parse("[tui.theme]\nproject = \"LightGreen\"\n")
+        // The written file has each color that the table sets. The other
+        // colors come from the preset.
+        let text = Config::parse("[tui.theme]\nproject = \"lightgreen\"\n")
             .unwrap()
             .to_text()
             .unwrap();
-        assert!(text.contains("project = \"lightgreen\""), "{text}");
+        assert!(text.contains("project = \"LightGreen\""), "{text}");
         assert!(!text.contains("weekday"), "{text}");
     }
 

@@ -24,8 +24,9 @@ lru = "0.18"
 # The file watcher of the full-screen interface.
 notify = "9"
 # The full-screen interface. ratatui brings crossterm, which reads the keys
-# and the mouse.
-ratatui = "0.30"
+# and the mouse. The serde feature reads and writes the colors of the theme in
+# the config file.
+ratatui = { version = "0.30", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 # Splits a command from a setting into its words, with the quoting rules of a
 # shell.
