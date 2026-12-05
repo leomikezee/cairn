@@ -70,9 +70,27 @@ impl Filter {
     }
 }
 
+/// Returns true if the text contains every word of the query. Case does
+/// not matter. The note search and the filter of the rows that are not
+/// tasks use this rule.
+pub fn has_every_word(text: &str, query: &str) -> bool {
+    let text = text.to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| text.contains(&word.to_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_has_every_word_of_a_query_in_any_case_and_order() {
+        assert!(has_every_word("Sync design notes", "DESIGN sync"));
+        assert!(has_every_word("Sync design notes", "sign"));
+        assert!(has_every_word("Sync design notes", ""));
+        assert!(!has_every_word("Sync design notes", "sync merge"));
+    }
     use crate::storage::MemoryStorage;
     use crate::vault::Vault;
 

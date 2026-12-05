@@ -14,6 +14,7 @@
 use cairn_core::browse::{self, Item};
 use cairn_core::calendar::Period;
 use cairn_core::pomodoro::{self, read_log, Session};
+use cairn_core::query::has_every_word;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
     Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Section, Show, Storage, Task, Vault,
@@ -1190,10 +1191,7 @@ impl App {
         if row.kind.is_text() {
             return true;
         }
-        let line = row.text.to_lowercase();
-        self.filter
-            .split_whitespace()
-            .all(|word| line.contains(&word.to_lowercase()))
+        has_every_word(&row.text, &self.filter)
     }
 
     /// Returns the lines of the details pane, as text. The tests compare

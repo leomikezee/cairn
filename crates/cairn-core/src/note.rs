@@ -19,6 +19,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 use crate::date::{Date, LocalTime, HOURS_IN_DAY, MINUTES_IN_HOUR};
 use crate::error::{Error, Result};
+use crate::query::has_every_word;
 use crate::storage::{join, walk, Storage, HIDDEN_PREFIX, SEPARATOR};
 use crate::task::Task;
 use crate::vault::{Entry, ListKind, Vault};
@@ -1026,19 +1027,14 @@ impl NoteIndex {
     /// or in the text. Case does not matter. An empty query matches no
     /// note.
     pub fn search(&self, query: &str) -> Vec<&Note> {
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        if words.is_empty() {
+        if query.trim().is_empty() {
             return Vec::new();
         }
+        // A word has no whitespace, so no word matches across the line
+        // break between the title and the text.
         self.notes
             .iter()
-            .filter(|note| {
-                let title = note.title.to_lowercase();
-                let text = note.text.to_lowercase();
-                words
-                    .iter()
-                    .all(|word| title.contains(word.as_str()) || text.contains(word.as_str()))
-            })
+            .filter(|note| has_every_word(&format!("{}\n{}", note.title, note.text), query))
             .collect()
     }
 }
