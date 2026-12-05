@@ -33,8 +33,6 @@ const SUSPEND_CHORD: char = 'z';
 const SUSPEND_CHORD_LABEL: &str = "Ctrl+Z";
 /// The letter that opens the journal note of a day with Ctrl.
 const JOURNAL_CHORD: char = 'n';
-/// The character that opens the config file with Ctrl.
-const CONFIG_CHORD: char = ',';
 
 /// What a key does. The event loop of the interface applies an action to
 /// the state.
@@ -78,6 +76,9 @@ pub enum Action {
     /// Opens the config file in the editor, and reads it again when the
     /// editor exits.
     EditConfig,
+    /// Opens the settings file of the vault in the editor, and reads it
+    /// and the vault again when the editor exits.
+    EditSettings,
     Complete,
     Reopen,
     AskDelete,
@@ -713,8 +714,13 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('r', Reload)], |s| {
             When::Help("reload").when(s.normal())
         }),
-        bind(vec![ctrl(CONFIG_CHORD, EditConfig)], |s| {
+        // A plain key, not Ctrl+, as in other programs: a terminal may keep
+        // Ctrl+, for its own settings, and many terminals cannot send it.
+        bind(vec![letter(',', EditConfig)], |s| {
             When::Help("config").when(s.normal())
+        }),
+        bind(vec![letter(';', EditSettings)], |s| {
+            When::Help("vault settings").when(s.normal())
         }),
         // Esc goes back one level, and never quits. The word says what it
         // does now. With nothing to go back from, the key still works: it
@@ -1325,10 +1331,13 @@ mod tests {
         assert_eq!(action(&app, 'A'), Some(Action::Archive));
         assert_eq!(action_for_event(&app, ctrl('n')), Some(Action::Journal));
         assert_eq!(action_for_event(&app, ctrl('t')), None);
-        assert_eq!(action_for_event(&app, ctrl(',')), Some(Action::EditConfig));
+        assert_eq!(action(&app, ','), Some(Action::EditConfig));
+        assert_eq!(action_for_event(&app, ctrl(',')), None);
+        assert_eq!(action(&app, ';'), Some(Action::EditSettings));
+        assert_eq!(action(&app, 'S'), None);
 
-        // The help screen lists the five keys for notes, templates, the
-        // journal, and the config file, also outside the Notes tab and the
+        // The help screen lists the six keys for notes, templates, the
+        // journal, the config file, and the vault settings, also outside the Notes tab and the
         // Agenda tab.
         let help_entries = help(&app);
         for (keys_label, action_label) in [
@@ -1336,7 +1345,8 @@ mod tests {
             ("t", "from template"),
             ("T", "new template"),
             ("Ctrl+N", "journal"),
-            ("Ctrl+,", "config"),
+            (",", "config"),
+            (";", "vault settings"),
         ] {
             assert!(
                 help_entries

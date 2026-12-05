@@ -29,6 +29,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use cairn_core::pomodoro::Phase;
+use cairn_core::settings::SETTINGS_FILE;
 use cairn_core::Settings;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
@@ -72,9 +73,13 @@ const WHEEL_ROWS: isize = 3;
 const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
 /// The message when a person asks to edit the config file and no editor is set.
 const NO_EDITOR_CONFIG: &str = "set $VISUAL or $EDITOR to edit the config file";
-/// True if the terminal supports the keyboard enhancement flags of kitty. A
-/// chord such as `Ctrl+,` needs them. The first read checks the terminal,
-/// after raw mode is on.
+/// The message when a person asks to edit the settings file of the vault
+/// and no editor is set.
+const NO_EDITOR_SETTINGS: &str = "set $VISUAL or $EDITOR to edit the vault settings";
+/// True if the terminal supports the keyboard enhancement flags of kitty.
+/// With them the terminal reports Esc apart from the start of an escape
+/// code, and a chord such as Ctrl+I apart from Tab. The first read checks
+/// the terminal, after raw mode is on.
 static ENHANCED_KEYS: OnceLock<bool> = OnceLock::new();
 
 fn enhanced_keys() -> bool {
@@ -306,7 +311,7 @@ fn event_loop(
             let event = event::read()?;
             let click = matches!(event, Event::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Down(_)));
             on_event(event, app, ctx, terminal, list_state.offset())?;
-            // `Ctrl+,` can change `preview_command` in the config file.
+            // `,` can change `preview_command` in the config file.
             previewer.set_command(ctx.config.preview_command());
             if click || app.quit || !event::poll(Duration::ZERO)? {
                 break;
@@ -544,6 +549,28 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
     Ok(())
 }
 
+/// Opens the settings file of the vault in the editor, and reads it and
+/// the vault again when the editor exits. The editor creates the file if
+/// the vault has none. If the file is not valid, keeps the previous
+/// settings and shows the error in the status line. The watcher sees the
+/// change too and reads the settings once more, which does no harm.
+fn edit_settings(
+    app: &mut App,
+    ctx: &mut Ctx<'_>,
+    terminal: &mut DefaultTerminal,
+) -> CliResult<()> {
+    if ctx.editor.is_none() {
+        app.show_error(NO_EDITOR_SETTINGS.to_string());
+        return Ok(());
+    }
+    hand_over(ctx, terminal, |ctx| crate::editor::open(ctx, SETTINGS_FILE))??;
+    match reload_settings(app, ctx) {
+        Ok(()) => app.message = "settings reloaded".to_string(),
+        Err(error) => app.show_error(error.to_string()),
+    }
+    Ok(())
+}
+
 /// Reads the settings file of the vault and the whole vault again. The
 /// watcher calls it when the settings file changes, and the reload key
 /// calls it too. If the settings file is not valid, keeps the previous
@@ -596,6 +623,7 @@ fn apply(
         Action::MoveTemplate(delta) => app.move_template(delta),
         Action::ChooseTemplate => app.choose_template(),
         Action::EditConfig => edit_config(app, ctx, terminal)?,
+        Action::EditSettings => edit_settings(app, ctx, terminal)?,
         Action::Complete => app.complete(&mut ctx.storage)?,
         Action::Reopen => app.reopen(&mut ctx.storage)?,
         Action::AskDelete => app.ask_delete(),

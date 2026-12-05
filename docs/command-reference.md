@@ -507,7 +507,7 @@ an open question. The keys take at most 4 rows.
 
 To save room, some keys work but show only on the help screen (`?`):
 
-- the tab keys (Tab, `1` to `6`), `r` reload, and Ctrl+, config
+- the tab keys (Tab, `1` to `6`), `r` reload, `,` config, and `;` vault settings
 - `o/O` where `h` and `l` already show a pane to go to
 - Enter where it only goes to the next pane
 - Esc where `h` already goes to the folder above
@@ -551,7 +551,8 @@ The review shows the tasks that the next actions hide.
 | `t` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
 | `T` | Asks for a template name and opens the template `notes/templates/NAME.md` in the editor. If the template does not exist, creates it first with a starter Handlebars text, as `cairn note template edit` does. |
 | Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |
-| Ctrl+, | Opens the config file of this device in the editor and reloads its settings when the editor exits. The interface reads the settings file of the vault by itself when it changes. Needs a terminal that reports Ctrl+, to the program, such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2. |
+| `,` | Opens the config file of this device in the editor and reloads its settings when the editor exits. The interface reads the settings file of the vault by itself when it changes. |
+| `;` | Opens `cairn.toml`, the settings file of the vault, in the editor, and reads the settings and the vault again when the editor exits. If the file is not valid, the interface keeps the previous settings and shows the error in the status line. |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
 | `b` | Starts a break |
