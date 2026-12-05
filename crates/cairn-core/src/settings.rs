@@ -30,7 +30,7 @@ pub struct View {
     pub hide_contexts: Option<Vec<String>>,
     /// The keys of the tags that hide a task from the view, with or without
     /// the `:`. A tag with a date as its value hides the task until that
-    /// date. A tag with any other value hides the task always.
+    /// date. A tag with any other value always hides the task.
     pub hide_tags: Option<Vec<String>>,
 }
 
@@ -135,7 +135,7 @@ impl Settings {
     }
 
     /// Returns the settings with the default in every setting that is not
-    /// set. A front end writes this text for a new vault, so the file shows
+    /// set. A front end writes these settings to a new vault, so the file shows
     /// every setting that a person can change. Only the views can have a
     /// setting that is not set, because each view has its own defaults.
     pub fn with_defaults(self) -> Settings {

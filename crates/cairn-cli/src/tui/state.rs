@@ -1062,9 +1062,9 @@ impl App {
         Some(pomodoro::task_text(task))
     }
 
-    /// Returns the text of a task without its markers, such as the
-    /// question before a delete shows. Returns `None` if the list has no
-    /// task at that position.
+    /// Returns the text of a task without its markers, for the question
+    /// before a delete. Returns `None` if the list has no task at that
+    /// position.
     pub fn task_text(&self, kind: ListKind, index: usize) -> Option<String> {
         let task = self.vault.list(kind).file().get(index)?;
         Some(task.body().trim().to_string())

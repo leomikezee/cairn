@@ -30,7 +30,6 @@ notes/projects/kitchen/202611271030-tile-choices.md
   folder. A wikilink finds a note by its id in every folder.
 - The id of a new note has only letters, digits, `-`, and `_`. A note that
   you write yourself can have any id.
-
 - To make the slug, Cairn changes the title to lowercase and keeps the
   letters and the digits. Cairn replaces each run of other characters with
   one hyphen and keeps at most 60 characters.
@@ -116,7 +115,7 @@ A wikilink in a note links to another note.
 | `[[202611271030]]` | The note with that id |
 | `[[202611271030-sync-design]]` | The note with that file name |
 | `[[Sync design]]` | The note with that title |
-| `[[target\|shown text]]` | `target`. The note displays "shown text". |
+| `[[target\|shown text]]` | `target`. The link shows the text "shown text". |
 | `[[target#heading]]` | `target`. The first `#` starts the heading, and Cairn ignores the heading. |
 
 To find the target, Cairn compares the text with these values, in this
@@ -132,21 +131,21 @@ the same title, the first note in the [order of notes](#order-of-notes) is
 the target. A wikilink with no match is a broken link. A broken link is
 valid.
 
-A link compares only the text before the first `#`. A note with a `#` in
-its title, as in "Part #1", can be linked by its id, its file name, or an
-alias without a `#`.
+A link compares only the text before the first `#`. To link to a note with
+a `#` in its title, as in "Part #1", use its id, its file name, or an alias
+without a `#`.
 
 A wikilink in a code span or in a code block is not a link. An embed,
 `![[target]]`, is not a link either.
 
 The text between `[[` and `]]` cannot contain `[` or `]`. Text such as a
-list of lists, `[["a"], ["b"]]`, is therefore not a link. A note with a
-bracket in its title can be linked by its id or its file name.
+list of lists, `[["a"], ["b"]]`, is therefore not a link. To link to a
+note with a bracket in its title, use its id or its file name.
 
 A task refers to a note with the tag `note:<id>`.
 [Todo file format](todo-format.md) lists the tags. Cairn finds the note of
 the tag as it finds the target of a wikilink, so the value can also be the
-file name, the title, or an alias, if it has no whitespace.
+file name, the title, or an alias, if the value has no whitespace.
 
 ## Backlinks
 
@@ -161,9 +160,9 @@ below `notes/templates/` without `.md`, for example `meeting` for
 `notes/templates/meeting.md` or `work/standup` for
 `notes/templates/work/standup.md`.
 
-Cairn renders a template with
-[Handlebars](https://handlebarsjs.com/) (which also supports Mustache
-syntax) without HTML escaping. These variables are available:
+Cairn renders a template with [Handlebars](https://handlebarsjs.com/),
+without HTML escaping. Handlebars also accepts Mustache syntax. A template
+can use these variables:
 
 | Variable | Value |
 |---|---|
@@ -180,8 +179,9 @@ syntax) without HTML escaping. These variables are available:
   quotes that YAML needs. Use it for a text in front matter, as in
   `title: {{yaml title}}`, so that a title with a quote or a backslash
   still gives valid YAML.
-- If the rendered template starts with YAML front matter, Cairn writes the rendered text as the note file. If that front
-  matter is not valid YAML, Cairn writes no note and reports an error.
+- If the rendered template starts with YAML front matter, Cairn writes the
+  rendered text as the note file. If that front matter is not valid YAML,
+  Cairn writes no note and reports an error.
 - Otherwise, Cairn puts the standard front matter (`id`, `title`, and
   optional `type` and `tags`) above the rendered text.
 - When Cairn creates a new template, the file starts with front matter

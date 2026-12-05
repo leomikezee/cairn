@@ -1113,7 +1113,8 @@ fn draw_calendar(
 
     // Two days that are next to each other share one line of their
     // borders, so each box is one column wider and one row higher than the
-    // distance to the next day. The rows inside the border of a day:
+    // distance to the next day. `item_rows` is the number of rows inside
+    // the border of a day.
     let item_rows = usize::from(grid.cell_height.saturating_sub(SHARED_BORDER));
     let mut cells: Vec<(Date, Rect)> = Vec::new();
     for (week_index, week) in (0u16..).zip(&weeks) {
@@ -1325,9 +1326,9 @@ fn detail_title(app: &App) -> &'static str {
 }
 
 /// Returns the lines of keys for the bottom rows, for a screen of a width.
-/// A key and its action stay on one line. The lines stop at a largest
-/// number, so that the keys cannot take the whole screen. The tests read
-/// the bottom rows as text with this function.
+/// A key and its action stay on one line. There are at most `MAX_KEY_ROWS`
+/// lines, so that the keys cannot take the whole screen. The tests read the
+/// bottom rows as text with this function.
 #[cfg(test)]
 pub fn key_lines(app: &App, width: u16) -> Vec<String> {
     key_rows(app, width)

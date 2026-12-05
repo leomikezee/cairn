@@ -67,11 +67,11 @@ The terminal and the phone apps work offline on a local folder.
 
 Cairn does not sync files between devices. External tools such as git,
 Syncthing, iCloud Drive, Dropbox, and Nextcloud already solve file sync,
-conflict handling, and transport encryption. Building a sync engine,
-remote adapters, and merge rules into Cairn would duplicate those tools
-and lock Cairn to their edge cases.
+conflict handling, and transport encryption. A sync engine, remote
+adapters, and merge rules in Cairn would duplicate those tools. Cairn would
+also have to handle the edge cases of each remote.
 
-Instead, Cairn stays friendly to external sync tools:
+Instead, Cairn does four things that help external sync tools:
 
 - **Atomic file writes.** Cairn writes a temporary file in the same folder
   and renames it into place. A sync tool never reads a partial file.
@@ -80,9 +80,9 @@ Instead, Cairn stays friendly to external sync tools:
   reload when another program changes a file.
 - **Minimal diffs.** Lossless parsing and stable line order ensure that an
   edit touches only the line that you changed. Git history stays readable,
-  and external three-way merges hit fewer conflicts.
-- **No hidden database.** Every piece of vault data lives in the plain-text
-  files, and device state lives outside the vault.
+  and external three-way merges have fewer conflicts.
+- **No hidden database.** Every piece of vault data is in the plain-text
+  files, and device state is outside the vault.
 
 When two devices edit the same file at once, your sync tool handles the
 conflict. You resolve git merge conflicts or conflict copies in your
@@ -94,8 +94,8 @@ editor or merge tool.
 `cairn-core` reads and writes files only through the `Storage` trait. Each
 platform supplies two things:
 
-- **Storage.** A directory on a computer or a server, or a folder that you
-  pick on a phone. `cairn-core` has two implementations of the trait:
+- **Storage.** The storage is a directory on a computer or a server, or a
+  folder that you pick on a phone. `cairn-core` has two implementations of the trait:
   `MemoryStorage` for tests, and `DirStorage` for a directory, which the
   desktop and the server use. `DirStorage` is the one place in
   `cairn-core` that calls `std::fs`. A phone app supplies its own
@@ -104,8 +104,8 @@ platform supplies two things:
   needs it.
 
 Because the platform supplies both, you can test every rule without a file
-system and without a clock, and every native platform shares the same core
-code.
+system and without a clock. Every native platform also shares the same
+core code.
 
 ## The vault files hold all the data
 
@@ -115,7 +115,7 @@ vault files. A second copy of the data would become wrong after each of
 those changes.
 
 Two properties of `cairn-core` follow from this decision. The
-[Todo file format](../specs/todo-format.md) specifies both.
+[todo file format](../specs/todo-format.md) specifies both.
 
 - **Lossless parsing.** When Cairn reads a todo file and writes the file
   back, every byte is the same.
@@ -143,8 +143,8 @@ did not edit, for three reasons:
 - **Clean diffs and external merges.** When you sync a vault with git,
   Syncthing, or a cloud drive, every rewritten line looks like a real edit.
   Suppose that Cairn normalized spacing or moved tags on every save. Each
-  save would pollute `git diff` and trigger false merge conflicts with
-  edits from another device.
+  save would then add unedited lines to `git diff` and cause false merge
+  conflicts with edits from another device.
 - **Other tools use the same files.** You can edit a vault by hand and with
   other todo.txt apps. Blank lines, spacing, and line endings that you set
   in another editor stay intact.
@@ -202,9 +202,10 @@ needs no owner process. If you delete the cache, Cairn builds it again.
 Two parts of Cairn do run for a long time. The full-screen terminal
 interface keeps its index in memory and watches the vault for changes.
 `cairn serve` will do the same when phase 4 of the [roadmap](roadmap.md)
-adds the web app. The other commands do not need either of them.
+adds the web app. The other commands do not keep an index in memory and do
+not watch the vault.
 
-## Settings in the vault and settings of one device
+## Settings that belong to the vault
 
 Settings that change what Cairn shows belong to the vault. `cairn.toml` in
 the vault root holds the views, the pomodoro lengths, and the calendar. The
@@ -237,7 +238,7 @@ a status bar without a daemon.
 Cairn appends each work session and each break that ran to its end to
 `pomodoro.txt` in the vault. Breaks are in the log because a break is part
 of the pomodoro cycle, so breaks count as working time. The log syncs with
-the vault, and the timer that runs does not. `cairn-core` contains the
+the vault, and a timer in progress does not. `cairn-core` contains the
 timer logic, and the caller passes the current time.
 
 Without a daemon, nothing runs at the moment that a timer ends. A
@@ -248,9 +249,9 @@ show their own notifications while they are open.
 
 ## Planned features that affect the design now
 
-- **AI features.** Planned features help you process the inbox, reflect,
-  and find missing links between notes. These features will use the same
-  `cairn-core` operations as the commands. The AI proposes a change, and
-  you approve it. Your device sends each AI request.
+- **AI features.** Planned features will help you process the inbox,
+  reflect, and find missing links between notes. These features will use
+  the same `cairn-core` operations as the commands. The AI will propose a
+  change, and you will approve it. Your device will send each AI request.
 - **Reminders.** Each phone will schedule local notifications from the
   `due:` tags. Reminders need no server.

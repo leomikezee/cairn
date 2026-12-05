@@ -14,8 +14,8 @@
 //! The calculations cover the 干支 years 1583 through 3000. Cairn's
 //! [`Date`] is a proleptic Gregorian date, and `tyme4rs` uses the Julian
 //! calendar before 1582-10-15, so the two calendars agree from 1583 on.
-//! The model is less accurate far from the present, so the range stops
-//! where its solar terms still agree with the modern calendar. A date
+//! The `tyme4rs` model is less accurate far from the present, so the range
+//! stops where its solar terms still agree with the modern calendar. A date
 //! outside the range has no 干支 value, and a front end shows the
 //! Gregorian calendar for it.
 //!
@@ -56,12 +56,12 @@ const LUNAR_MONTHS: [&str; 12] = [
 /// One pair of a heavenly stem and an earthly branch: a 干支 name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StemBranch {
-    /// The position in the 60-year cycle, from 0 for 甲子.
+    /// The position in the sexagenary cycle, from 0 for 甲子.
     cycle: u8,
 }
 
 impl StemBranch {
-    /// Builds a name from its position in the 60-year cycle. Returns
+    /// Builds a name from its position in the sexagenary cycle. Returns
     /// `None` for a position of 60 or more.
     pub fn from_cycle(cycle: u8) -> Option<StemBranch> {
         (cycle < CYCLE_LEN).then_some(StemBranch { cycle })
@@ -186,7 +186,8 @@ pub struct GanZhiMonth {
 impl GanZhiMonth {
     /// Returns the month at a position of a 干支 year. `year` is the
     /// Gregorian year of the 立春 that starts the 干支 year, and `index`
-    /// counts from 0 for the month of 立春.
+    /// counts from 0 for the month of 立春. Returns `None` for a year that
+    /// the module does not calculate or an index of 12 or more.
     pub fn at(year: i32, index: u8) -> Option<GanZhiMonth> {
         if !supported(year) || i64::from(index) >= MONTHS_IN_YEAR {
             return None;
@@ -217,7 +218,8 @@ impl GanZhiMonth {
     }
 
     /// Returns the month that is a number of months before or after this
-    /// one. A negative number gives an earlier month.
+    /// one. A negative number gives an earlier month. Returns `None` if that
+    /// month is outside the years that the module calculates.
     pub fn shift(&self, months: i64) -> Option<GanZhiMonth> {
         let total = i64::from(self.year) * MONTHS_IN_YEAR + i64::from(self.index) + months;
         let year = i32::try_from(total.div_euclid(MONTHS_IN_YEAR)).ok()?;
@@ -256,6 +258,7 @@ pub struct GanZhiYear {
 
 impl GanZhiYear {
     /// Returns the 干支 year that starts at the 立春 of a Gregorian year.
+    /// Returns `None` for a year that the module does not calculate.
     pub fn at(year: i32) -> Option<GanZhiYear> {
         if !supported(year) {
             return None;
@@ -284,13 +287,15 @@ impl GanZhiYear {
     }
 
     /// Returns the year that is a number of years before or after this one.
-    /// A negative number gives an earlier year.
+    /// A negative number gives an earlier year. Returns `None` for a year
+    /// that the module does not calculate.
     pub fn shift(&self, years: i64) -> Option<GanZhiYear> {
         let year = i64::from(self.year) + years;
         GanZhiYear::at(i32::try_from(year).ok()?)
     }
 
     /// Returns the position of the month that contains a day, from 0.
+    /// Returns `None` if the day is not in the year.
     pub fn month_index(&self, date: Date) -> Option<usize> {
         self.months.iter().position(|month| month.contains(date))
     }

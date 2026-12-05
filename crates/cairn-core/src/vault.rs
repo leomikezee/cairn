@@ -150,8 +150,8 @@ const FNV_PRIME: u64 = 0x0100_0000_01b3;
 /// the listing is safe.
 ///
 /// The code is FNV-1a, written here and not taken from a crate. The code
-/// must stay the same in every version of Cairn and on every platform,
-/// which the hasher of `std` does not promise, and the hash is four lines.
+/// must stay the same in every version of Cairn and on every platform. The
+/// hasher of `std` does not promise that, and the hash is four lines.
 pub fn line_code(task: &Task) -> String {
     let mut hash = FNV_OFFSET;
     for byte in task.to_string().bytes() {
@@ -310,7 +310,7 @@ pub enum Position {
 }
 
 /// The words that hide a task from one view. No context and no tag hides a
-/// task on its own. The user names them in the settings of a front end.
+/// task on its own. The user names them in the settings file of the vault.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hide {
     /// Context names without the `@`. A task with one of these contexts is
@@ -333,9 +333,9 @@ impl Hide {
     }
 }
 
-/// The user's settings for every view of the tasks. A front end reads them
-/// from its settings and passes them to [`Vault::with_rules`]. The default
-/// value hides nothing.
+/// The user's settings for every view of the tasks. A front end gets them
+/// from [`Settings::rules`](crate::settings::Settings::rules) and passes them
+/// to [`Vault::with_rules`]. The default value hides nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
     /// What [`Vault::next_actions`] hides. Typical values are the contexts
@@ -414,8 +414,7 @@ pub struct Vault {
 
 impl Vault {
     /// Reads the three todo lists. A list with no file is empty. The vault
-    /// starts with empty rules. No context hides a task and no tag defers
-    /// one.
+    /// starts with empty rules, so no context and no tag hides a task.
     pub fn load<S: Storage + ?Sized>(storage: &S) -> Result<Vault> {
         let mut lists = Vec::new();
         for kind in ListKind::ALL {
@@ -484,8 +483,8 @@ impl Vault {
         &self.lists[kind.position()]
     }
 
-    /// Returns the task of a reference. If the reference has the code of
-    /// its line, returns [`Error::LineChanged`] when the line has another
+    /// Returns the [`TaskRef`] of a reference. If the reference has the code
+    /// of its line, returns [`Error::LineChanged`] when the line has another
     /// text now, or no longer exists.
     pub fn check(&self, reference: &CheckedRef) -> Result<TaskRef> {
         if let Some(code) = &reference.code {
@@ -1180,7 +1179,7 @@ mod tests {
         };
 
         // The default defer tag is `t`. The settings of a view do not
-        // change what moves: with no hide tag, `t` still moves, and the
+        // change what moves. With no hide tag, `t` still moves, and the
         // hide tag `start` does not move.
         assert_eq!(
             next_task(Rules::default()),

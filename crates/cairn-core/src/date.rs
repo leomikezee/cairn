@@ -135,7 +135,8 @@ impl Date {
     /// Returns the date `months` months later. A negative number gives an
     /// earlier date. If the day does not exist in the new month, the result
     /// is the last day of that month. For example, January 31 plus one month
-    /// is the last day of February.
+    /// is the last day of February. Returns `None` if the result is outside
+    /// the supported years.
     pub fn add_months(&self, months: i64) -> Option<Date> {
         let span = Span::new().try_months(months).ok()?;
         self.0.checked_add(span).ok().and_then(Date::checked)
@@ -143,7 +144,8 @@ impl Date {
 
     /// Returns the date `count` periods later. A negative number gives an
     /// earlier date. A step of a month or a year keeps the day of the month,
-    /// as [`Date::add_months`] does. Returns `None` if the result is outside
+    /// or uses the last day of a shorter month, as [`Date::add_months`] does.
+    /// Returns `None` if the result is outside
     /// the supported years.
     pub fn add_periods(&self, period: Period, count: i64) -> Option<Date> {
         match period {

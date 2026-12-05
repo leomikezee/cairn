@@ -88,8 +88,8 @@ impl App {
             .to_string()
     }
 
-    /// Creates a note (plain or from a Handlebars template), refreshes the
-    /// view, and returns its vault path.
+    /// Creates a note, plain or from a Handlebars template, builds the rows
+    /// again, and returns the vault path of the note.
     pub(super) fn create_note<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -306,7 +306,8 @@ impl App {
 
     /// Returns the rows of the things that belong to a note: the notes that
     /// it links to, the notes that link to it, its projects, and its tasks.
-    /// A person can select each of them, to go to it or to work on it.
+    /// A person can select each of them, except a broken link, to go to it
+    /// or to work on it.
     ///
     /// - A task belongs to a note if the task is open and refers to the
     ///   note with its note tag.

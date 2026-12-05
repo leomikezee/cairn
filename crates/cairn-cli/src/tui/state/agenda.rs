@@ -246,8 +246,8 @@ impl App {
     ///
     /// 1. One line with the number of tasks that are due.
     /// 2. One line with the number of tasks that were completed on the day.
-    /// 3. One line for each project of the tasks of both lines, in the
-    ///    order of their names.
+    /// 3. One line for each project of the due and the completed tasks, in
+    ///    the order of the project names.
     /// 4. One line for the journal note of the day.
     /// 5. One line with the number of finished pomodoro work sessions.
     pub fn month_items(&self, first: Date, last: Date) -> BTreeMap<Date, Vec<DayItem>> {

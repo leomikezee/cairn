@@ -140,7 +140,8 @@ pub struct Year {
 }
 
 impl Year {
-    /// Returns the Gregorian year of a date.
+    /// Returns the Gregorian year of a date. Returns `None` if a month of the
+    /// year is outside the supported years.
     pub fn gregorian(date: Date) -> Option<Year> {
         let year = date.year();
         let months: Vec<Month> = (1..=MONTHS_IN_YEAR as u32)

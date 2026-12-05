@@ -13,8 +13,8 @@ use crate::note::{Note, NoteIndex};
 use crate::pomodoro::Session;
 use crate::vault::{Entry, Vault};
 
-/// Everything of one day, for a view of one day or of a week. Every front
-/// end shows the same things for a day.
+/// The tasks, the journal note, and the sessions of one day, for a view of
+/// one day or of a week. Every front end shows the same things for a day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Day<'a> {
     pub date: Date,
@@ -29,7 +29,7 @@ pub struct Day<'a> {
     pub sessions: Vec<&'a Session>,
 }
 
-/// Returns everything of the day `date`. `today` decides which tasks the
+/// Returns the [`Day`] of `date`. `today` decides which tasks the
 /// agenda hides, as in [`Vault::agenda`].
 pub fn day<'a>(
     vault: &'a Vault,
@@ -72,7 +72,8 @@ pub fn week<'a>(
         .collect()
 }
 
-/// The things of one day.
+/// The counts of one day, for a front end that marks the days of a month
+/// or a year.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DaySummary<'a> {
     /// The number of open tasks that are due on the day, as the agenda

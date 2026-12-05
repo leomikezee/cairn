@@ -35,7 +35,7 @@ pub const TEMPLATES_SUBDIR: &str = "templates";
 /// cannot join two constants into a third one without a macro crate, so
 /// the test `the_templates_dir_is_below_the_notes_dir` checks the text.
 pub const TEMPLATES_DIR: &str = "notes/templates";
-/// The starter contents written when creating a new template.
+/// The text of a new template.
 const DEFAULT_TEMPLATE: &str = "---\nid: \"{{id}}\"\ntitle: {{yaml title}}\n---\n\n# {{title}}\n";
 /// The name of the Handlebars helper that writes a text as one YAML value,
 /// for front matter: `title: {{yaml title}}`. A title with a quote or a
@@ -217,8 +217,8 @@ impl Note {
 
     /// Returns the day of a journal note, from its file name
     /// `YYYY-MM-DD.md` directly in the journal folder. Returns `None` for a
-    /// note in another folder, also a subfolder of the journal folder, and
-    /// for a journal note with another name.
+    /// note in another folder, including a subfolder of the journal folder,
+    /// and for a journal note with another name.
     pub fn journal_date(&self) -> Option<Date> {
         let in_journal = self
             .path
@@ -460,8 +460,7 @@ struct Prepared<'a> {
     tags: Vec<&'a str>,
 }
 
-/// The template variables passed to Handlebars when creating a note from a
-/// template.
+/// The variables that Handlebars gives a template for a new note.
 #[derive(Serialize)]
 struct TemplateVars<'a> {
     id: &'a str,
@@ -533,7 +532,8 @@ fn build_front_matter(id: &str, title: &str, kind: Option<&str>, tags: &[&str]) 
     Ok(format!("{FENCE}\n{}\n{FENCE}\n\n", yaml.trim_end()))
 }
 
-/// Normalizes the tags of a new note, removing whitespace and leading `#`.
+/// Returns the tags of a new note without whitespace and without a leading
+/// `#`. Drops an empty tag.
 fn normalize_tags<'a>(tags: &'a [&'a str]) -> Vec<&'a str> {
     tags.iter()
         .map(|tag| tag.trim().trim_start_matches(TAG_MARK))
@@ -541,9 +541,9 @@ fn normalize_tags<'a>(tags: &'a [&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// Resolves a template name to its vault path below `notes/templates/`.
-/// Accepts names with or without `.md`. Rejects empty names, hidden paths,
-/// and paths that leave `notes/templates/`.
+/// Returns a template name without `.md`, and its vault path below
+/// `notes/templates/`. Accepts names with or without `.md`. Rejects empty
+/// names, hidden paths, and paths that leave `notes/templates/`.
 fn template_path(name: &str) -> Result<(String, String)> {
     let trimmed = name.trim().trim_matches(SEPARATOR);
     let clean = trimmed.strip_suffix(NOTE_EXTENSION).unwrap_or(trimmed);
@@ -696,7 +696,7 @@ pub struct NoteIndex {
 
 impl NoteIndex {
     /// Reads every `.md` file in the note directories and their
-    /// subdirectories, skipping `notes/templates/`.
+    /// subdirectories. Skips `notes/templates/` and hidden files and folders.
     pub fn load<S: Storage + ?Sized>(storage: &S) -> Result<NoteIndex> {
         let templates_prefix = format!("{TEMPLATES_DIR}{SEPARATOR}");
         let mut notes = Vec::new();
@@ -726,8 +726,9 @@ impl NoteIndex {
 
     /// Returns an id that no note has, for a note with this creation time.
     /// If a note already has the id of this minute, returns the id of the
-    /// next free minute of the same day. Two notes that a person creates in the
-    /// same minute therefore get different ids.
+    /// next free minute of the same day, so two notes that a person creates
+    /// in the same minute get different ids. Returns an error if no minute
+    /// is free until the end of the day.
     pub fn free_id(&self, at: LocalTime) -> Result<String> {
         let date = at.date();
         (at.minute_of_day()..HOURS_IN_DAY * MINUTES_IN_HOUR)
@@ -821,12 +822,12 @@ impl NoteIndex {
         Ok(self.push(&new.path, &text))
     }
 
-    /// Creates a note from a Handlebars / Mustache template in
-    /// `notes/templates/`, writes the file, and adds the note to the index.
+    /// Creates a note from a Handlebars template in `notes/templates/`,
+    /// writes the file, and adds the note to the index.
     ///
-    /// If the rendered template starts with YAML front matter, the rendered
-    /// text is written as the file. Otherwise, Cairn puts the standard front
-    /// matter above the rendered text.
+    /// If the rendered template starts with YAML front matter, Cairn writes
+    /// the rendered text as the file. Otherwise, Cairn puts the standard
+    /// front matter above the rendered text.
     pub fn create_from_template<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -1589,7 +1590,7 @@ mod tests {
             list_templates(&storage).unwrap(),
             vec!["meeting", "work/standup"]
         );
-        // Templates in `notes/templates/` are not indexed as notes.
+        // The note index does not read the templates in `notes/templates/`.
         let index = NoteIndex::load(&storage).unwrap();
         assert_eq!(index.notes().len(), 1);
         assert_eq!(index.notes()[0].path, "notes/a.md");
@@ -1607,7 +1608,7 @@ mod tests {
                 DEFAULT_TEMPLATE.to_string(),
             )
         );
-        // Creating the same template twice fails without overwriting it.
+        // A second create of the same template fails and keeps the file.
         assert_eq!(
             create_template(&mut storage, "work/meeting.md"),
             Err(Error::FileExists(
@@ -1617,7 +1618,8 @@ mod tests {
         assert!(create_template(&mut storage, "../escape").is_err());
         assert!(create_template(&mut storage, ".hidden").is_err());
 
-        // Deleting removes the file, and a second delete reports NoTemplate.
+        // A delete removes the file, and a second delete returns
+        // `NoTemplate`.
         assert_eq!(
             remove_template(&mut storage, "work/meeting").unwrap(),
             "notes/templates/work/meeting.md"
@@ -1682,7 +1684,7 @@ mod tests {
         let mut index = NoteIndex::load(&storage).unwrap();
         let day = d("2026-11-27");
 
-        // Regular notes cannot be created inside `notes/templates/`.
+        // A note cannot go in `notes/templates/`.
         assert!(index
             .create(
                 &mut storage,
@@ -1694,8 +1696,8 @@ mod tests {
             )
             .is_err());
 
-        // Template with front matter keeps its rendered front matter and
-        // does not HTML-escape Markdown characters.
+        // A template with front matter keeps its rendered front matter.
+        // Cairn does not HTML-escape the Markdown characters.
         let meeting = index
             .create_from_template(
                 &mut storage,
@@ -1720,8 +1722,8 @@ mod tests {
             )
         );
 
-        // Template without front matter gets standard Cairn front matter
-        // above the rendered body. Accepts `.md` suffix too.
+        // A template without front matter gets the standard front matter
+        // above the rendered body. A template name can end in `.md`.
         let brief = index
             .create_from_template(
                 &mut storage,
@@ -1747,7 +1749,7 @@ mod tests {
             )
         );
 
-        // Missing or broken templates fail without writing a note.
+        // A missing or a broken template fails, and Cairn writes no note.
         let before = storage.clone();
         for (title, template) in [("Broken", "broken"), ("Escape", "../notes/a")] {
             let result = index.create_from_template(

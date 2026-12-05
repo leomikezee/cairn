@@ -1,8 +1,8 @@
 # Roadmap
 
-Each phase ends with a result that you can use. The self-hosted web app
-(installable as a PWA) is the first graphical app, the iOS app is the
-second, and the Android app is the third.
+Each phase ends with a result that you can use. The self-hosted web app,
+which you can install as a PWA, is the first graphical app. The iOS app is
+the second, and the Android app is the third.
 
 | Phase | Work | Result |
 |---|---|---|
@@ -16,7 +16,7 @@ second, and the Android app is the third.
 
 ## Phase 1: vault format and core library
 
-Phase 1 is complete.
+Phase 1 is complete. It delivered these parts:
 
 - The vault format in `specs/`.
 - `cairn-core`, with these parts:
@@ -55,9 +55,9 @@ has the numbers and the decision.
 ## Phase 3: full-screen terminal interface and pomodoro timer
 
 Phase 3 is complete. The full-screen interface has the tabs of the lists,
-the projects, the notes, the agenda, and the weekly review, and the
-pomodoro timer runs in it and from the command line. It reloads the vault
-when another program changes a file. The
+the projects, the notes, the agenda, and the weekly review. The pomodoro
+timer runs in the interface and from the command line. The interface
+reloads the vault when another program changes a file. The
 [command reference](../docs/command-reference.md#cairn-tui) describes the
 keys, the mouse, the views, and the settings.
 
@@ -67,6 +67,8 @@ pomodoro cycle, the months and the years of the calendar, and the settings
 file of the vault.
 
 ## Phase 4: self-hosted web app and PWA
+
+Phase 4 will deliver these parts:
 
 - `cairn serve`, an HTTP server that reads and writes the local vault
   folder through `cairn-core`, watches the vault for external changes, and
@@ -78,19 +80,23 @@ file of the vault.
 
 ## Phase 5: iOS app
 
+Phase 5 will deliver these parts:
+
 - SwiftUI on UniFFI bindings to `cairn-core`.
 - All the features of the web app, with offline use.
 - The share sheet and a home-screen widget for capture.
-- A local vault folder that you pick through the Files picker, synced by
-  an external tool such as iCloud Drive, Syncthing, or git.
+- A local vault folder that you pick through the Files picker. An external
+  tool such as iCloud Drive, Syncthing, or git syncs the folder.
 
 ## Phase 6: Android app
+
+Phase 6 will deliver these parts:
 
 - Kotlin and Jetpack Compose on UniFFI bindings to `cairn-core`.
 - All the features of the iOS app, with the Android share target, a widget,
   and a quick-settings tile.
-- A local vault folder synced by an external tool such as Syncthing, git,
-  or a cloud drive.
+- A local vault folder. An external tool such as Syncthing, git, or a
+  cloud drive syncs the folder.
 
 ## Phase 7: later features
 

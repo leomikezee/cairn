@@ -23,7 +23,7 @@ use crate::config::ON_FINISH_SETTING;
 /// The name of the state file in the state directory of Cairn.
 const STATE_FILE: &str = "pomo.state";
 /// The start of the line of the state file that names the vault of the
-/// timer. The timer of [`Timer::to_text`] ignores this line.
+/// timer. [`Timer::parse`] ignores this line.
 const VAULT_LINE: &str = "vault=";
 /// The longest sleep of `cairn pomo wait` before it reads the clock and the
 /// timer again.

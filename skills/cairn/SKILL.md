@@ -160,8 +160,8 @@ x 2026-11-28 2026-11-27 Call Bob about the tiles +kitchen @phone pri:A
 | `@name` | The context, such as `@phone` or `@home` |
 | `due:YYYY-MM-DD` | The due date |
 | `t:YYYY-MM-DD` | The defer date. With the default settings, it hides the task from the next actions. See "Hidden tasks". |
-| `rec:2w` | The task repeats 2 weeks after completion. The number is 1 or more, and the units are `d`, `w`, `m`, `y`. `rec:+2w` counts from the previous due date, or from the defer date if there is no due date, and skips ahead to the first date after the completion. The next task keeps the text and the priority, and its defer date moves with the new date. |
-| `pri:A` | The priority that a completed task had. Reopening the task makes it the priority again. |
+| `rec:2w` | The task repeats 2 weeks after completion. The number is 1 or more, and the units are `d`, `w`, `m`, and `y`. `rec:+2w` counts from the previous due date, or from the defer date if there is no due date, and skips ahead to the first date after the completion. The next task keeps the text and the priority, and its defer date moves with the new date. |
+| `pri:A` | The priority that a completed task had. When the task is reopened, it gets this priority again. |
 | `note:<id>` | The task refers to the note with this id. A file name, a title, or an alias without spaces also works, but write the id. |
 
 Every context is the user's own. See "Hidden tasks" for the contexts and
@@ -254,7 +254,7 @@ To edit a note, edit its file. Keep the front matter and the `id`.
 
 ## Pomodoro timer
 
-One timer runs at a time. No process runs while the timer runs, so each
+One timer runs at a time. The timer has no background process, so each
 command returns at once, except `cairn pomo wait`.
 
 | Command | Effect |

@@ -57,9 +57,9 @@ impl App {
         self.submit_at(storage, midnight).map(|_| ())
     }
 
-    /// Closes the input line and does the action with its text, using the
-    /// time `at` for the id of a new note. Returns the vault path of the
-    /// created note when the prompt created one.
+    /// Closes the input line and does the action with its text. A new note
+    /// gets its id from the time `at`. Returns the vault path of the new
+    /// note, if the action created one.
     pub fn submit_at<S: Storage + ?Sized>(
         &mut self,
         storage: &mut S,

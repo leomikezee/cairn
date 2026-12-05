@@ -89,7 +89,7 @@ pub fn next_occurrence(task: &Task, completed_on: Date) -> Option<Task> {
         // This call cannot fail, because the copy is not completed.
         let _ = copy.set_creation_date(Some(completed_on));
     }
-    // A task without dates gets a due date.
+    // A task with a due date, or with no dates, gets the new due date.
     if due.is_some() || defer.is_none() {
         copy.set_due(Some(next));
     }

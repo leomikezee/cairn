@@ -73,7 +73,7 @@ These documents have the details:
 
 The flake has the package, `packages.<system>.default`, an overlay, a
 NixOS module, and a Home Manager module. Add the flake to the inputs of
-your own flake. Replace the URL with the place of your copy of Cairn:
+your own flake. Replace the URL with the location of your copy of Cairn:
 
 ```nix
 inputs.cairn = {
@@ -83,7 +83,8 @@ inputs.cairn = {
 ```
 
 The Home Manager module installs `cairn` for one user and can write its
-config file. The settings are the settings of `config.toml`, which the
+config file. The `settings` option takes the settings of `config.toml`,
+which the
 [command reference](docs/command-reference.md#the-config-file-of-a-device)
 lists. The settings that every device shares are in `cairn.toml` in the
 vault, so they are not part of the module:

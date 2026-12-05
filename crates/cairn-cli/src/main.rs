@@ -1,8 +1,9 @@
 //! The `cairn` command.
 //!
 //! This file reads the arguments, the environment, and the config file,
-//! which `cairn-core` must not read, and the settings file of the vault. [`app`] reads the clock. The modules
-//! [`task`], [`note`], [`pomo`], and [`tui`] run the commands.
+//! which `cairn-core` must not read. It also loads the settings file of
+//! the vault. [`app`] reads the clock. The modules [`task`], [`note`],
+//! [`pomo`], and [`tui`] run the commands.
 
 mod app;
 mod cli;
@@ -47,7 +48,7 @@ fn run(cli: Cli) -> CliResult<()> {
     let mut out = io::stdout().lock();
     match cli.command {
         Command::Init { path } => config::init(path.or(cli.vault), &mut out),
-        // The skill does not depend on a vault, so this arm resolves none.
+        // The skill does not need a vault, so this arm finds no vault folder.
         Command::Skill => app::print_skill(&mut out),
         command => {
             let config_path = config::config_path();

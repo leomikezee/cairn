@@ -104,8 +104,8 @@ has the table of the front ends, with the UI of each one and its access to
 
 - Build the iOS app and the Android app with the UI framework of their own
   platform. Do not use a cross-platform UI framework on phones.
-- Serve the web app (and PWA) from `cairn serve`, calling `cairn-core` on
-  the server.
+- Serve the web app and the PWA from `cairn serve`. `cairn serve` calls
+  `cairn-core` on the server.
 - Put logic that two front ends need in `cairn-core`.
 
 ## Tests

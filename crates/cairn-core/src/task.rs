@@ -36,10 +36,10 @@ const TAG_KEY_PUNCTUATION: [char; 2] = ['_', '-'];
 /// The space after each part at the start of a line.
 const HEAD_SPACE: char = ' ';
 
-/// The keys of the tags that have a meaning in the format. They are fixed,
-/// so every device reads a vault the same way. They are the usual names in
-/// todo.txt tools.
-///
+// The keys of the tags that have a meaning in the format. They are fixed,
+// so every device reads a vault the same way. They are the usual names in
+// todo.txt tools.
+
 /// The tag that holds the due date.
 pub const DUE_KEY: &str = "due";
 /// The tag that holds the interval of a repeating task.
@@ -262,7 +262,8 @@ impl Task {
     }
 
     /// Sets a tag, or replaces its value. If `value` is `None`, removes the
-    /// tag. Does not change the rest of the body.
+    /// tag. Does not change the rest of the body. Returns an error if the key
+    /// or the value is not valid.
     pub fn set_tag(&mut self, key: &str, value: Option<&str>) -> Result<()> {
         if !is_tag_key(key) {
             return Err(Error::BadTagKey(key.to_string()));
@@ -317,7 +318,7 @@ impl Task {
     ///
     /// - A tag with a date as its value hides the task until that date. On
     ///   the date and after it, the tag hides nothing.
-    /// - A tag with any other value hides the task always.
+    /// - A tag with any other value always hides the task.
     /// - A task without the tag is not hidden.
     pub fn hidden_by_tag(&self, key: &str, today: Date) -> bool {
         self.tag(key)
@@ -427,8 +428,9 @@ impl Task {
         removed
     }
 
-    /// Removes the word at a byte range of the body. Removes one adjacent
-    /// whitespace character with the word, so that no double space remains.
+    /// Removes the word at a byte range of the body. Also removes the
+    /// character before the word, or the character after the first word, so
+    /// that no double space remains.
     fn remove_span(&mut self, Range { start, end }: Range<usize>) {
         let before = self.body[..start].char_indices().next_back();
         let range = match before {
@@ -561,7 +563,7 @@ pub enum PartKind {
     Project,
     /// An `@context` word.
     Context,
-    /// A tag with a due key and a date as its value.
+    /// A tag with the key [`DUE_KEY`] and a date as its value.
     Due(Date),
     /// Any other `key:value` tag.
     Tag,
@@ -835,7 +837,7 @@ mod tests {
         // Any key works, and a task without the tag is not hidden.
         assert!(Task::parse("Later start:2027-01-01").hidden_by_tag("start", d("2026-11-29")));
         assert!(!task.hidden_by_tag("start", d("2026-11-29")));
-        // A tag with a value that is not a date hides the task always.
+        // A tag with a value that is not a date always hides the task.
         assert!(Task::parse("Ask blocked:ann").hidden_by_tag("blocked", d("2026-11-29")));
         assert_eq!(task.tag("missing"), None);
     }

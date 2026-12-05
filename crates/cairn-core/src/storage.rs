@@ -37,7 +37,7 @@ pub struct DirEntry {
 /// and a platform can replace it with a faster check.
 pub trait Storage {
     /// Returns the files and the directories directly in `dir`, sorted by
-    /// name. The value `""` means the vault root. Returns an empty list if
+    /// name. [`VAULT_ROOT`] means the vault root. Returns an empty list if
     /// the directory does not exist.
     fn list(&self, dir: &str) -> Result<Vec<DirEntry>>;
 
@@ -173,7 +173,7 @@ impl Storage for MemoryStorage {
                 },
             })
             .collect();
-        // Sort by name, as the storage in a directory does. The order of
+        // Sort by name, as `DirStorage` does. The order of
         // the paths is not the order of the names: `notes-old/a.md` comes
         // before `notes/a.md`, and `notes` comes before `notes-old`.
         entries.sort();

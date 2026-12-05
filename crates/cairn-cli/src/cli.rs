@@ -113,7 +113,7 @@ pub enum TaskCommand {
         query: Vec<String>,
     },
     /// Show the tasks that you can do today. Leaves out the tasks that the
-    /// [next] table of the config file hides.
+    /// next table of cairn.toml hides.
     Next {
         /// Words such as @home, +kitchen, or tiles
         query: Vec<String>,

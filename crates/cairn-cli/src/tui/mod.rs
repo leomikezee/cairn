@@ -72,8 +72,9 @@ const WHEEL_ROWS: isize = 3;
 const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
 /// The message when a person asks to edit the config file and no editor is set.
 const NO_EDITOR_CONFIG: &str = "set $VISUAL or $EDITOR to edit the config file";
-/// True if the terminal supports kitty keyboard enhancement flags (needed
-/// for chords such as `Ctrl+,`). Checked once after raw mode is active.
+/// True if the terminal supports the keyboard enhancement flags of kitty. A
+/// chord such as `Ctrl+,` needs them. The first read checks the terminal,
+/// after raw mode is on.
 static ENHANCED_KEYS: OnceLock<bool> = OnceLock::new();
 
 fn enhanced_keys() -> bool {
@@ -476,8 +477,8 @@ fn suspend(app: &mut App, _ctx: &mut Ctx<'_>, _terminal: &mut DefaultTerminal) -
 }
 
 /// Opens a note in the editor of the person, and reads the vault again
-/// after the editor ends. `path` gives the vault path of the note, and it
-/// runs only if an editor is set, so that it can create the note.
+/// after the editor ends. `path` returns the vault path of the note. It can
+/// create the note, so it runs only if an editor is set.
 ///
 /// The editor needs the whole terminal. The interface leaves its screen,
 /// waits for the editor, and takes the screen back.
@@ -500,8 +501,8 @@ where
     open_note_in_editor(app, ctx, terminal, &path)
 }
 
-/// Leaves the interface, opens `path` (a vault path) in the editor, restores
-/// the interface, and reloads the vault.
+/// Leaves the interface, opens the vault path `path` in the editor, takes
+/// the screen back, and reads the vault again.
 fn open_note_in_editor(
     app: &mut App,
     ctx: &mut Ctx<'_>,
@@ -512,9 +513,9 @@ fn open_note_in_editor(
     app.reload(&ctx.storage)
 }
 
-/// Opens Cairn's config file in the editor and reloads the settings when
-/// the editor exits. If the edited config file is invalid, keeps the
-/// previous settings and reports the error in the status line.
+/// Opens the config file in the editor and reads it again when the editor
+/// exits. If the file is not valid, keeps the previous config and shows
+/// the error in the status line.
 fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
     if ctx.editor.is_none() {
         app.show_error(NO_EDITOR_CONFIG.to_string());

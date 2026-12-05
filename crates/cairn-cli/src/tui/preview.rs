@@ -313,8 +313,9 @@ impl Previewer {
         }
     }
 
-    /// Updates the preview command after the config file changes, clearing
-    /// cached previews if the command changed.
+    /// Sets the preview command after the config file changes. If the
+    /// command changed, empties the cache and forgets the run that has not
+    /// ended.
     pub fn set_command(&mut self, command: Option<String>) {
         if self.command != command {
             self.command = command;

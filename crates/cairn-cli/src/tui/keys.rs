@@ -33,7 +33,7 @@ const SUSPEND_CHORD: char = 'z';
 const SUSPEND_CHORD_LABEL: &str = "Ctrl+Z";
 /// The letter that opens the journal note of a day with Ctrl.
 const JOURNAL_CHORD: char = 'n';
-/// The character that opens Cairn's config file with Ctrl.
+/// The character that opens the config file with Ctrl.
 const CONFIG_CHORD: char = ',';
 
 /// What a key does. The event loop of the interface applies an action to
@@ -75,7 +75,8 @@ pub enum Action {
     MoveTemplate(isize),
     /// Confirms the selected template and asks for the note title.
     ChooseTemplate,
-    /// Opens Cairn's config file in the editor and reloads settings.
+    /// Opens the config file in the editor, and reads it again when the
+    /// editor exits.
     EditConfig,
     Complete,
     Reopen,
@@ -190,11 +191,11 @@ enum When {
     /// The keys act, and the bottom rows do not show them. A key in this
     /// state has no use now, and its action says so in the status line.
     Hidden,
-    /// The keys act, are omitted from the bottom rows to save space, and
-    /// appear on the help screen with this word.
+    /// The keys act, and the bottom rows leave them out to save space. The
+    /// help screen shows them with this word.
     Help(&'static str),
-    /// The keys act, and the bottom rows and help screen show them with this
-    /// word.
+    /// The keys act, and the bottom rows and the help screen show them with
+    /// this word.
     Shown(&'static str),
 }
 
@@ -617,9 +618,9 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('.', Today)], |s| {
             When::Shown("today").when(s.normal() && s.dated())
         }),
-        // A new note, plain or from a template in `notes/templates/`, and
-        // creating a template itself. All work in every tab and show in
-        // the bottom rows on the Notes tab.
+        // A new note, plain or from a template in `notes/templates/`, and a
+        // new template. The keys work in every tab, and the bottom rows show
+        // them only in the Notes tab.
         bind(vec![letter('n', Ask(Prompt::NewNote))], |s| {
             When::shown_or_help(s.tab == Tab::Notes, "new note").when(s.normal())
         }),
@@ -712,7 +713,6 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('r', Reload)], |s| {
             When::Help("reload").when(s.normal())
         }),
-        // Opens Cairn's config file in the editor and reloads settings.
         bind(vec![ctrl(CONFIG_CHORD, EditConfig)], |s| {
             When::Help("config").when(s.normal())
         }),
@@ -739,9 +739,9 @@ fn table() -> Vec<Binding> {
     ]
 }
 
-/// Returns what a key event does now, handling both plain/Shift keys and
-/// `Ctrl+...` chords in the table. Returns `None` if no row of the table
-/// owns this key in the current state.
+/// Returns what a key event does now. The table has plain keys, keys with
+/// Shift, and `Ctrl+...` chords. Returns `None` if no row of the table has
+/// this key in this state.
 pub fn action_for_event(app: &App, key: KeyEvent) -> Option<Action> {
     let want_control = if is_plain(key) {
         false
@@ -1316,7 +1316,8 @@ mod tests {
         assert_eq!(action_for_event(&app, ctrl('n')), None);
         app.cancel();
 
-        // New note, template, journal, archive, and config shortcuts.
+        // The keys for notes, templates, the journal, the archive, and the
+        // config file.
         assert_eq!(action(&app, 'n'), Some(Action::Ask(Prompt::NewNote)));
         assert_eq!(action(&app, 't'), Some(Action::PickTemplate));
         assert_eq!(action(&app, 'T'), Some(Action::Ask(Prompt::NewTemplate)));
@@ -1326,8 +1327,9 @@ mod tests {
         assert_eq!(action_for_event(&app, ctrl('t')), None);
         assert_eq!(action_for_event(&app, ctrl(',')), Some(Action::EditConfig));
 
-        // Help lists all five global note/template/config shortcuts even
-        // outside Notes and Agenda tabs.
+        // The help screen lists the five keys for notes, templates, the
+        // journal, and the config file, also outside the Notes tab and the
+        // Agenda tab.
         let help_entries = help(&app);
         for (keys_label, action_label) in [
             ("n", "new note"),
@@ -1344,7 +1346,7 @@ mod tests {
             );
         }
 
-        // Template picker mode owns j/k, Enter, and Esc/q.
+        // The template picker has its own keys: `j`, `k`, Enter, Esc, and `q`.
         let with_templates =
             MemoryStorage::with_files(&[("notes/templates/a.md", "# {{title}}\n")]);
         let mut picker_app = load(&with_templates);

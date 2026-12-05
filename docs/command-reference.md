@@ -21,8 +21,8 @@ Cairn has two settings files.
 
 `cairn init` writes both files with every setting. If a file exists,
 `cairn init` adds the settings that the file does not have. Your values,
-your comments, and the order of the file stay. A missing settings file in
-the vault means the defaults.
+your comments, and the order of the file stay. Without a settings file in
+the vault, Cairn uses the defaults.
 
 A setting or a table that Cairn does not know is an error. A misspelled
 name, for example `[pomodoro]`, therefore stops every command with a
@@ -93,7 +93,7 @@ Cairn uses the first vault folder that it finds in this order:
 
 Contexts have no meaning in the format. The settings of the views give
 some of them a meaning. The keys of the five tags that have a meaning are
-fixed:
+fixed.
 [Tags that have a meaning in Cairn](../specs/todo-format.md#tags-that-have-a-meaning-in-cairn)
 lists them.
 
@@ -187,8 +187,8 @@ config file.
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
-`notes/`, `notes/templates/`, and `journal/`. It keeps every file and folder that already exists, so you can
-run it on a vault that has data.
+`notes/`, `notes/templates/`, and `journal/`. It keeps every file and
+folder that already exists, so you can run it on a vault that has data.
 
 ## The skill
 
@@ -246,9 +246,9 @@ writes nothing and reports the name of the file. Run the command again.
 | Command | Effect |
 |---|---|
 | `add [-l LIST] [--top] TEXT...` | Adds a task with the current date as its creation date. `LIST` is `inbox` or `todo`, and the default is `inbox`. |
-| `list [-l LIST]... [QUERY...]` | Shows the tasks of the inbox and the todo list, open and completed. `-l` names the lists to show in their place; `-l done` shows the archive. Leaves out the tasks that the `[list]` table hides. |
+| `list [-l LIST]... [QUERY...]` | Shows the tasks of the inbox and the todo list, open and completed. `-l` names the lists to show in their place. `-l done` shows the archive. Leaves out the tasks that the `[list]` table hides. |
 | `next [QUERY...]` | Shows the next actions. The next actions are the open tasks in the todo list that the `[next]` table does not hide. |
-| `move TASK LIST [--top]` | Moves the task to the end of another list, or to the top with `--top`. A move to `done` completes the task: it adds the completion mark and the date, and moves the priority into the `pri:` tag. For a repeating task, the next task takes the line of the task and the command prints it. A move out of `done` reopens the task. A move between `inbox` and `todo` keeps the mark. |
+| `move TASK LIST [--top]` | Moves the task to the end of another list, or to the top with `--top`. A move to `done` completes the task. The move adds the completion mark and the date, and moves the priority into the `pri:` tag. For a repeating task, the next task takes the line of the task and the command prints it. A move out of `done` reopens the task. A move between `inbox` and `todo` keeps the mark. |
 | `edit TASK` | Opens the file of the list in the editor, with the cursor on the line of the task. Waits for the editor to exit. Cairn reads the file first to check the line, and does not write it. [Editor settings](#editor-settings) says how the editor gets the line. |
 | `rm TASK` | Deletes the task. |
 | `archive` | Moves the completed tasks of `inbox.txt` and `todo.txt` to the end of `done.txt`. These are tasks that you or another program completed on their lines. |
@@ -311,7 +311,7 @@ note.
 
 | Command | Effect |
 |---|---|
-| `add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Adds a note in `notes/`, prints its path, and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. Cairn creates the folder if it does not exist. |
+| `add [--type TYPE] [-t TAG]... [--dir DIR] [--template NAME] [--no-edit] TITLE...` | Adds a note in `notes/`, prints its path, and opens the note in the editor. `--dir` names a folder below `notes/` for the note, such as `projects/kitchen`. Cairn creates the folder if it does not exist. `--template` renders a Handlebars template from `notes/templates/`, without `.md`. |
 | `journal [DATE] [--no-edit]` | Opens the journal note of a day in the editor. The note is `journal/YYYY-MM-DD.md`. If the day has none, creates it first, with the date as its heading. `DATE` is `YYYY-MM-DD`, and the default is today. Prints the path of the note. |
 | `list [-t TAG] [WORD...]` | Shows the id and the title of each note. With words, shows only the notes that contain every word in the title or in the text. Case does not matter. With a tag, shows only the notes that have the tag. A journal note with the date as its title shows the first line of its text in place of the title. |
 | `show NOTE` | Prints the note. |
@@ -342,7 +342,7 @@ One timer runs at a time on a device.
 
 | Command | Effect |
 |---|---|
-| `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE`. |
+| `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE` or `LIST:LINE:CODE`. |
 | `break [--long] [--minutes N]` | Starts a break. With the default settings, Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
 | `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. After the end of the timer, it prints that the phase is over, for example `work is over`. If no timer is stored, it prints `no timer runs`, or nothing with `--short`. |
 | `stop` | Stops the timer. A work session or a break that ran to its end goes to `pomodoro.txt` of the vault that the timer started in, also when `stop` runs with another vault. |
@@ -356,7 +356,7 @@ One timer runs at a time on a device.
 - [Pomodoro log](../specs/vault-format.md#pomodoro-log) has the form of the
   log and the rules for what the log counts.
 
-No process runs while a timer runs. `start` stores the start time in
+Cairn runs no background process for the timer. `start` stores the start time in
 `pomo.state`, in the state folder of Cairn. On Linux, the folder is
 `~/.local/state/cairn`. Every other command reads that file. The timer does
 not sync between devices.
@@ -445,6 +445,13 @@ A preview with more rows than its pane has a scrollbar on its right
 border. A preview that fits in its pane has no scrollbar, and it does not
 scroll.
 
+The Related pane shows these things that belong to a note:
+
+- The notes that the note links to, and the notes that link to it.
+- The open tasks that refer to the note with a `note:` tag.
+- The projects of those tasks, and each project whose name is a tag of
+  the note.
+
 #### A program for the preview
 
 The `preview_command` setting of the `[tui]` table names a program that
@@ -477,26 +484,20 @@ preview_command = "bat --color=always --style=plain --paging=never"
   program does not slow the keys. Until it ends, the pane shows the
   built-in preview, or, after a change of the width, the last preview of
   the same note. The interface keeps the previews of the last notes, up to
-  64 previews and 8 MiB, so going back to a note shows its preview at once.
+  64 previews and 8 MiB. When you go back to one of those notes, its
+  preview shows at once.
 - If the program cannot run or fails, the preview shows the reason and
   then the text of the note.
-
-These things belong to a note:
-
-- The notes that the note links to, and the notes that link to it.
-- The open tasks that refer to the note with a `note:` tag.
-- The projects of those tasks, and each project whose name is a tag of
-  the note.
 
 ### The keys in the bottom rows
 
 The bottom rows are the one place for the keys. Two keys that undo each
-other share one entry: `x/X done`
-completes a task and reopens it, and `o/O pane` goes to the next pane and
-to the pane before. The timer shows `p start timer` while no timer runs,
-and `P stop timer` and `b break` while one does. In the Agenda
-tab, `[/]` goes one step earlier and later, and the word after it is the
-size of the step: `[/] day`, `[/] week`, `[/] month`, or `[/] year`.
+other share one entry. For example, `x/X done` completes a task and
+reopens it, and `o/O pane` goes to the next pane and to the pane before.
+The timer shows `p start timer` while no timer runs, and `P stop timer`
+and `b break` while one does. In the Agenda tab, `[/]` goes one step
+earlier and later, and the word after it is the size of the step:
+`[/] day`, `[/] week`, `[/] month`, or `[/] year`.
 
 The bottom rows show only the keys that can do something now. For example,
 the keys for a task show only while a task is selected, and the key that
@@ -538,19 +539,19 @@ The review shows the tasks that the next actions hide.
 | Tab | Opens the tab at the right |
 | Shift+Tab | Opens the tab at the left |
 | `a` | Asks for the text of a new task and adds it to the inbox |
-| `e` | Asks for the new line of the selected task, filled in with the line as it is in the file. This is the one way to change a task: its text, priority, projects, contexts, and tags such as `due:`. On a note, opens the note in the editor that `$VISUAL` or `$EDITOR` names. The interface leaves the screen to the editor, and comes back and reads the vault again when the editor ends. |
+| `e` | Asks for the new line of the selected task, filled in with the line as it is in the file. In the interface, `e` is the one way to change the text, priority, projects, contexts, and tags of a task, such as `due:`. On a note, opens the note in the editor that `$VISUAL` or `$EDITOR` names. The interface leaves the screen to the editor, and comes back and reads the vault again when the editor ends. |
 | `x` | Completes the selected task and moves it to the end of `done.txt`. The next task of a repeating task takes its line. |
 | `X` | Reopens the selected completed task. A task of `done.txt` goes to the end of the todo list. The views of the Agenda tab show the tasks that were completed on a day. |
 | `d` | Deletes the selected task after you press `y`. The question shows the text of the task. |
 | `J`, `K` | Moves the selected task in its file to the place of the row below it or above it. Works in the Inbox tab and the Next tab. The other tabs are not in the order of the file. To move a task that the next actions hide, use `cairn task edit`. |
 | `m` | Moves the selected task from the inbox to the end of the todo list |
 | `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `x` for `done.txt`. The task goes to the end of that list. A move to `done.txt` completes the task, and a move out of it reopens the task. The key of the list that the task is in has no action there, so it cancels like any other key. |
-| `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab; the bottom rows show it in the Inbox, Next, and Review tabs. |
-| `n` | Asks for the title of a new note, creates it (in the shown `notes/` subfolder on the Notes tab, or in `notes/` elsewhere), and opens it in the editor. |
+| `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab. The bottom rows show it in the Inbox, Next, and Review tabs. |
+| `n` | Asks for the title of a new note, creates the note, and opens it in the editor. In the Notes tab, the note goes in the shown folder. In the other tabs, it goes in `notes/`. |
 | `t` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
 | `T` | Asks for a template name and opens the template `notes/templates/NAME.md` in the editor. If the template does not exist, creates it first with a starter Handlebars text, as `cairn note template edit` does. |
 | Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |
-| Ctrl+, | Opens the config file of this device in the editor and reloads its settings when the editor exits. The interface reads the settings file of the vault by itself when it changes. Needs a terminal that reports Ctrl+, (such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2). |
+| Ctrl+, | Opens the config file of this device in the editor and reloads its settings when the editor exits. The interface reads the settings file of the vault by itself when it changes. Needs a terminal that reports Ctrl+, to the program, such as kitty, Ghostty, WezTerm, Alacritty, Foot, or iTerm2. |
 | `/` | Asks for a filter. The words work as in `cairn task list`: `@home +kitchen tiles`. The filter stays when you change the tab. |
 | `p` | Starts a work session on the selected task |
 | `b` | Starts a break |
@@ -559,14 +560,17 @@ The review shows the tasks that the next actions hide.
 | `?` | Opens the help in a panel in the middle of the screen. It lists every key that works now, also the keys that the bottom rows leave out, such as the arrow keys and Shift+Tab. If the keys do not fit on the screen, `j`, `k`, the arrow keys, and the mouse wheel scroll the panel. Esc, Enter, `q`, `?`, or a click closes it. Other keys do nothing while it is open. |
 | Esc | Goes back one level: it removes the filter, then gives the focus back to the list, then goes to the folder above in the Notes tab. Esc never quits. With nothing to go back from, the status line says that `q` quits. |
 | `q` | Quits |
-| Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt: Ctrl+X does not complete a task. |
+| Ctrl+C | Quits, also while the input line or a question is open. The other keys of this table work without Ctrl and Alt. For example, Ctrl+X does not complete a task. |
 | Ctrl+Z | Stops the interface and gives the terminal back to the shell, in every mode. `fg` brings the interface back. Works only on Unix. |
 
 A paste goes into the input line at the cursor, for example after `a` or
 `/`. The input line has one line, so each line break of the pasted text
 becomes a space, and a paste of more than 4096 characters is cut. Without
-an open input line, a paste does nothing: its characters never act as
+an open input line, a paste does nothing. Its characters never act as
 keys.
+
+While the bottom row asks for text, Enter accepts the text and Esc cancels.
+The arrow keys, Home, End, Backspace, and Delete edit the text.
 
 ### The folders of the Notes tab
 
@@ -632,8 +636,8 @@ an editor stays in its list until `cairn task archive` moves it, so its
 reference can name the todo list.
 
 In the schedule, the day view, and the week view, each task is a row, and
-the keys for a task work on it: `x`, `X`, `e`, `d`, `p`. The day
-view and the week view open with the first task selected. A journal note is a
+the keys for a task work on it: `x`, `X`, `e`, `d`, and `p`. The day view
+and the week view open with the first task selected. A journal note is a
 row too, and the details pane shows the note.
 
 The month view and the year view are grids of days. They have no task
@@ -686,10 +690,9 @@ the border, the grid shows the contents of the day:
 
 The year grid draws a border around each month, with the name of the month
 (its month pillar in the 干支 calendar) in the top border. The border of
-the month of the selected day stands out.
-The grid shows up to 4 months in a row, and a month is 30 columns wide. If
-the 12 months do not fit, the grid scrolls to the month of the selected
-day.
+the month of the selected day stands out. The grid shows up to 4 months
+in a row, and a month is 30 columns wide. If the 12 months do not fit, the
+grid scrolls to the month of the selected day.
 
 ### The 干支 calendar
 
@@ -729,19 +732,22 @@ With the 干支 calendar:
 The calculation uses the `tyme4rs` crate, which is based on the Shou Xing
 astronomical calendar (寿星天文历).
 
-While the bottom row asks for text, Enter accepts the text and Esc cancels.
-The arrow keys, Home, End, Backspace, and Delete edit the text.
+### Changes from other programs
 
 The interface watches the vault folder. When another program changes a
 todo file or a note, the interface reads the file again and shows a
 message. When the settings file of the vault changes, the interface reads
-it and the whole vault again. The selection stays on the same task, also when the task is on
-another line after the change. If the operating system cannot watch the
-folder, press `r`.
+it and the whole vault again. The selection stays on the same task, also
+when the task is on another line after the change. If the operating system
+cannot watch the folder, press `r`.
 
 The interface has the same write check as the commands. If another program
 changed a todo file that an action writes, the interface does not write. It
 shows the new lists and a message, and you do the action again.
+
+### The mouse
+
+A list with more rows than its pane has a scrollbar on its right border.
 
 | Mouse | Action |
 |---|---|
@@ -758,6 +764,12 @@ The lists, the grids of the Agenda tab, and the columns of the Notes tab
 each keep their own places for the lines between the panes. The interface
 does not store those places, so each line is at its default place again
 when the interface starts.
+
+While the interface reads the mouse, the terminal does not select text
+with a drag. To select text, hold Shift and drag. In tmux, the mouse works
+only with `set -g mouse on` in the tmux config.
+
+### The settings of the interface
 
 The `[tui]` table of the config file has these settings.
 
@@ -847,8 +859,6 @@ A task, a project, a context, and a tag look the same in every pane: in
 the list of each tab, in each view of the Agenda tab, and in each details
 pane.
 
-A list with more rows than its pane has a scrollbar on its right border.
-
 The `[tui.theme]` table can also set the color of each purpose. A color
 that the table sets wins over the color of the preset, so set only the
 colors that you want to change. You can give two settings one color.
@@ -872,11 +882,3 @@ A color is one of these values:
 To turn the colors off, set `color = false`, or set the `NO_COLOR`
 environment variable to a value that is not empty. Without colors, the
 interface still uses bold, dim, and reversed text.
-
-While the interface reads the mouse, the terminal does not select text
-with a drag. To select text, hold Shift and drag. In tmux, the mouse works
-only with `set -g mouse on` in the tmux config.
-
-The interface creates a plain note with `n`, creates a note from a
-template with `t`, creates a template with `T`, opens a journal note
-with Ctrl+N, and opens the config file with Ctrl+,.

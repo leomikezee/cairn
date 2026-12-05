@@ -35,7 +35,7 @@ ls crates/cairn-core/src
 
 | File | Contents |
 |---|---|
-| `main.rs` | The entry point. Reads the arguments and the environment, and runs the command. |
+| `main.rs` | The entry point. It reads the arguments and the environment, and runs the command. |
 | `cli.rs` | The command-line grammar |
 | `app.rs` | The context of one run, the clock, the error type, the external commands, and the names of lists and tasks |
 | `task.rs` | The `cairn task` commands |

@@ -104,7 +104,7 @@ tools.
   effect, and Cairn keeps the tag as written. An example is `due:soon`.
   Cairn does not go on to a later copy of the tag.
 - No other tag has a meaning in the format. A tag with another key, such
-  as `截止:2026-12-01`, is a plain tag, also when the key means the same in
+  as `截止:2026-12-01`, is a plain tag, even when the key means the same in
   another language.
 
 A `t:` tag does not hide a task on its own. A front end lets you name the
@@ -174,10 +174,10 @@ The dates of the next task follow these rules:
 - **An edit changes only one word.** When Cairn changes a tag, Cairn
   replaces only that word. Cairn puts a new tag, a new project, or a new
   context after the last visible character of the line. When Cairn removes
-  a tag or a word, it removes every copy of it, and with each copy one
-  whitespace character next to it: the one before the word, or the one
-  after it when the word starts the body. The spacing in the rest of the
-  line does not change.
+  a tag or a word, it removes every copy of it. With each copy, Cairn
+  removes one whitespace character next to the copy. That character is the
+  one before the word, or the one after the word when the word starts the
+  body. The spacing in the rest of the line does not change.
 - **The order of lines does not change.** See
   [Order of lines](vault-format.md#order-of-lines).
 - **A task is one line.** Cairn rejects text that contains a line break.

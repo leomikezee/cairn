@@ -204,7 +204,7 @@ hide_tags = []
   `[agenda]` is the agenda. [Hidden tasks](#hidden-tasks) has the rules.
 - A missing file means the defaults. A setting or a table that the file
   leaves out takes its default. An empty list hides nothing.
-- A setting or a table that this list does not name is an error. A front
+- A setting or a table that the table above does not name is an error. A front
   end then reports the error and does not guess.
 - The settings of one device, such as the editor or the colors of a
   terminal, are not in this file. Each front end keeps them outside the
@@ -216,7 +216,7 @@ hide_tags = []
 - `journal/` contains one note for each day, `journal/YYYY-MM-DD.md`.
   Cairn creates the journal note of a day when the day has none.
 - `journal/` can contain subfolders. A note in a subfolder is a note, but
-  it is not the journal note of a day, also when its name is a date.
+  it is not the journal note of a day, even when its name is a date.
 - Only a file with a name that ends in `.md` is a note.
 - Cairn ignores files and folders with names that start with a dot.
 
@@ -242,8 +242,9 @@ does not read these files. Cairn does not support attachments yet. The
 
 To write a file, Cairn first writes a temporary file in the same folder.
 If the file is a symbolic link, the folder is the folder of the file that
-the link points to, which can be outside the vault. The name of the temporary file is `.cairn-<random>.tmp`. Cairn then renames
-the temporary file to the final name. A crash can leave a temporary file
+the link points to, which can be outside the vault. The name of the
+temporary file is `.cairn-<random>.tmp`. Cairn then renames the temporary
+file to the final name. A crash can leave a temporary file
 behind. You can delete it.
 
 ## State outside the vault

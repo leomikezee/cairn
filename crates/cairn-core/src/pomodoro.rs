@@ -24,7 +24,8 @@ pub const LOG_FILE: &str = "pomodoro.txt";
 
 /// The seconds in one minute.
 const MINUTE: i64 = 60;
-/// The text after the number of minutes in a line of the log, as in `25m`.
+/// The character after the number of minutes in a line of the log, as in
+/// `25m`.
 const MINUTES_SUFFIX: char = 'm';
 /// The text before the name of a break in a line of the log, as in
 /// `phase:short-break`.
@@ -76,7 +77,7 @@ impl Phase {
 }
 
 /// The length of each phase in minutes. The values come from the `[pomo]`
-/// table of the settings file, which refuses a length of 0.
+/// table of the settings file, which refuses a phase length of 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lengths {
@@ -386,8 +387,8 @@ pub struct Totals {
     pub work: usize,
     /// The number of breaks.
     pub breaks: usize,
-    /// The minutes of all the sessions. The breaks count as working time,
-    /// because a break is part of the pomodoro cycle.
+    /// The minutes of all the sessions. The breaks count too, because a
+    /// break is part of the pomodoro cycle.
     pub minutes: u32,
 }
 
@@ -407,8 +408,8 @@ pub fn totals<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Totals {
 
 /// Returns the number of work sessions that started on a date. Breaks do not
 /// count, because this number decides when a long break follows. The count
-/// starts again each day: a session that runs past midnight counts for the
-/// day it started, and a long break does not reset the count.
+/// starts again each day. A session that runs past midnight counts for the
+/// day that it started, and a long break does not reset the count.
 pub fn sessions_on(sessions: &[Session], date: Date) -> usize {
     sessions
         .iter()

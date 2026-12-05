@@ -76,8 +76,9 @@ pub struct Review<'a> {
 }
 
 impl Vault {
-    /// Returns the review for `today`. Returns `None` if the date is too
-    /// near the end of the supported range.
+    /// Returns the review for `today`. Returns `None` if the date is less
+    /// than [`REVIEW_DAYS`] days from the start or the end of the supported
+    /// range.
     pub fn review(&self, today: Date) -> Option<Review<'_>> {
         // Today is one of the days, so the last day is one less away.
         let until = today.add_days(REVIEW_DAYS - 1)?;

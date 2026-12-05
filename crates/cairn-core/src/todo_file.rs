@@ -21,15 +21,16 @@ const LINE_FEED: char = '\n';
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TodoFile {
     tasks: Vec<Task>,
-    /// For each line in `tasks`, the line ends in `\r\n` instead of `\n`.
-    /// Each line keeps its own line ending, so a file with mixed line
-    /// endings prints back unchanged, and no `\r` stays in a body.
+    /// For each line in `tasks`, true if the line ends in `\r\n` and false
+    /// if it ends in `\n`. Each line keeps its own line ending, so a file
+    /// with mixed line endings prints back unchanged, and no `\r` stays in a
+    /// body.
     crlf: Vec<bool>,
-    /// A new line ends in `\r\n`. True when every line ending that the file
-    /// had was `\r\n`.
+    /// True if a new line ends in `\r\n`. It is true when every line ending
+    /// that the parsed file had was `\r\n`.
     new_crlf: bool,
-    /// The last line has a line ending. An empty file has no lines, so the
-    /// value does not matter until [`TodoFile::push`] sets it.
+    /// True if the last line has a line ending. An empty file has no lines,
+    /// so the value does not matter until [`TodoFile::push`] sets it.
     final_newline: bool,
 }
 
