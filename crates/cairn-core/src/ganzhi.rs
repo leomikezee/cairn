@@ -23,6 +23,7 @@
 
 use std::fmt;
 
+use tyme4rs::tyme::lunar::LUNAR_DAY_NAMES;
 use tyme4rs::tyme::sixtycycle::{SixtyCycle, SixtyCycleMonth};
 use tyme4rs::tyme::solar::SolarDay;
 use tyme4rs::tyme::Tyme;
@@ -45,15 +46,11 @@ const STEMS: [&str; 10] = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛
 const BRANCHES: [&str; 12] = [
     "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥",
 ];
-/// The names of the lunar months, from 正月.
+/// The names of the lunar months, from 正月. tyme4rs has its own table,
+/// `LUNAR_MONTH_NAMES`, but it does not name the last two months 冬月 and
+/// 腊月, so Cairn keeps this one.
 const LUNAR_MONTHS: [&str; 12] = [
     "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月",
-];
-/// The names of the lunar days, from 初一.
-const LUNAR_DAYS: [&str; 30] = [
-    "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十", "十一", "十二",
-    "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十", "廿一", "廿二", "廿三", "廿四",
-    "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
 ];
 
 /// One pair of a heavenly stem and an earthly branch: a 干支 name.
@@ -107,7 +104,7 @@ impl LunarDate {
     /// Returns the name of the day, such as 十九.
     pub fn day_name(&self) -> &'static str {
         let index = usize::from(self.day.saturating_sub(1));
-        LUNAR_DAYS.get(index).copied().unwrap_or_default()
+        LUNAR_DAY_NAMES.get(index).copied().unwrap_or_default()
     }
 
     /// Returns the lunar date as a label, such as `农历十月十九`.
