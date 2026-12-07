@@ -191,7 +191,7 @@ The `[serve]` table sets `cairn serve`.
 | Setting | Meaning | Default |
 |---|---|---|
 | `listen` | The IP address and the port that the server listens on. A host name such as `localhost` is an error. The `--listen` option overrides it. | `127.0.0.1:4127` |
-| `token` | The secret that a browser must give. An empty text is no token. | Empty |
+| `token` | The secret that a browser must give. An empty text is no token. The `CAIRN_TOKEN` environment variable overrides it. | Empty |
 | `theme` | The look of a browser that has not chosen one: `cairn` or `material`. | `cairn` |
 | `mode` | The colors of a browser that has not chosen them: `auto`, which follows the system, `light`, or `dark`. | `auto` |
 
@@ -210,6 +210,11 @@ refuses to start without it. With a token, every request must give it:
 - A script sends the header `Authorization: Bearer <token>`.
 
 Use a long random token, for example the output of `openssl rand -hex 32`.
+A config file that other people can read, such as one in the Nix store, is
+no place for the token. Set the `CAIRN_TOKEN` environment variable instead.
+A value that is not empty wins over `token` of the config file. The
+`tokenFile` option of the NixOS module and of the Home Manager module does
+that for the service.
 
 The web app reads the vault through a JSON API, and a script can use it
 too. Each request reads the files again, so an answer shows the vault as

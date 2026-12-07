@@ -67,7 +67,7 @@ terminal and every browser show the same timer.
 
 ## Phase 4: self-hosted web app and PWA
 
-Phase 4 will deliver these parts:
+Phase 4 is complete. It delivered these parts:
 
 - `cairn serve`, an HTTP server that reads and writes the local vault
   folder through `cairn-core`, watches the vault for external changes, and
@@ -78,7 +78,9 @@ Phase 4 will deliver these parts:
   backlinks, the agenda, and small edits.
 - [Architecture](architecture.md#how-cairn-serve-works) has the server.
 
-Phase 4 is built in steps. Each step ends with something that you can run.
+Phase 4 was built in steps. Each step ended with something that you can
+run. The [command reference](../docs/command-reference.md#web-app-settings)
+describes the result.
 
 | Step | Work | Result |
 |---|---|---|

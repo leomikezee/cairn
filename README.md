@@ -107,13 +107,51 @@ With `settings`, the config file is in the Nix store, so `cairn init`
 cannot change it. Without `settings`, the module writes no config file,
 and `cairn init` writes one as usual.
 
-The NixOS module only installs `cairn` for every user:
+The Home Manager module can also run the web app, `cairn serve`, as a
+service of the user: a systemd user service on Linux and a launchd agent on
+macOS. The theme and the address can be in `settings`:
+
+```nix
+programs.cairn = {
+  enable = true;
+  settings.serve.theme = "material";
+  serve = {
+    enable = true;
+    vault = "/home/you/vault";
+    # Optional. An address that other computers reach needs a token.
+    listen = "100.64.0.1:4127";
+    tokenFile = "/run/agenix/cairn-token";
+  };
+};
+```
+
+The NixOS module installs `cairn` for every user, and can run `cairn serve`
+as a system service for the vault of one user. The service runs as that
+user and can write only in the vault:
 
 ```nix
 # In the modules of nixosSystem:
 imports = [ inputs.cairn.nixosModules.default ];
 programs.cairn.enable = true;
+services.cairn-serve = {
+  enable = true;
+  user = "you";
+  vault = "/home/you/vault";
+  # Optional, for another computer or a phone on your network or VPN.
+  listen = "0.0.0.0:4127";
+  tokenFile = "/run/agenix/cairn-token";
+  openFirewall = true;
+};
 ```
+
+The token file holds the token and nothing else. Both modules read it when
+the service starts, so the token never goes into the Nix store. Give the
+path as a string, so that Nix does not copy the file into the store. To
+install the app on a phone, reach the server over HTTPS, for example with
+`tailscale serve` or a reverse proxy, because a phone installs a web app
+only from HTTPS. The
+[command reference](docs/command-reference.md#web-app-settings) has the
+details.
 
 ## Build and test
 

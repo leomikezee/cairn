@@ -26,8 +26,9 @@ cairn="$repo/target/debug/cairn"
 export HOME="$work/home"
 export XDG_CONFIG_HOME="$work/config"
 # The config file selects the vault, so CAIRN_VAULT must not override it.
+# Without CAIRN_TOKEN, cairn serve has no token, as the checks expect.
 # With no editor variable, no command starts an editor.
-unset CAIRN_VAULT VISUAL EDITOR
+unset CAIRN_VAULT CAIRN_TOKEN VISUAL EDITOR
 
 vault="$work/vault"
 # `cairn init` writes the config file in `config_dir`.

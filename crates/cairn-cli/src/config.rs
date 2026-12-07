@@ -35,6 +35,11 @@ const CONFIG_FILE: &str = "config.toml";
 const VAULT_SETTING: &str = "vault";
 /// The environment variable that names the vault folder.
 pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
+/// The environment variable with the token of `cairn serve`. It overrides
+/// `token` in the config file, so a service can keep the token out of a
+/// file that other people can read, such as the Nix store. A command line
+/// is visible to every user, so the token has no option.
+pub const TOKEN_VARIABLE: &str = "CAIRN_TOKEN";
 /// The name of the setting of the `[pomo]` table with the command that
 /// `cairn pomo wait` runs, for error messages. It is the name of the field
 /// [`Pomo::on_finish`].
@@ -210,10 +215,15 @@ impl Config {
         })
     }
 
-    /// Returns the token of `cairn serve`. Returns `None` if the config
-    /// file sets no token.
-    pub fn token(&self) -> Option<String> {
-        non_empty(&self.serve.token)
+    /// Returns the token of `cairn serve`. Returns `None` if neither the
+    /// environment nor the config file sets a token.
+    ///
+    /// `from_environment` is the value of [`TOKEN_VARIABLE`]. A value that is
+    /// not empty wins over the config file.
+    pub fn token(&self, from_environment: Option<&str>) -> Option<String> {
+        from_environment
+            .and_then(non_empty)
+            .or_else(|| non_empty(&self.serve.token))
     }
 
     pub fn parse(text: &str) -> CliResult<Config> {
@@ -676,12 +686,19 @@ mod tests {
     fn serve_reads_its_address_and_its_token() {
         let config = Config::default();
         assert_eq!(config.listen().unwrap().to_string(), DEFAULT_LISTEN);
-        assert_eq!(config.token(), None);
+        assert_eq!(config.token(None), None);
 
         let config =
             Config::parse("[serve]\nlisten = \" 0.0.0.0:8080 \"\ntoken = \" s3cret \"\n").unwrap();
         assert_eq!(config.listen().unwrap().to_string(), "0.0.0.0:8080");
-        assert_eq!(config.token(), Some("s3cret".to_string()));
+        assert_eq!(config.token(None), Some("s3cret".to_string()));
+        // The environment wins over the config file, unless it is blank.
+        assert_eq!(config.token(Some("other")), Some("other".to_string()));
+        assert_eq!(config.token(Some(" ")), Some("s3cret".to_string()));
+        assert_eq!(
+            Config::default().token(Some("from-a-file")),
+            Some("from-a-file".to_string())
+        );
 
         // An address without a port is an error that names the setting.
         let error = Config::parse("[serve]\nlisten = \"localhost\"\n").unwrap_err();
@@ -691,7 +708,7 @@ mod tests {
         );
         // A blank token is no token.
         assert_eq!(
-            Config::parse("[serve]\ntoken = \"  \"\n").unwrap().token(),
+            Config::parse("[serve]\ntoken = \"  \"\n").unwrap().token(None),
             None
         );
     }
