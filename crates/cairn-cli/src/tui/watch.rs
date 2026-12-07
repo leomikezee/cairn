@@ -5,7 +5,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
-use cairn_core::note::NOTE_EXTENSION;
+use cairn_core::note::{NOTE_DIRS, NOTE_EXTENSION};
 use cairn_core::settings::SETTINGS_FILE;
 use cairn_core::storage::HIDDEN_PREFIX;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -102,6 +102,14 @@ impl Watch {
     }
 }
 
+/// True for a path below `notes/` or `journal/` of the vault.
+fn in_note_folder(relative: &Path) -> bool {
+    let mut parts = relative.components();
+    let first = parts.next();
+    parts.next().is_some()
+        && first.is_some_and(|part| NOTE_DIRS.iter().any(|dir| part.as_os_str() == *dir))
+}
+
 /// Returns the part of the vault that a path belongs to. Returns `None`
 /// for a file that Cairn does not read: a hidden file or a file in a hidden
 /// folder, such as `.git`, and a file with another extension, such as the
@@ -128,6 +136,10 @@ fn classify(roots: &[PathBuf], path: &Path) -> Option<Change> {
         Some(Change::Notes)
     } else if name.ends_with(LIST_EXTENSION) {
         Some(Change::Lists)
+    } else if relative.extension().is_none() && in_note_folder(relative) {
+        // A folder made or removed below `notes/` or `journal/`, maybe by
+        // the web app. The Notes tab shows a folder without notes too.
+        Some(Change::Notes)
     } else {
         None
     }
@@ -153,6 +165,12 @@ mod tests {
             kind("/home/you/vault/journal/2026-11-27.md"),
             Some(Change::Notes)
         );
+        // A folder below the folders of notes, such as a new empty folder.
+        assert_eq!(
+            kind("/home/you/vault/notes/projects/kitchen"),
+            Some(Change::Notes)
+        );
+        assert_eq!(kind("/home/you/vault/journal/old"), Some(Change::Notes));
         assert_eq!(kind("/home/you/vault/cairn.toml"), Some(Change::Settings));
         // Only the settings file in the vault root is the settings file.
         assert_eq!(kind("/home/you/vault/notes/cairn.toml"), None);
@@ -163,6 +181,11 @@ mod tests {
             "/home/you/vault/.todo.txt.swp",
             "/home/you/vault/notes/.hidden.md",
             "/home/you/vault/attachments/photo.png",
+            // A folder outside the folders of notes, and the folder of
+            // notes itself, which the vault always has.
+            "/home/you/vault/attachments",
+            "/home/you/vault/notes",
+            "/home/you/vault/notes/.obsidian",
             "/home/you/vault/todo.txt~",
             // The interface reads the timer at each tick, so a change of the
             // timer file needs no reload.

@@ -58,7 +58,10 @@ The terminal works offline on a local folder.
   `cairn serve` in `cairn-cli` reads the config file and the vault, and
   starts the server. The server uses `axum` on `tokio`.
 - **The web UI.** The source is plain TypeScript in
-  `crates/cairn-serve/web/`, with no framework and no npm packages. The
+  `crates/cairn-serve/web/`, with no framework and no npm packages, except
+  CodeMirror 6 for the markdown editor of notes. The repository keeps its
+  files in `web/vendor/`, so no build runs npm, and the app loads the
+  editor as a bundle of its own only when a person edits a note. The
   build script of `cairn-serve` runs `esbuild` to bundle the source, and the
   `cairn` binary embeds the bundle, the HTML, the CSS, and the icons. One
   binary therefore serves the whole app. `tsc --noEmit` checks the types.

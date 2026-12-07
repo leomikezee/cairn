@@ -2,7 +2,7 @@
 //! belong to a note.
 
 use cairn_core::date::LocalTime;
-use cairn_core::note::{NOTES_DIR, TEMPLATES_DIR, edit_template, list_templates};
+use cairn_core::note::{NOTES_DIR, TEMPLATES_DIR, create_folder, edit_template, list_templates};
 use cairn_core::storage::SEPARATOR;
 use cairn_core::{Link, NewNote};
 
@@ -86,6 +86,50 @@ impl App {
             .strip_prefix(&prefix)
             .unwrap_or_default()
             .to_string()
+    }
+
+    /// Returns the vault path of the folder of a new note or a new folder,
+    /// such as `notes/projects`.
+    pub(super) fn target_note_dir(&self) -> String {
+        let folder = self.target_note_folder();
+        if folder.is_empty() {
+            NOTES_DIR.to_string()
+        } else {
+            format!("{NOTES_DIR}{SEPARATOR}{folder}")
+        }
+    }
+
+    /// Creates a folder in the folder of a new note, with the folders above
+    /// it, and opens it in the Notes tab. `name` can have folders in it,
+    /// such as `projects/kitchen`.
+    pub(super) fn create_folder<S: Storage + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        name: &str,
+    ) -> CliResult<()> {
+        let below = self.target_note_folder();
+        let name = name.trim_matches(SEPARATOR);
+        let folder = if below.is_empty() {
+            name.to_string()
+        } else {
+            format!("{below}{SEPARATOR}{name}")
+        };
+        let path = create_folder(storage, &folder)?;
+        // The new folder and the folders above it are on disk now.
+        let mut above = Some(path.as_str());
+        while let Some(dir) = above {
+            if !self.folders.iter().any(|known| known == dir) {
+                self.folders.push(dir.to_string());
+            }
+            above = browse::parent(dir);
+        }
+        self.folders.sort();
+        // The filter shows one list of notes and no folders, so it goes.
+        self.filter.clear();
+        self.folder = path.clone();
+        self.set_tab(Tab::Notes);
+        self.message = format!("created {path}");
+        Ok(())
     }
 
     /// Creates a note, plain or from a Handlebars template, builds the rows
@@ -219,7 +263,7 @@ impl App {
 
     /// Returns one row for each folder and each note of a folder.
     pub(super) fn folder_rows(&self, folder: &str) -> Vec<Row> {
-        browse::items(self.notes.notes(), folder)
+        browse::items_with_folders(self.notes.notes(), folder, &self.folders)
             .iter()
             .map(|item| self.item_row(item))
             .collect()

@@ -15,6 +15,7 @@ use cairn_core::browse::{self, Item};
 use cairn_core::calendar::Period;
 use cairn_core::pomodoro::{self, Session, read_log};
 use cairn_core::query::has_every_word;
+use cairn_core::storage::SEPARATOR;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
     Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Section, Show, Storage, Task, Vault,
@@ -69,6 +70,8 @@ pub enum Prompt {
     NewNoteFromTemplate,
     /// The name of a new note template in `notes/templates/`.
     NewTemplate,
+    /// The name of a new folder, in the folder of a new note.
+    NewFolder,
 }
 
 impl Prompt {
@@ -81,6 +84,7 @@ impl Prompt {
             Prompt::NewNote => "new note",
             Prompt::NewNoteFromTemplate => "new note from template",
             Prompt::NewTemplate => "new template",
+            Prompt::NewFolder => "new folder",
         }
     }
 }
@@ -296,6 +300,9 @@ struct KeptSelection {
 pub struct App {
     vault: Vault,
     notes: NoteIndex,
+    /// The folders of notes on disk, so the Notes tab shows a folder that
+    /// has no note yet. They change with the note index.
+    folders: Vec<String>,
     today: Date,
     tab: Tab,
     /// The selected row of each tab, so a tab keeps its place.
@@ -380,6 +387,7 @@ impl App {
         let mut app = App {
             vault: Vault::load(storage)?.with_rules(rules),
             notes: NoteIndex::load(storage)?,
+            folders: browse::note_folders(storage)?,
             today,
             tab: Tab::Next,
             selected: [0; Tab::ALL.len()],
@@ -473,6 +481,11 @@ impl App {
         {
             return format!("new note ({template})");
         }
+        // The line says where the folder goes, because that is the folder
+        // that the tab shows, or `notes/` from another tab.
+        if prompt == Prompt::NewFolder {
+            return format!("new folder in {}{SEPARATOR}", self.target_note_dir());
+        }
         prompt.label().to_string()
     }
 
@@ -493,10 +506,12 @@ impl App {
         // positions of tasks, so they must not stay beside new lists.
         let vault = Vault::load(storage)?.with_rules(rules);
         let notes = NoteIndex::load(storage)?;
+        let folders = browse::note_folders(storage)?;
         let sessions = read_log(storage)?;
         let kept = self.kept_selection();
         self.vault = vault;
         self.notes = notes;
+        self.folders = folders;
         self.sessions = sessions;
         self.refresh_after_reload(kept, "reloaded");
         Ok(())
@@ -522,7 +537,11 @@ impl App {
                 Ok((read_log(storage)?, on_disk))
             })
             .transpose()?;
-        let read_notes = notes.then(|| NoteIndex::load(storage)).transpose()?;
+        let read_notes = notes
+            .then(|| -> CliResult<_> {
+                Ok((NoteIndex::load(storage)?, browse::note_folders(storage)?))
+            })
+            .transpose()?;
         let mut changed = false;
         if let Some((sessions, on_disk)) = read_lists {
             // The pomodoro log changes when the interface itself logs a
@@ -533,8 +552,9 @@ impl App {
                 changed = true;
             }
         }
-        if let Some(index) = read_notes {
+        if let Some((index, folders)) = read_notes {
             self.notes = index;
+            self.folders = folders;
             changed = true;
         }
         if changed {
@@ -1260,8 +1280,11 @@ impl App {
                 .collect(),
             Tab::Notes => {
                 // A reload can remove the folder. Show the nearest folder
-                // above it that still has notes, or the home folder.
-                while browse::items(self.notes.notes(), &self.folder).is_empty() {
+                // above it that is still on disk or still has notes, or the
+                // home folder. An empty folder on disk stays.
+                while !self.folders.contains(&self.folder)
+                    && browse::items(self.notes.notes(), &self.folder).is_empty()
+                {
                     match browse::parent(&self.folder) {
                         Some(above) => self.folder = above.to_string(),
                         None if self.folder != browse::HOME => {

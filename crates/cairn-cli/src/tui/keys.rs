@@ -628,6 +628,11 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('T', Ask(Prompt::NewTemplate))], |s| {
             When::shown_or_help(s.tab == Tab::Notes, "new template").when(s.normal())
         }),
+        // `N` makes a folder where `n` puts a note: in the folder that the
+        // Notes tab shows, or in `notes/` from another tab.
+        bind(vec![letter('N', Ask(Prompt::NewFolder))], |s| {
+            When::shown_or_help(s.tab == Tab::Notes, "new folder").when(s.normal())
+        }),
         // The journal note of the day that a dated view shows. In the
         // schedule and in the other tabs, the day is today.
         bind(vec![ctrl(JOURNAL_CHORD, Journal)], |s| {
@@ -1323,7 +1328,7 @@ mod tests {
         assert_eq!(action(&app, 'n'), Some(Action::Ask(Prompt::NewNote)));
         assert_eq!(action(&app, 't'), Some(Action::PickTemplate));
         assert_eq!(action(&app, 'T'), Some(Action::Ask(Prompt::NewTemplate)));
-        assert_eq!(action(&app, 'N'), None);
+        assert_eq!(action(&app, 'N'), Some(Action::Ask(Prompt::NewFolder)));
         assert_eq!(action(&app, 'A'), Some(Action::Archive));
         assert_eq!(action_for_event(&app, ctrl('n')), Some(Action::Journal));
         assert_eq!(action_for_event(&app, ctrl('t')), None);
@@ -1332,12 +1337,13 @@ mod tests {
         assert_eq!(action(&app, ';'), Some(Action::EditSettings));
         assert_eq!(action(&app, 'S'), None);
 
-        // The help screen lists the six keys for notes, templates, the
-        // journal, the config file, and the vault settings, also outside the Notes tab and the
-        // Agenda tab.
+        // The help screen lists the seven keys for notes, folders,
+        // templates, the journal, the config file, and the vault settings,
+        // also outside the Notes tab and the Agenda tab.
         let help_entries = help(&app);
         for (keys_label, action_label) in [
             ("n", "new note"),
+            ("N", "new folder"),
             ("t", "from template"),
             ("T", "new template"),
             ("Ctrl+N", "journal"),

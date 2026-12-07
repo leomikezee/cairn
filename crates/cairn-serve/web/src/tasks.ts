@@ -73,6 +73,10 @@ export interface RowOptions {
   onSelect: () => void;
   /** Marks the task done, or reopens it. */
   onToggle: (control: HTMLElement) => void;
+  /** Edits the line in the row, on a double click. */
+  onEdit: () => void;
+  /** True if the row can be dragged to another place in its list. */
+  draggable: boolean;
 }
 
 /** One task in a list, with a checkbox that marks it done or reopens it. */
@@ -83,8 +87,9 @@ export function row(task: Task, options: RowOptions): HTMLElement {
   return h(
     "li",
     {
-      class: `row task${options.selected ? " selected" : ""}${task.completed ? " completed" : ""}`,
+      class: `row task${options.selected ? " selected" : ""}${task.completed ? " completed" : ""}${options.draggable ? " draggable" : ""}`,
       "data-ref": task.ref,
+      draggable: options.draggable ? "true" : null,
     },
     h(
       "button",
@@ -99,7 +104,14 @@ export function row(task: Task, options: RowOptions): HTMLElement {
     ),
     h(
       "button",
-      { type: "button", class: "row-main", onclick: options.onSelect, "aria-pressed": String(options.selected) },
+      {
+        type: "button",
+        class: "row-main",
+        title: "Double-click to edit",
+        onclick: options.onSelect,
+        ondblclick: options.onEdit,
+        "aria-pressed": String(options.selected),
+      },
       line(task),
     ),
     h(
@@ -107,6 +119,7 @@ export function row(task: Task, options: RowOptions): HTMLElement {
       { class: "row-side" },
       rec === undefined ? null : h("span", { class: "rec muted" }, icon("repeat", 14), rec.replace("+", "")),
       due === null ? null : h("span", { class: `pill ${overdue ? "overdue" : "due"}` }, relative(due, options.today)),
+      options.draggable ? h("span", { class: "grip", title: "Drag to reorder", "aria-hidden": "true" }, icon("grip", 16)) : null,
     ),
   );
 }

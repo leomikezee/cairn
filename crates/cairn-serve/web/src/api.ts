@@ -386,6 +386,11 @@ export function deleteTask(ref: string): Promise<Changed> {
   return postJson("/api/tasks/delete", { ref });
 }
 
+/** Moves a task to the line of another task of the same list. */
+export function reorderTask(ref: string, to: string): Promise<Changed> {
+  return postJson("/api/tasks/reorder", { ref, to });
+}
+
 /** Moves the completed tasks of the inbox and the todo list to the archive. */
 export function archiveTasks(): Promise<Changed> {
   return postJson("/api/tasks/archive", {});
@@ -401,6 +406,52 @@ export interface NewNote {
 
 export function createNote(note: NewNote): Promise<NoteSummary> {
   return postJson("/api/notes/new", note);
+}
+
+/** A template of `notes/templates/` with its text. */
+export interface Template {
+  /** The name, such as `meeting` or `work/standup`. */
+  name: string;
+  /** The vault path, such as `notes/templates/meeting.md`. */
+  path: string;
+  text: string;
+}
+
+export function getTemplate(name: string): Promise<Template> {
+  return getJson(withQuery("/api/templates/template", { name }));
+}
+
+/** Creates a template with the starter text. */
+export function createTemplate(name: string): Promise<Template> {
+  return postJson("/api/templates/new", { name });
+}
+
+/** Replaces the text of a template, if it still has the text `base` (409 if not). */
+export function saveTemplate(name: string, base: string, text: string): Promise<Template> {
+  return postJson("/api/templates/save", { name, base, text });
+}
+
+/** Removes a template, if it still has the text `base`. */
+export function deleteTemplate(name: string, base: string): Promise<Changed> {
+  return postJson("/api/templates/delete", { name, base });
+}
+
+/** Creates a folder below `notes/`, such as `projects/kitchen`, and answers its vault path. */
+export function createFolder(folder: string): Promise<{ path: string }> {
+  return postJson("/api/notes/folders/new", { folder });
+}
+
+/**
+ * Replaces the whole text of a note. `base` is the text that the browser
+ * read; if the file has another text now, the server saves nothing (409).
+ */
+export function saveNote(path: string, base: string, text: string): Promise<NoteSummary> {
+  return postJson("/api/notes/save", { path, base, text });
+}
+
+/** Removes the file of a note, if it still has the text `base`. */
+export function deleteNote(path: string, base: string): Promise<Changed> {
+  return postJson("/api/notes/delete", { path, base });
 }
 
 /** The journal note of a day, which the server creates if the day has none. */

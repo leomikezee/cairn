@@ -11,7 +11,11 @@
     "exactOptionalPropertyTypes": true,
     "isolatedModules": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "@codemirror/*": ["./vendor/node_modules/@codemirror/*"],
+      "@lezer/*": ["./vendor/node_modules/@lezer/*"]
+    }
   },
   "include": ["src"]
 }

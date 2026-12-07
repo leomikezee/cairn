@@ -1,7 +1,7 @@
 // The parts that the views share.
 
-import type { Settings, Status, Task } from "../api";
-import { actionBar, toggle, type MessageAction } from "../actions";
+import { reorderTask, type Settings, type Status, type Task } from "../api";
+import { actionBar, inlineEdit, run, toggle, type MessageAction } from "../actions";
 import { empty, h } from "../dom";
 import type { Route, Shell } from "../shell";
 import { details, row } from "../tasks";
@@ -36,16 +36,37 @@ export function clearSelection(root: ParentNode): void {
  * its actions. A press on the checkbox marks the task done or reopens it.
  * The keys j and k move the selection, see main.ts.
  */
-export function taskList(ctx: Context, tasks: Task[], emptyState: string | HTMLElement = "Nothing here."): HTMLElement {
+export function taskList(
+  ctx: Context,
+  tasks: Task[],
+  emptyState: string | HTMLElement = "Nothing here.",
+  reorder = false,
+): HTMLElement {
   if (tasks.length === 0) {
     return typeof emptyState === "string" ? empty(emptyState) : emptyState;
   }
   const list = h("ul", { class: "rows" });
-  for (const task of tasks) {
+  /** The task that is being dragged, and its row. */
+  let dragged: { task: Task; item: HTMLElement } | null = null;
+  const clearDrop = (): void => {
+    for (const other of list.querySelectorAll(".drop-before, .drop-after")) {
+      other.classList.remove("drop-before", "drop-after");
+    }
+  };
+  tasks.forEach((task, position) => {
     const item: HTMLElement = row(task, {
       today: ctx.settings.today,
       selected: false,
+      draggable: reorder,
       onToggle: (control) => toggle(ctx, task, control),
+      onEdit: () => {
+        // Where the details open as a sheet over the list, the first click
+        // of the double click opened them; the edit happens in the list.
+        if (window.matchMedia("(max-width: 1100px)").matches) {
+          ctx.shell.showDetail(null);
+        }
+        inlineEdit(ctx, task, item);
+      },
       onSelect: () => {
         clearSelection(ctx.shell.main);
         item.classList.add("selected");
@@ -53,8 +74,57 @@ export function taskList(ctx: Context, tasks: Task[], emptyState: string | HTMLE
         ctx.shell.showDetail(details(task, ctx.settings.today, actionBar(ctx, task)));
       },
     });
+    item.dataset["position"] = String(position);
+    if (reorder) {
+      // A dragged task takes the line of the task it is dropped on: before
+      // it when it moves up, after it when it moves down, as in the file.
+      item.addEventListener("dragstart", (event) => {
+        dragged = { task, item };
+        item.classList.add("dragging");
+        event.dataTransfer?.setData("text/plain", task.text);
+        if (event.dataTransfer !== null) {
+          event.dataTransfer.effectAllowed = "move";
+        }
+      });
+      item.addEventListener("dragend", () => {
+        item.classList.remove("dragging");
+        clearDrop();
+        dragged = null;
+      });
+      item.addEventListener("dragover", (event) => {
+        const source = dragged;
+        if (source === null || source.task === task) {
+          return;
+        }
+        event.preventDefault();
+        const down = Number(source.item.dataset["position"]) < position;
+        clearDrop();
+        item.classList.add(down ? "drop-after" : "drop-before");
+      });
+      item.addEventListener("dragleave", (event) => {
+        if (!(event.relatedTarget instanceof Node) || !item.contains(event.relatedTarget)) {
+          item.classList.remove("drop-before", "drop-after");
+        }
+      });
+      item.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const moving = dragged;
+        clearDrop();
+        if (moving === null || moving.task === task) {
+          return;
+        }
+        // The row moves at once; the view is drawn again after the save.
+        const down = Number(moving.item.dataset["position"]) < position;
+        item.insertAdjacentElement(down ? "afterend" : "beforebegin", moving.item);
+        void run(
+          ctx,
+          () => reorderTask(moving.task.ref, task.ref),
+          (result) => (result.task === null ? "Moved" : `Moved to line ${result.task.line}`),
+        );
+      });
+    }
     list.appendChild(item);
-  }
+  });
   return list;
 }
 

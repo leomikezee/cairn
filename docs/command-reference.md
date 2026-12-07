@@ -239,6 +239,7 @@ the views hide.
 | `GET /api/notes/note?path=PATH` | A note with its text, its links, its backlinks, its projects, and its tasks |
 | `GET /api/notes/search?q=WORDS` | The notes that contain every word |
 | `GET /api/templates` | The names of the templates in `notes/templates/` |
+| `GET /api/templates/template?name=NAME` | One template: `{"name", "path", "text"}` |
 | `GET /api/timer` | The timer of the vault with the seconds that remain, the work sessions of today, and the pomodoro lengths |
 | `GET /api/events` | A stream of Server-Sent Events: a `change` event after each change of a file of the vault |
 
@@ -258,7 +259,14 @@ the last column does, with the same rules.
 | `POST /api/tasks/move` | `{"ref": "...", "list": "inbox" \| "todo" \| "done", "top": false}` | `cairn task move` |
 | `POST /api/tasks/delete` | `{"ref": "..."}` | `cairn task rm` |
 | `POST /api/tasks/archive` | `{}` | `cairn task archive` |
+| `POST /api/tasks/reorder` | `{"ref": "...", "to": "..."}`. The task takes the line of `to`, in the same list. | `J` and `K` in `cairn tui` |
 | `POST /api/notes/new` | `{"title": "...", "folder": "projects", "template": "meeting"}`. The folder and the template are optional. | `cairn note add` |
+| `POST /api/notes/folders/new` | `{"folder": "projects/kitchen"}`, a folder below `notes/`. A folder without notes shows in `GET /api/notes/folder` too. | `mkdir -p` |
+| `POST /api/templates/new` | `{"name": "work/standup"}`. Creates the template with the starter text and answers `{"name", "path", "text"}`. | `cairn note template edit` |
+| `POST /api/templates/save` | `{"name": "...", "base": "the text read", "text": "the whole new text"}` | Editing the template |
+| `POST /api/templates/delete` | `{"name": "...", "base": "the text read"}` | Removing the file |
+| `POST /api/notes/save` | `{"path": "notes/...md", "base": "the text read", "text": "the whole new text"}` | Editing the note |
+| `POST /api/notes/delete` | `{"path": "notes/...md", "base": "the text read"}` | Removing the file |
 | `POST /api/notes/journal` | `{"date": "2026-11-27"}`. The date is today by default. | `cairn note journal` |
 | `POST /api/timer/start` | `{"ref": "todo:3:k7q", "minutes": 25}`. Both are optional. | `cairn pomo start` |
 | `POST /api/timer/break` | `{"long": false, "minutes": 5}`. Both are optional. | `cairn pomo break` |
@@ -267,8 +275,9 @@ the last column does, with the same rules.
 A change of a task answers `{"message": "...", "task": TASK, "next": TASK}`,
 with the task in its list after the change, and the next task of a
 repeating task. If the line of `ref` changed after the browser read it, the
-server changes nothing and answers 409. The server makes one change at a
-time.
+server changes nothing and answers 409. In the same way, a save or a
+delete of a note answers 409 when the file no longer has the text `base`.
+The server makes one change at a time.
 
 A request of the timer answers the timer as `GET /api/timer` does, with
 `messages`, the lines that `cairn pomo` prints. A start while a timer runs
@@ -649,7 +658,7 @@ To save room, some keys work but show only on the help screen (`?`):
 - Esc where `h` already goes to the folder above
 - `M` on a task of the inbox, where `m` shows
 - `A` outside the Inbox, Next, and Review tabs
-- `n`, `t`, and `T` outside the Notes tab
+- `n`, `N`, `t`, and `T` outside the Notes tab
 - Ctrl+N outside the Agenda tab
 - `p` while a timer runs, and `P` and `b` while no timer runs
 
@@ -664,7 +673,7 @@ The review shows the tasks that the next actions hide.
 | Next | The next actions, as `cairn task next` shows them |
 | Agenda | The tasks by their due dates, in five views: a schedule, a day, a week, a month, and a year. See [the views of the Agenda tab](#the-views-of-the-agenda-tab). |
 | Projects | Each project with its number of open tasks and next actions. The details pane shows the open tasks of the project and its notes. A note belongs to a project if it has a tag with the name of the project, or if an open task of the project refers to it with a `note:` tag. |
-| Notes | The folders and the notes of one folder. With a filter, the id and the title of each note that matches, from every folder. |
+| Notes | The folders and the notes of one folder. A folder without notes shows too, with the count 0. With a filter, the id and the title of each note that matches, from every folder. |
 | Review | The lists of `cairn task review`: a title with a count for each group, and the tasks or the projects of the group below it. The keys for a task work on a task row. |
 
 | Key | Action |
@@ -684,6 +693,7 @@ The review shows the tasks that the next actions hide.
 | `M` | Asks for the list that the selected task moves to. Press `i` for the inbox, `t` for the todo list, or `x` for `done.txt`. The task goes to the end of that list. A move to `done.txt` completes the task, and a move out of it reopens the task. The key of the list that the task is in has no action there, so it cancels like any other key. |
 | `A` | Moves every completed task of the inbox and of the todo list to the end of `done.txt`, as `cairn task archive` does. Works in every tab. The bottom rows show it in the Inbox, Next, and Review tabs. |
 | `n` | Asks for the title of a new note, creates the note, and opens it in the editor. In the Notes tab, the note goes in the shown folder. In the other tabs, it goes in `notes/`. |
+| `N` | Asks for the name of a new folder and creates it where `n` puts a note: in the shown folder of the Notes tab, or in `notes/` from the other tabs. The input line names that folder. A name such as `projects/kitchen` creates the folders inside each other. The Notes tab then shows the new folder. |
 | `t` | Opens a picker of the Handlebars templates in `notes/templates/`, then asks for the title, creates the note from the template, and opens it in the editor. |
 | `T` | Asks for a template name and opens the template `notes/templates/NAME.md` in the editor. If the template does not exist, creates it first with a starter Handlebars text, as `cairn note template edit` does. |
 | Ctrl+N | Opens the journal note of the day in the editor, creating it first if the day has none. The day is the day of a dated Agenda view, or today elsewhere. |

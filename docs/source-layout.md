@@ -71,7 +71,7 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 
 | File | Contents |
 |---|---|
-| `build.rs` | Bundles the TypeScript of the web UI and of its service worker with `esbuild` |
+| `build.rs` | Bundles the TypeScript of the web UI, of its markdown editor, and of its service worker with `esbuild` |
 | `src/lib.rs` | The options of the server, the routes, the run loop, and `/api/status` |
 | `src/api.rs` | The read API: the data of each view, read from the vault for each request |
 | `src/api/tests.rs` | The tests of the read API, on a vault in a temporary folder |
@@ -99,6 +99,8 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/api.ts` | The JSON API, with a type for each answer |
 | `web/src/shell.ts` | The frame: the top bar, the navigation, the panes, and the More sheet of a phone |
 | `web/src/dom.ts` | The helpers that build the DOM, and the icons |
+| `web/src/editor.ts` | The markdown editor of a note, on CodeMirror 6: its own bundle, `editor.js` |
+| `web/vendor/` | The CodeMirror 6 packages, kept in the repository; see its `README.md` |
 | `web/src/dates.ts` | The counting and the formatting of dates |
 | `web/src/theme.ts` | The theme and the mode of the browser |
 | `web/src/tasks.ts` | A task in a list, and the details of a task |

@@ -136,7 +136,7 @@ export class Shell {
       h(
         "a",
         { class: "brand", href: `#/${DEFAULT_VIEW}` },
-        icon("cairn", 26),
+        h("img", { class: "brand-mark", src: "/icons/icon-128.png", width: 32, height: 32, alt: "" }),
         h("span", { class: "brand-text" }, h("strong", {}, "Cairn"), h("span", { class: "muted mono" }, status.vault)),
       ),
       this.captureBar(),

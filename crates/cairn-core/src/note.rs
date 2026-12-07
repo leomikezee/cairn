@@ -556,6 +556,49 @@ fn template_path(name: &str) -> Result<(String, String)> {
     Ok((clean.to_string(), path))
 }
 
+/// Checks a folder below `notes/`, such as `projects/kitchen`, and returns
+/// it without separators at its ends, with its vault path. An empty folder
+/// is `notes/` itself.
+fn notes_folder(folder: &str) -> Result<(&str, String)> {
+    let folder = folder.trim_matches(SEPARATOR);
+    // The note index does not read a hidden folder, so a note in one
+    // would not show anywhere. A name of dots would also leave `notes/`.
+    if folder
+        .split(SEPARATOR)
+        .any(|part| part.starts_with(HIDDEN_PREFIX))
+    {
+        return Err(Error::Invalid(format!(
+            "{folder:?} is not a folder for notes. A folder name does not start with a dot."
+        )));
+    }
+    if folder == TEMPLATES_SUBDIR || folder.starts_with(&format!("{TEMPLATES_SUBDIR}{SEPARATOR}")) {
+        return Err(Error::Invalid(format!(
+            "{TEMPLATES_DIR}/ holds templates, not notes. Use `cairn note template edit` to create a template."
+        )));
+    }
+    let dir = if folder.is_empty() {
+        NOTES_DIR.to_string()
+    } else {
+        join(NOTES_DIR, folder)
+    };
+    Ok((folder, dir))
+}
+
+/// Creates a folder below `notes/`, such as `projects/kitchen`, with the
+/// folders above it, and returns its vault path. The folder follows the
+/// rules of the folder of a new note. A folder that exists is an error, so
+/// that a front end can say so.
+pub fn create_folder<S: Storage + ?Sized>(storage: &mut S, folder: &str) -> Result<String> {
+    let (name, dir) = notes_folder(folder)?;
+    if name.is_empty() {
+        return Err(Error::Invalid("a new folder needs a name".into()));
+    }
+    if !storage.create_dir(&dir)? {
+        return Err(Error::FileExists(dir));
+    }
+    Ok(dir)
+}
+
 /// Returns the file name of a note with this id and this title:
 /// `<id>-<slug>.md`, or `<id>.md` if the slug is empty.
 pub fn file_name(id: &str, title: &str) -> String {
@@ -754,29 +797,7 @@ impl NoteIndex {
         if self.notes.iter().any(|note| note.id == id) {
             return Err(Error::NoteIdTaken(id.to_string()));
         }
-        let folder = new.folder.trim_matches(SEPARATOR);
-        // The note index does not read a hidden folder, so a note in one
-        // would not show anywhere. A name of dots would also leave `notes/`.
-        if folder
-            .split(SEPARATOR)
-            .any(|part| part.starts_with(HIDDEN_PREFIX))
-        {
-            return Err(Error::Invalid(format!(
-                "{folder:?} is not a folder for notes. A folder name does not start with a dot."
-            )));
-        }
-        if folder == TEMPLATES_SUBDIR
-            || folder.starts_with(&format!("{TEMPLATES_SUBDIR}{SEPARATOR}"))
-        {
-            return Err(Error::Invalid(format!(
-                "{TEMPLATES_DIR}/ holds templates, not notes. Use `cairn note template edit` to create a template."
-            )));
-        }
-        let dir = if folder.is_empty() {
-            NOTES_DIR.to_string()
-        } else {
-            join(NOTES_DIR, folder)
-        };
+        let (folder, dir) = notes_folder(new.folder)?;
         let path = join(&dir, &file_name(id, title));
         // The storage refuses a path that is not a vault path, such as one
         // with an empty part.
@@ -1534,6 +1555,35 @@ mod tests {
                 index.create(&mut storage, "9", &new(folder)).is_err(),
                 "{folder:?}"
             );
+        }
+        assert_eq!(storage, before);
+    }
+
+    #[test]
+    fn creates_a_folder_below_notes_once() {
+        let mut storage = MemoryStorage::new();
+        assert_eq!(
+            create_folder(&mut storage, "/projects/kitchen/"),
+            Ok("notes/projects/kitchen".to_string())
+        );
+        assert_eq!(
+            create_folder(&mut storage, "projects/kitchen"),
+            Err(Error::FileExists("notes/projects/kitchen".to_string()))
+        );
+
+        // The rules of the folder of a new note apply, and `notes/` itself
+        // is not a new folder.
+        let before = storage.clone();
+        for folder in [
+            "",
+            "/",
+            "..",
+            ".hidden",
+            "a//b",
+            "templates",
+            "templates/work",
+        ] {
+            assert!(create_folder(&mut storage, folder).is_err(), "{folder:?}");
         }
         assert_eq!(storage, before);
     }

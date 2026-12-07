@@ -20,6 +20,7 @@ const CACHE = `cairn-app-${VERSION}`;
 const APP_FILES = [
   "/",
   "/app.js",
+  "/editor.js",
   "/app.css",
   "/manifest.webmanifest",
   "/icons/icon-128.png",

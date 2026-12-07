@@ -457,7 +457,9 @@ async fn folder(
         let path = query.path.unwrap_or_else(|| browse::HOME.to_string());
         let mut folders = Vec::new();
         let mut summaries = Vec::new();
-        for item in browse::items(notes.notes(), &path) {
+        // A folder without a note yet shows too, so a new folder is there
+        // to open and to fill.
+        for item in browse::items_with_empty_folders(&loaded.storage, notes.notes(), &path)? {
             match item {
                 browse::Item::Folder {
                     name,

@@ -13,12 +13,16 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use cairn_core::note::{NewNote, list_templates};
+use cairn_core::note::{
+    NOTE_EXTENSION, NewNote, TEMPLATES_DIR, create_folder, create_template, list_templates,
+    read_template, remove_template,
+};
+use cairn_core::storage::SEPARATOR;
 use cairn_core::vault::{DONE_NAME, INBOX_NAME, TODO_NAME};
-use cairn_core::{CheckedRef, Entry, Error, ListKind, Position, TaskRef, Vault};
+use cairn_core::{CheckedRef, Entry, Error, ListKind, Note, Position, Storage, TaskRef, Vault};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -34,9 +38,17 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/tasks/move", post(move_task))
         .route("/api/tasks/delete", post(delete))
         .route("/api/tasks/archive", post(archive))
+        .route("/api/tasks/reorder", post(reorder))
         .route("/api/notes/new", post(new_note))
+        .route("/api/notes/folders/new", post(new_folder))
+        .route("/api/notes/save", post(save_note))
+        .route("/api/notes/delete", post(delete_note))
         .route("/api/notes/journal", post(journal))
         .route("/api/templates", get(templates))
+        .route("/api/templates/template", get(template))
+        .route("/api/templates/new", post(new_template))
+        .route("/api/templates/save", post(save_template))
+        .route("/api/templates/delete", post(delete_template))
 }
 
 /// The answer of a change of the tasks.
@@ -81,6 +93,46 @@ struct MoveBody {
     list: String,
     #[serde(default)]
     top: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReorderBody {
+    #[serde(rename = "ref")]
+    reference: String,
+    /// The task whose place the task takes, in the same list. The task
+    /// goes before it when it moves up, and after it when it moves down.
+    to: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewFolderBody {
+    /// The folder below `notes/`, such as `projects/kitchen`.
+    folder: String,
+}
+
+/// The answer of a new folder.
+#[derive(Debug, Serialize)]
+struct FolderCreated {
+    /// The vault path of the folder, such as `notes/projects/kitchen`.
+    path: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveNoteBody {
+    /// The vault path of the note, such as `notes/202611271030-tiles.md`.
+    path: String,
+    /// The text of the file when the browser read it. If the file has
+    /// another text now, nothing is saved.
+    base: String,
+    /// The new text of the whole file.
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteNoteBody {
+    path: String,
+    /// The text of the file when the browser read it.
+    base: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -280,6 +332,93 @@ async fn archive(State(state): State<Arc<AppState>>) -> Result<Json<Changed>, Ap
     .await
 }
 
+/// Moves a task to the place of another task of the same list, as `J` and
+/// `K` do in the terminal. The other lines keep their order.
+async fn reorder(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ReorderBody>,
+) -> Result<Json<Changed>, ApiError> {
+    change(state, move |loaded, _| {
+        let task = checked(&loaded.vault, &body.reference)?;
+        let target = checked(&loaded.vault, &body.to)?;
+        if task.list != target.list {
+            return Err(ApiError::BadRequest(format!(
+                "{task} and {target} are in different lists. Move the task to {} first.",
+                target.list.name()
+            )));
+        }
+        loaded.vault.reorder(task.list, task.index, target.index)?;
+        save(loaded)?;
+        Ok(Changed {
+            message: format!("moved to line {}", target.index + 1),
+            task: view_at(&loaded.vault, task.list, target.index),
+            next: None,
+        })
+    })
+    .await
+}
+
+/// Creates a folder below `notes/`, with the folders above it.
+async fn new_folder(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<NewFolderBody>,
+) -> Result<Json<FolderCreated>, ApiError> {
+    change(state, move |loaded, _| {
+        let path = create_folder(&mut loaded.storage, &body.folder)?;
+        Ok(FolderCreated { path })
+    })
+    .await
+}
+
+/// Checks that the path is a note of the vault and that the file still has
+/// the text that the browser read.
+fn check_note(loaded: &Loaded, path: &str, base: &str) -> Result<(), ApiError> {
+    let index = loaded.notes()?;
+    if !index.notes().iter().any(|note| note.path == path) {
+        return Err(ApiError::NotFound(format!("no note at {path}")));
+    }
+    let text = loaded
+        .storage
+        .read(path)?
+        .ok_or_else(|| ApiError::NotFound(format!("no note at {path}")))?;
+    if text != base {
+        return Err(Error::Changed(path.to_string()).into());
+    }
+    Ok(())
+}
+
+/// Replaces the whole text of a note. A note that another program changed
+/// after the browser read it is not saved.
+async fn save_note(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SaveNoteBody>,
+) -> Result<Json<NoteSummary>, ApiError> {
+    change(state, move |loaded, _| {
+        check_note(loaded, &body.path, &body.base)?;
+        loaded.storage.write(&body.path, &body.text)?;
+        Ok(NoteSummary::of(&Note::parse(&body.path, &body.text)))
+    })
+    .await
+}
+
+/// Removes the file of a note. A note that another program changed after
+/// the browser read it is not removed.
+async fn delete_note(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<DeleteNoteBody>,
+) -> Result<Json<Changed>, ApiError> {
+    change(state, move |loaded, _| {
+        check_note(loaded, &body.path, &body.base)?;
+        loaded.storage.remove(&body.path)?;
+        Ok(Changed {
+            message: format!("removed  {}", body.path),
+            task: None,
+            next: None,
+        })
+    })
+    .await
+}
+
 /// Creates a note, from a template if the request names one.
 async fn new_note(
     State(state): State<Arc<AppState>>,
@@ -324,6 +463,126 @@ async fn journal(
 /// The names of the templates in `notes/templates/`.
 async fn templates(State(state): State<Arc<AppState>>) -> Result<Json<Vec<String>>, ApiError> {
     answer(state, |loaded| Ok(list_templates(&loaded.storage)?)).await
+}
+
+#[derive(Debug, Deserialize)]
+struct TemplateQuery {
+    /// The name of the template, such as `meeting` or `work/standup`.
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TemplateBody {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveTemplateBody {
+    name: String,
+    /// The text of the file when the browser read it. If the file has
+    /// another text now, nothing is saved.
+    base: String,
+    /// The new text of the whole file.
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteTemplateBody {
+    name: String,
+    /// The text of the file when the browser read it.
+    base: String,
+}
+
+/// A template with its text, as the web app edits it.
+#[derive(Debug, Serialize)]
+struct TemplateView {
+    name: String,
+    /// The vault path, such as `notes/templates/meeting.md`.
+    path: String,
+    text: String,
+}
+
+impl TemplateView {
+    /// The template at a vault path, with its name from the path: the part
+    /// below `notes/templates/` without `.md`.
+    fn of(path: String, text: String) -> TemplateView {
+        let below = path
+            .strip_prefix(TEMPLATES_DIR)
+            .and_then(|rest| rest.strip_prefix(SEPARATOR))
+            .unwrap_or(&path);
+        let name = below
+            .strip_suffix(NOTE_EXTENSION)
+            .unwrap_or(below)
+            .to_string();
+        TemplateView { name, path, text }
+    }
+}
+
+/// Reads a template and checks that it still has the text that the
+/// browser read. Returns its vault path.
+fn check_template(loaded: &Loaded, name: &str, base: &str) -> Result<String, ApiError> {
+    let (path, text) = read_template(&loaded.storage, name)?;
+    if text != base {
+        return Err(Error::Changed(path).into());
+    }
+    Ok(path)
+}
+
+/// One template with its text.
+async fn template(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<TemplateQuery>,
+) -> Result<Json<TemplateView>, ApiError> {
+    answer(state, move |loaded| {
+        let (path, text) = read_template(&loaded.storage, &query.name)?;
+        Ok(TemplateView::of(path, text))
+    })
+    .await
+}
+
+/// Creates a template with the starter text, as `cairn note template edit`
+/// does for a missing template. A template that exists is an error.
+async fn new_template(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TemplateBody>,
+) -> Result<Json<TemplateView>, ApiError> {
+    change(state, move |loaded, _| {
+        create_template(&mut loaded.storage, &body.name)?;
+        let (path, text) = read_template(&loaded.storage, &body.name)?;
+        Ok(TemplateView::of(path, text))
+    })
+    .await
+}
+
+/// Replaces the whole text of a template that did not change since the
+/// browser read it.
+async fn save_template(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SaveTemplateBody>,
+) -> Result<Json<TemplateView>, ApiError> {
+    change(state, move |loaded, _| {
+        let path = check_template(loaded, &body.name, &body.base)?;
+        loaded.storage.write(&path, &body.text)?;
+        Ok(TemplateView::of(path, body.text))
+    })
+    .await
+}
+
+/// Removes a template that did not change since the browser read it.
+async fn delete_template(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<DeleteTemplateBody>,
+) -> Result<Json<Changed>, ApiError> {
+    change(state, move |loaded, _| {
+        check_template(loaded, &body.name, &body.base)?;
+        let path = remove_template(&mut loaded.storage, &body.name)?;
+        Ok(Changed {
+            message: format!("removed  {path}"),
+            task: None,
+            next: None,
+        })
+    })
+    .await
 }
 
 #[cfg(test)]

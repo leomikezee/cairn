@@ -132,6 +132,64 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
   return form;
 }
 
+/**
+ * Edits the line of a task in its row: the line becomes a field. Enter, or
+ * a press elsewhere, saves a changed line; Esc puts the row back.
+ */
+export function inlineEdit(ctx: Context, task: Task, item: HTMLElement): void {
+  const main = item.querySelector(".row-main");
+  if (main === null) {
+    return;
+  }
+  const input = h("input", {
+    type: "text",
+    class: "field inline-edit",
+    value: task.text,
+    "aria-label": "Task line",
+    autocomplete: "off",
+    spellcheck: "false",
+  });
+  let finished = false;
+  const finish = (keep: boolean): void => {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    item.setAttribute("draggable", item.classList.contains("draggable") ? "true" : "false");
+    const text = input.value.trim();
+    if (!keep || text === "" || text === task.text) {
+      form.replaceWith(main);
+      return;
+    }
+    input.disabled = true;
+    void run(ctx, () => editTask(task.ref, text), () => "Saved");
+  };
+  const form = h(
+    "form",
+    {
+      class: "row-edit",
+      onsubmit: (event: Event) => {
+        event.preventDefault();
+        finish(true);
+      },
+    },
+    input,
+  );
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", () => finish(true));
+  // A row that is being edited cannot be dragged, so the mouse selects text.
+  item.setAttribute("draggable", "false");
+  main.replaceWith(form);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 /** Asks before a task line is deleted, in place of the buttons. */
 function deleteConfirm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
   const remove: HTMLButtonElement = h(

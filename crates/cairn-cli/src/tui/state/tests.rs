@@ -1536,6 +1536,45 @@ fn creates_a_note_and_a_note_from_a_template_in_the_current_folder() {
 }
 
 #[test]
+fn a_new_folder_shows_in_the_notes_tab_before_it_has_a_note() {
+    let mut storage = storage();
+    let mut app = load(&storage);
+    app.set_tab(Tab::Notes);
+    app.ask(Prompt::NewFolder);
+    assert_eq!(app.prompt_label(Prompt::NewFolder), "new folder in notes/");
+    *app.input_mut().unwrap() = Input::new("projects/kitchen".to_string());
+    // A folder has nothing to open in the editor.
+    assert_eq!(app.submit_at(&mut storage, at(10, 30)).unwrap(), None);
+    assert!(
+        storage
+            .list("notes/projects")
+            .unwrap()
+            .iter()
+            .any(|entry| entry.is_dir && entry.name == "kitchen")
+    );
+    // The tab opens the new folder, though it has no note to show.
+    assert_eq!(app.folder(), "notes/projects/kitchen");
+    assert_eq!(app.message, "created notes/projects/kitchen");
+    assert!(texts(&app).is_empty());
+
+    // Another start of the interface finds the empty folder on disk.
+    let mut fresh = load(&storage);
+    fresh.set_tab(Tab::Notes);
+    assert!(
+        texts(&fresh).contains(&"projects/  (0)"),
+        "{:?}",
+        texts(&fresh)
+    );
+
+    // The same folder again is an error, and changes nothing.
+    let before = storage.clone();
+    fresh.ask(Prompt::NewFolder);
+    *fresh.input_mut().unwrap() = Input::new("projects".to_string());
+    assert!(fresh.submit_at(&mut storage, at(10, 31)).is_err());
+    assert_eq!(storage, before);
+}
+
+#[test]
 fn opening_the_template_picker_without_templates_shows_a_message() {
     let storage = MemoryStorage::new();
     let mut app = load(&storage);

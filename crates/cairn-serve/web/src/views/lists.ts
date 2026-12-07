@@ -103,7 +103,9 @@ export async function listView(ctx: Context, source: ListName | "next"): Promise
           )
         : null,
     );
-    replace(body, taskList(ctx, shown, emptyState(ctx, source)));
+    // The inbox, the todo list, and the next actions show the lines in the
+    // order of the file, so a drag changes that order. The archive does not.
+    replace(body, taskList(ctx, shown, emptyState(ctx, source), source !== "done"));
   };
   draw();
 

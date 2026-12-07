@@ -18,10 +18,18 @@ const ICONS_DIR: &str = "../../icons";
 /// folder of the build, and the form of the bundle. The page loads the app
 /// as a module. A service worker is a classic script in every browser, so
 /// its bundle is a function that runs at once.
-const BUNDLES: [(&str, &str, &str); 2] = [
+/// The markdown editor is its own bundle, so the app loads CodeMirror only
+/// when a person edits a note.
+const BUNDLES: [(&str, &str, &str); 3] = [
     ("web/src/main.ts", "app.js", "esm"),
+    ("web/src/editor.ts", "editor.js", "esm"),
     ("web/worker/sw.ts", "sw.js", "iife"),
 ];
+/// The packages that the repository keeps, such as CodeMirror. They are in
+/// the layout of npm, so esbuild finds the imports between them, and
+/// `NODE_PATH` lets it find the imports of `web/src/` too. No npm runs in a
+/// build. `scripts/vendor-codemirror.sh` fetches them again.
+const VENDOR_DIR: &str = "web/vendor/node_modules";
 /// The environment variable that names the esbuild program.
 const ESBUILD_VARIABLE: &str = "ESBUILD";
 /// The esbuild program when the variable is not set.
@@ -47,7 +55,13 @@ fn main() {
 fn bundle_one(esbuild: &OsString, entry: &str, bundle: &Path, format: &str) {
     let mut outfile = OsString::from("--outfile=");
     outfile.push(bundle);
+    let vendor = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR")
+            .expect("cargo sets CARGO_MANIFEST_DIR for a build script"),
+    )
+    .join(VENDOR_DIR);
     let status = Command::new(esbuild)
+        .env("NODE_PATH", vendor)
         .arg(entry)
         .arg("--bundle")
         .arg("--minify")

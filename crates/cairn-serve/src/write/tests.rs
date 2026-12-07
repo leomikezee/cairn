@@ -325,3 +325,219 @@ async fn the_journal_note_of_a_day_is_created_once() {
         original("journal/2026-11-27.md")
     );
 }
+
+#[tokio::test]
+async fn reorder_moves_a_task_to_the_place_of_another_task() {
+    let dir = vault();
+    let paint = ref_of(dir.path(), "todo", "Paint the wall +kitchen").await;
+    let order = ref_of(
+        dir.path(),
+        "todo",
+        "(A) 2026-11-20 Order the tiles +kitchen @phone due:2026-11-30",
+    )
+    .await;
+    let (status, changed) = post(
+        dir.path(),
+        "/api/tasks/reorder",
+        json!({ "ref": paint, "to": order }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["task"]["text"], "Paint the wall +kitchen");
+    assert_eq!(changed["task"]["line"], 1);
+    assert!(
+        file(dir.path(), "todo.txt").starts_with("Paint the wall +kitchen\n(A) 2026-11-20 Order"),
+        "{}",
+        file(dir.path(), "todo.txt")
+    );
+}
+
+#[tokio::test]
+async fn reorder_stays_in_one_list() {
+    let dir = vault();
+    let idea = ref_of(dir.path(), "inbox", "An idea").await;
+    let paint = ref_of(dir.path(), "todo", "Paint the wall +kitchen").await;
+    let (status, _) = post(
+        dir.path(),
+        "/api/tasks/reorder",
+        json!({ "ref": idea, "to": paint }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(file(dir.path(), "inbox.txt"), original("inbox.txt"));
+    assert_eq!(file(dir.path(), "todo.txt"), original("todo.txt"));
+}
+
+const PAINT_NOTE: &str = "notes/202611271040-paint.md";
+
+#[tokio::test]
+async fn a_note_is_saved_only_over_the_text_that_the_browser_read() {
+    let dir = vault();
+    let (_, note) = get(dir.path(), &format!("/api/notes/note?path={PAINT_NOTE}")).await;
+    let base = note["text"].as_str().unwrap().to_string();
+    assert_eq!(base, original(PAINT_NOTE));
+
+    let text = "# Paint plan\n\nTwo coats. Back to [[Tiles]].\n";
+    let (status, saved) = post(
+        dir.path(),
+        "/api/notes/save",
+        json!({ "path": PAINT_NOTE, "base": base, "text": text }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["title"], "Paint plan");
+    assert_eq!(file(dir.path(), PAINT_NOTE), text);
+
+    // The old text is not the text of the file any more.
+    let (status, _) = post(
+        dir.path(),
+        "/api/notes/save",
+        json!({ "path": PAINT_NOTE, "base": base, "text": "lost" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(file(dir.path(), PAINT_NOTE), text);
+}
+
+#[tokio::test]
+async fn only_a_note_can_be_saved_or_deleted() {
+    let dir = vault();
+    let base = original("todo.txt");
+    let (status, _) = post(
+        dir.path(),
+        "/api/notes/save",
+        json!({ "path": "todo.txt", "base": base, "text": "gone" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post(
+        dir.path(),
+        "/api/notes/delete",
+        json!({ "path": "todo.txt", "base": base }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(file(dir.path(), "todo.txt"), base);
+}
+
+#[tokio::test]
+async fn delete_removes_a_note_that_did_not_change() {
+    let dir = vault();
+    let (status, _) = post(
+        dir.path(),
+        "/api/notes/delete",
+        json!({ "path": PAINT_NOTE, "base": "an older text" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(dir.path().join(PAINT_NOTE).exists());
+
+    let (status, changed) = post(
+        dir.path(),
+        "/api/notes/delete",
+        json!({ "path": PAINT_NOTE, "base": original(PAINT_NOTE) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert!(!dir.path().join(PAINT_NOTE).exists());
+}
+
+#[tokio::test]
+async fn a_new_folder_shows_in_its_folder_before_it_has_a_note() {
+    let dir = vault();
+    let (status, created) = post(
+        dir.path(),
+        "/api/notes/folders/new",
+        json!({ "folder": "projects/kitchen" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["path"], "notes/projects/kitchen");
+    assert!(dir.path().join("notes/projects/kitchen").is_dir());
+
+    let (_, folder) = get(dir.path(), "/api/notes/folder?path=notes/projects").await;
+    assert_eq!(
+        folder["folders"],
+        json!([{ "name": "kitchen", "path": "notes/projects/kitchen", "notes": 0 }])
+    );
+
+    // The same folder again, or a folder outside notes/, changes nothing.
+    let (status, _) = post(
+        dir.path(),
+        "/api/notes/folders/new",
+        json!({ "folder": "projects/kitchen" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(
+        dir.path(),
+        "/api/notes/folders/new",
+        json!({ "folder": "../outside" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!dir.path().join("outside").exists());
+}
+
+#[tokio::test]
+async fn a_template_is_created_read_saved_and_deleted() {
+    let dir = vault();
+    let (status, created) = post(
+        dir.path(),
+        "/api/templates/new",
+        json!({ "name": "work/standup.md" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["name"], "work/standup");
+    assert_eq!(created["path"], "notes/templates/work/standup.md");
+    let base = created["text"].as_str().unwrap().to_string();
+    assert_eq!(file(dir.path(), "notes/templates/work/standup.md"), base);
+    // A template that exists is not created again.
+    let (status, _) = post(
+        dir.path(),
+        "/api/templates/new",
+        json!({ "name": "work/standup" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (_, read) = get(dir.path(), "/api/templates/template?name=work/standup").await;
+    assert_eq!(read["text"], base);
+
+    let text = "# {{title}}\n\n## Yesterday\n\n## Today\n";
+    let (status, saved) = post(
+        dir.path(),
+        "/api/templates/save",
+        json!({ "name": "work/standup", "base": base, "text": text }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(file(dir.path(), "notes/templates/work/standup.md"), text);
+    // The old text is not the text of the file any more.
+    let (status, _) = post(
+        dir.path(),
+        "/api/templates/save",
+        json!({ "name": "work/standup", "base": base, "text": "lost" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = post(
+        dir.path(),
+        "/api/templates/delete",
+        json!({ "name": "work/standup", "base": base }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, _) = post(
+        dir.path(),
+        "/api/templates/delete",
+        json!({ "name": "work/standup", "base": text }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!dir.path().join("notes/templates/work/standup.md").exists());
+    let (status, _) = get(dir.path(), "/api/templates/template?name=work/standup").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

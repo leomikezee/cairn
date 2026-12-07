@@ -11,9 +11,11 @@ impl App {
     /// a selected task.
     pub fn ask(&mut self, prompt: Prompt) {
         let text = match prompt {
-            Prompt::Add | Prompt::NewNote | Prompt::NewNoteFromTemplate | Prompt::NewTemplate => {
-                String::new()
-            }
+            Prompt::Add
+            | Prompt::NewNote
+            | Prompt::NewNoteFromTemplate
+            | Prompt::NewTemplate
+            | Prompt::NewFolder => String::new(),
             Prompt::Filter => self.filter.clone(),
             // A person changes the line as it is in the file.
             Prompt::Edit => {
@@ -105,6 +107,8 @@ impl App {
                 let path = self.edit_template(storage, &text)?;
                 return Ok(Some(path));
             }
+            // A folder has nothing to open in the editor, so it returns no path.
+            Prompt::NewFolder => self.create_folder(storage, &text)?,
             Prompt::Filter => {}
         }
         Ok(None)

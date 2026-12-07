@@ -166,7 +166,9 @@ function listen(app: App): void {
     pending = window.setTimeout(() => {
       void app.timer.refresh();
       const busy =
-        typing(document.activeElement) || app.shell.hasDetail() || document.querySelector("dialog[open]") !== null;
+        typing(document.activeElement) ||
+        app.shell.hasDetail() ||
+        document.querySelector("dialog[open], .note-editor") !== null;
       if (busy) {
         void counts(app.shell);
       } else {
@@ -255,7 +257,23 @@ async function start(): Promise<void> {
         void draw(running);
       }
     });
-    window.addEventListener("hashchange", () => void draw(running));
+    // A note with unsaved changes in the editor asks before another place
+    // replaces it. The address goes back if the person keeps the changes.
+    let shown = window.location.hash;
+    window.addEventListener("hashchange", () => {
+      if (window.location.hash === shown) {
+        return;
+      }
+      if (
+        document.querySelector(".note-editor[data-dirty]") !== null &&
+        !window.confirm("Discard your changes to this note?")
+      ) {
+        window.location.hash = shown;
+        return;
+      }
+      shown = window.location.hash;
+      void draw(running);
+    });
     await draw(running);
   } catch (error) {
     replace(root, h("div", { class: "page" }, h("h1", {}, "Cairn"), failure(error)));

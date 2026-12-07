@@ -381,9 +381,16 @@ select:disabled {
   background: var(--bg);
 }
 
+/*
+ * Three columns: the brand, the capture bar, and the timer. The two side
+ * columns always have the same width, so the capture bar sits in the
+ * middle of the window; a long vault path or timer task is cut with an
+ * ellipsis instead of pushing the bar aside.
+ */
 .topbar {
   grid-area: top;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 2fr) minmax(0, 1fr);
   align-items: center;
   gap: 16px;
   padding: 10px 20px;
@@ -392,6 +399,8 @@ select:disabled {
 }
 
 .brand {
+  grid-column: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -399,18 +408,26 @@ select:disabled {
   text-decoration: none;
 }
 
-.brand .icon {
-  color: var(--accent);
+/* The app icon from icons/ of the repository: dark, so it keeps its own rounded square. */
+.brand-mark {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   line-height: 1.2;
 }
 
 .brand-text .mono {
+  overflow: hidden;
   font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .rail {
@@ -519,6 +536,106 @@ select:disabled {
 
 .frame.has-detail .content {
   grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+
+/*
+ * The markdown editor of a note (editor.ts): it takes the whole pane of
+ * the view, with the head and the toolbar at the top and the editor below,
+ * and a preview beside the editor on request.
+ */
+.pane:has(> .note-editor) {
+  padding-bottom: 0;
+}
+
+.note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+
+.editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.editor-head h1 {
+  overflow-wrap: anywhere;
+}
+
+.editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--bg-rail);
+}
+
+.editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-right: auto;
+}
+
+.editor-bar .icon-button {
+  width: 34px;
+  min-height: 34px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.editor-bar .icon-button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.editor-bar .icon-button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.editor-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 16px;
+}
+
+.note-editor.with-preview .editor-body {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.editor-host {
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--field);
+}
+
+.editor-host:focus-within {
+  border-color: var(--accent);
+}
+
+.editor-preview {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 20px;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius-m);
+}
+
+.note-body[title] {
+  cursor: text;
 }
 
 .pane {
@@ -700,6 +817,48 @@ select:disabled {
   align-items: center;
   gap: 6px;
   padding-top: 1px;
+}
+
+/* Reordering by drag: a handle that shows on hover, and a line where the row lands. */
+.grip {
+  display: inline-flex;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: grab;
+}
+
+.row.draggable:hover .grip,
+.row.draggable:focus-within .grip {
+  opacity: 1;
+}
+
+.row.dragging {
+  opacity: 0.45;
+}
+
+.row.drop-before {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+
+.row.drop-after {
+  box-shadow: 0 2px 0 var(--accent);
+}
+
+/* The line of a task, edited in its row after a double click. */
+.row-edit {
+  min-width: 0;
+}
+
+.row-edit .inline-edit {
+  min-height: 32px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+@media (hover: none) {
+  .grip {
+    display: none;
+  }
 }
 
 .row.completed .line {
@@ -1416,7 +1575,9 @@ a.card:hover {
 /* Capture, actions, and messages. */
 
 .capture-bar {
-  flex: 1 1 360px;
+  grid-column: 2;
+  justify-self: center;
+  width: 100%;
   max-width: 680px;
   display: flex;
   align-items: center;
@@ -1651,13 +1812,15 @@ button.segment {
 
 .notes-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 14px;
 }
 
+/* On a narrow screen the search takes its own line, above the buttons. */
 .notes-tools .search {
-  flex: 1;
+  flex: 1 1 260px;
   margin-bottom: 0;
 }
 
@@ -1675,16 +1838,20 @@ button.segment {
 /* The timer and the live updates. */
 
 .topbar-end {
+  grid-column: 3;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-left: auto;
 }
 
 .timer-chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   max-width: 340px;
   min-height: 36px;
   padding: 0 12px;
@@ -1857,6 +2024,15 @@ button.segment {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* No room for two columns: the preview takes the place of the editor. */
+  .note-editor.with-preview .editor-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .note-editor.with-preview .editor-host {
+    display: none;
+  }
+
   .detail-pane {
     position: fixed;
     top: 0;
@@ -1947,9 +2123,15 @@ button.segment {
     border-radius: 20px 20px 0 0;
   }
 
+  /* The capture bar is the button at the bottom here, so its column goes. */
   .topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
     padding: 8px 16px;
     padding-top: max(8px, env(safe-area-inset-top));
+  }
+
+  .topbar-end {
+    grid-column: 2;
   }
 
   .content {

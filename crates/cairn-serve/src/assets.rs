@@ -18,6 +18,9 @@ use crate::AppState;
 pub const INDEX_PATH: &str = "/";
 /// The path of the bundle of the TypeScript.
 pub const SCRIPT_PATH: &str = "/app.js";
+/// The path of the bundle of the markdown editor. The app loads it only
+/// when a person edits a note.
+pub const EDITOR_PATH: &str = "/editor.js";
 /// The path of the styles. The login page uses them too, so a browser
 /// without the token can load them.
 pub const STYLE_PATH: &str = "/app.css";
@@ -31,6 +34,7 @@ pub const ICONS_PREFIX: &str = "/icons/";
 
 const INDEX: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/app.js"));
+const EDITOR: &str = include_str!(concat!(env!("OUT_DIR"), "/editor.js"));
 const STYLE: &str = include_str!("../web/app.css");
 const MANIFEST: &str = include_str!("../web/manifest.webmanifest");
 const WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/sw.js"));
@@ -67,6 +71,7 @@ fn files_hash() -> u64 {
     for file in [
         INDEX.as_bytes(),
         SCRIPT.as_bytes(),
+        EDITOR.as_bytes(),
         STYLE.as_bytes(),
         MANIFEST.as_bytes(),
         ICON_512,
@@ -83,6 +88,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route(INDEX_PATH, get(|| async { file(HTML, INDEX) }))
         .route(SCRIPT_PATH, get(|| async { file(JAVASCRIPT, SCRIPT) }))
+        .route(EDITOR_PATH, get(|| async { file(JAVASCRIPT, EDITOR) }))
         .route(STYLE_PATH, get(|| async { file(CSS, STYLE) }))
         .route(
             MANIFEST_PATH,
