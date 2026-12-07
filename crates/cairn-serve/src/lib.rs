@@ -9,8 +9,11 @@
 //! The server listens on a loopback address by default. Another address
 //! needs a token, see [`Options::check`] and the module [`auth`].
 
+mod api;
 mod assets;
 mod auth;
+mod clock;
+mod model;
 
 use std::io;
 use std::net::SocketAddr;
@@ -20,6 +23,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router, middleware};
+use cairn_core::Date;
 use serde::Serialize;
 
 /// The path of the API that reports the server and the vault.
@@ -70,6 +74,16 @@ pub enum Error {
 pub struct AppState {
     pub vault: PathBuf,
     pub token: Option<String>,
+    /// A fixed date for the tests. `None` reads the clock at each request,
+    /// so the views follow the date while the server runs.
+    pub fixed_today: Option<Date>,
+}
+
+impl AppState {
+    /// Returns the date that decides what the views hide.
+    pub fn today(&self) -> Option<Date> {
+        self.fixed_today.or_else(clock::today)
+    }
 }
 
 /// Runs the server until the process gets Ctrl+C or SIGTERM. `on_ready`
@@ -88,6 +102,7 @@ pub fn run(options: Options, on_ready: impl FnOnce(SocketAddr)) -> Result<(), Er
         let state = Arc::new(AppState {
             vault: options.vault,
             token: options.token,
+            fixed_today: None,
         });
         axum::serve(listener, router(state))
             .with_graceful_shutdown(shutdown())
@@ -101,6 +116,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .merge(assets::routes())
         .merge(auth::routes())
+        .merge(api::routes())
         .route(STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(state.clone(), auth::check))
         .with_state(state)

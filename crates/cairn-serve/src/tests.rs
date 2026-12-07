@@ -19,6 +19,7 @@ fn app(token: Option<&str>) -> Router {
     router(Arc::new(AppState {
         vault: PathBuf::from("/home/you/vault"),
         token: token.map(str::to_string),
+        fixed_today: None,
     }))
 }
 

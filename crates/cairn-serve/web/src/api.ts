@@ -1,6 +1,6 @@
-// The JSON API of `cairn serve`. Each function matches one route in
-// crates/cairn-serve/src. The types match the Rust types that the server
-// serializes.
+// The JSON API of `cairn serve`. Each type matches a type in
+// crates/cairn-serve/src/model.rs, and each function matches one route in
+// crates/cairn-serve/src/api.rs. A date is a text in the form YYYY-MM-DD.
 
 /** The answer of `/api/status`. */
 export interface Status {
@@ -10,23 +10,306 @@ export interface Status {
   vault: string;
 }
 
-const STATUS_PATH = "/api/status";
+/** The kind of one part of a task line. */
+export type PartKind =
+  | "space"
+  | "completion"
+  | "date"
+  | "priority"
+  | "project"
+  | "context"
+  | "due"
+  | "tag"
+  | "text";
+
+export interface Part {
+  text: string;
+  kind: PartKind;
+}
+
+export type ListName = "inbox" | "todo" | "done";
+
+export interface Task {
+  /** The reference with the code of the line, such as `todo:3:k7q`. */
+  ref: string;
+  list: ListName;
+  /** The line number in the file. The first line is 1. */
+  line: number;
+  /** The whole line, as it is in the file. */
+  text: string;
+  /** The text after the completion mark, the priority, and the dates. */
+  body: string;
+  completed: boolean;
+  priority: string | null;
+  created: string | null;
+  completed_on: string | null;
+  due: string | null;
+  projects: string[];
+  contexts: string[];
+  tags: [string, string][];
+  /** The id of the note that the `note:` tag names. */
+  note: string | null;
+  /** The parts of the line. Their texts, joined, are the line. */
+  parts: Part[];
+}
+
+export interface Lengths {
+  work: number;
+  short_break: number;
+  long_break: number;
+  long_break_every: number;
+}
+
+export interface Settings {
+  /** The date of the server, which decides what the views hide. */
+  today: string;
+  ganzhi: boolean;
+  pomo: Lengths;
+}
+
+export interface TaskList {
+  name: string;
+  tasks: Task[];
+}
+
+export interface Project {
+  name: string;
+  open: number;
+  next: number;
+}
+
+export interface NoteSummary {
+  path: string;
+  id: string;
+  title: string;
+  /** The title, or the first line of a journal note named after its date. */
+  label: string;
+  kind: string | null;
+  tags: string[];
+  /** The day of a journal note. */
+  journal: string | null;
+}
+
+export interface ProjectDetail {
+  name: string;
+  tasks: Task[];
+  notes: NoteSummary[];
+}
+
+export interface DueTask {
+  date: string;
+  task: Task;
+}
+
+export interface Link {
+  note: NoteSummary | null;
+  broken: string | null;
+}
+
+export interface NoteDetail extends NoteSummary {
+  aliases: string[];
+  /** The whole text of the file. */
+  text: string;
+  /** The lines after the front matter. */
+  body: string;
+  links: Link[];
+  backlinks: NoteSummary[];
+  projects: string[];
+  /** The open tasks that refer to the note. */
+  tasks: Task[];
+}
+
+export interface FolderItem {
+  name: string;
+  path: string;
+  notes: number;
+}
+
+export interface Folder {
+  path: string;
+  parent: string | null;
+  folders: FolderItem[];
+  notes: NoteSummary[];
+}
+
+export type Phase = "work" | "short-break" | "long-break";
+
+export interface Session {
+  /** The start as `YYYY-MM-DD HH:MM`. */
+  start: string;
+  minutes: number;
+  phase: Phase;
+  task: string;
+}
+
+export interface Day {
+  date: string;
+  due: Task[];
+  done: Task[];
+  journal: NoteSummary | null;
+  sessions: Session[];
+  work_minutes: number;
+}
+
+export interface DayCounts {
+  due: number;
+  done: number;
+  projects: string[];
+  journal: NoteSummary | null;
+  pomodoros: number;
+}
+
+export interface Month {
+  title: string;
+  short_title: string;
+  ganzhi: boolean;
+  first: string;
+  last: string;
+  /** The days of each week, Monday first. A place outside the month is null. */
+  weeks: (string | null)[][];
+}
+
+export interface MonthDetail extends Month {
+  /** The counts of the days that have something. */
+  days: Record<string, DayCounts>;
+}
+
+export interface Year {
+  months: Month[];
+  days: Record<string, DayCounts>;
+}
+
+export type SectionKind =
+  | "inbox"
+  | "unarchived"
+  | "overdue"
+  | "due_soon"
+  | "context"
+  | "tag"
+  | "done";
+
+export interface Section {
+  kind: SectionKind;
+  title: string;
+  tasks: Task[];
+}
+
+export interface Review {
+  sections: Section[];
+  stalled_projects: string[];
+  done: Section;
+}
+
+/** What a list shows: open tasks, completed tasks, or both. */
+export type Show = "open" | "completed" | "all";
+
+/** An answer that is not a success, with the message of the server. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 const LOGIN_PATH = "/login";
 const UNAUTHORIZED = 401;
+
+/** Returns a path with its query parameters. Parameters without a value are left out. */
+function withQuery(path: string, parameters: Record<string, string | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(parameters)) {
+    if (value !== undefined) {
+      query.set(name, value);
+    }
+  }
+  const text = query.toString();
+  return text === "" ? path : `${path}?${text}`;
+}
 
 /** Reads a JSON answer. A request without the token opens the login page. */
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
   if (response.status === UNAUTHORIZED) {
     window.location.assign(LOGIN_PATH);
-    throw new Error("This server needs its token.");
+    throw new ApiError(response.status, "This server needs its token.");
   }
   if (!response.ok) {
-    throw new Error(`${path}: ${response.status} ${response.statusText}`);
+    let message = `${response.status} ${response.statusText}`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      message = body.error ?? message;
+    } catch {
+      // The answer has no JSON, so the status is the message.
+    }
+    throw new ApiError(response.status, message);
   }
   return (await response.json()) as T;
 }
 
 export function getStatus(): Promise<Status> {
-  return getJson<Status>(STATUS_PATH);
+  return getJson("/api/status");
+}
+
+export function getSettings(): Promise<Settings> {
+  return getJson("/api/settings");
+}
+
+export function getList(name: ListName, show?: Show): Promise<TaskList> {
+  return getJson(withQuery(`/api/lists/${name}`, { show }));
+}
+
+export function getNext(): Promise<TaskList> {
+  return getJson("/api/next");
+}
+
+/** The tasks that a query such as `@home +kitchen tiles` matches. */
+export function getTasks(query: string, show?: Show): Promise<Task[]> {
+  return getJson(withQuery("/api/tasks", { q: query, show }));
+}
+
+export function getProjects(): Promise<Project[]> {
+  return getJson("/api/projects");
+}
+
+/** One project, by its name without the `+`. */
+export function getProject(name: string): Promise<ProjectDetail> {
+  return getJson(`/api/projects/${encodeURIComponent(name)}`);
+}
+
+/** The due tasks up to `until`, overdue tasks included. */
+export function getAgenda(until?: string): Promise<DueTask[]> {
+  return getJson(withQuery("/api/agenda", { until }));
+}
+
+export function getDay(date: string): Promise<Day> {
+  return getJson(`/api/days/${date}`);
+}
+
+/** The month of a date. Without a date, the month of today. */
+export function getMonth(date?: string): Promise<MonthDetail> {
+  return getJson(withQuery("/api/month", { date }));
+}
+
+/** The year of a date. Without a date, the year of today. */
+export function getYear(date?: string): Promise<Year> {
+  return getJson(withQuery("/api/year", { date }));
+}
+
+export function getReview(): Promise<Review> {
+  return getJson("/api/review");
+}
+
+/** A folder of notes. Without a path, the folder `notes`. */
+export function getFolder(path?: string): Promise<Folder> {
+  return getJson(withQuery("/api/notes/folder", { path }));
+}
+
+export function getNote(path: string): Promise<NoteDetail> {
+  return getJson(withQuery("/api/notes/note", { path }));
+}
+
+export function searchNotes(query: string): Promise<NoteSummary[]> {
+  return getJson(withQuery("/api/notes/search", { q: query }));
 }

@@ -472,6 +472,8 @@ for _ in $(seq 50); do
 done
 has "serve answers /api/status" "$out" '"vault":"vault"'
 has "serve prints its address" "$(cat "$work/serve.log")" "http://127.0.0.1:$port"
+out="$(curl --silent --fail "http://127.0.0.1:$port/api/next")"
+has "serve answers /api/next" "$out" '"name":"next","tasks":['
 out="$(curl --silent --fail "http://127.0.0.1:$port/")"
 has "serve serves the page of the app" "$out" '<script type="module" src="/app.js">'
 kill "$server"

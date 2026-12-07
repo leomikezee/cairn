@@ -73,6 +73,10 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 |---|---|
 | `build.rs` | Bundles the TypeScript of the web UI with `esbuild` |
 | `src/lib.rs` | The options of the server, the routes, the run loop, and `/api/status` |
+| `src/api.rs` | The read API: the data of each view, read from the vault for each request |
+| `src/api/tests.rs` | The tests of the read API, on a vault in a temporary folder |
+| `src/model.rs` | The JSON types of the API. `web/src/api.ts` has a twin of each one. |
+| `src/clock.rs` | The date of the server |
 | `src/assets.rs` | The embedded files of the web UI: the page, the bundle, and the styles |
 | `src/auth.rs` | The token check, the login page, and the cookie |
 | `src/tests.rs` | The tests of the routes and of the token check |

@@ -201,6 +201,33 @@ refuses to start without it. With a token, every request must give it:
 - A script sends the header `Authorization: Bearer <token>`.
 
 Use a long random token, for example the output of `openssl rand -hex 32`.
+
+The web app reads the vault through a JSON API, and a script can use it
+too. Each request reads the files again, so an answer shows the vault as
+it is now. A date is `YYYY-MM-DD`, and the date of the server decides what
+the views hide.
+
+| Request | Answer |
+|---|---|
+| `GET /api/status` | The version of Cairn and the name of the vault folder |
+| `GET /api/settings` | The date of the server, the 干支 setting, and the pomodoro lengths |
+| `GET /api/lists/LIST?show=open\|completed\|all` | The tasks of `inbox`, `todo`, or `done` |
+| `GET /api/next` | The next actions |
+| `GET /api/tasks?q=QUERY&show=...` | The tasks that a query such as `@home +kitchen tiles` matches |
+| `GET /api/projects` | The projects with their counts |
+| `GET /api/projects/NAME` | The open tasks and the notes of a project |
+| `GET /api/agenda?until=DATE` | The due tasks up to the date, overdue tasks included. The default is one year ahead. |
+| `GET /api/days/DATE` | The tasks due and done on a day, its journal note, and its pomodoro sessions |
+| `GET /api/month?date=DATE` | The weeks of a month and the counts of its days |
+| `GET /api/year?date=DATE` | The months of a year and the counts of its days |
+| `GET /api/review` | The weekly review |
+| `GET /api/notes/folder?path=PATH` | The folders and the notes in a folder. The default is `notes`. |
+| `GET /api/notes/note?path=PATH` | A note with its text, its links, its backlinks, its projects, and its tasks |
+| `GET /api/notes/search?q=WORDS` | The notes that contain every word |
+
+Each task in an answer has `ref`, its reference with the code of its line,
+such as `todo:3:k7q`, and `parts`, the parts of its line. An error is
+`{"error": "MESSAGE"}` with a status of 400, 404, 409, or 500.
 The server speaks HTTP, not HTTPS. To install the app on a phone, reach the
 server through a VPN or a reverse proxy that adds HTTPS, because a browser
 installs a PWA only from HTTPS or from `localhost`.
