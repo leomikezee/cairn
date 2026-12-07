@@ -2,7 +2,7 @@
 //! belong to a note.
 
 use cairn_core::date::LocalTime;
-use cairn_core::note::{edit_template, list_templates, NOTES_DIR, TEMPLATES_DIR};
+use cairn_core::note::{NOTES_DIR, TEMPLATES_DIR, edit_template, list_templates};
 use cairn_core::storage::SEPARATOR;
 use cairn_core::{Link, NewNote};
 

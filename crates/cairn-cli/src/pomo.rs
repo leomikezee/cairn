@@ -1,30 +1,24 @@
 //! The `cairn pomo` commands.
 //!
 //! No process runs while a timer runs. `start` and `break` write the timer
-//! to a state file outside the vault. `status`, `stop`, and `wait` read that
-//! file and compare it with the current time. A work session or a break
-//! that ran to its end goes to `pomodoro.txt` in the vault. `log` reads
-//! `pomodoro.txt`.
+//! to `pomodoro.state` in the vault, so every device that opens the vault
+//! shows the same timer. `status`, `stop`, and `wait` read that file and
+//! compare it with the current time. A work session or a break that ran to
+//! its end goes to `pomodoro.txt` in the vault. `log` reads `pomodoro.txt`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use cairn_core::pomodoro::{
-    self, append_session, format_clock, read_log, Phase, Session, Stopped, Timer,
+    self, Phase, Session, Stopped, Timer, append_session, clear_timer, format_clock, load_timer,
+    read_log, save_timer,
 };
-use cairn_core::{CheckedRef, DirStorage, Storage, Vault};
+use cairn_core::{CheckedRef, Storage, Vault};
 
-use crate::app::{fail, run_command, CliResult, Clock, Ctx};
+use crate::app::{CliResult, Clock, Ctx, fail, run_command};
 use crate::cli::PomoCommand;
 use crate::config::ON_FINISH_SETTING;
 
-/// The name of the state file in the state directory of Cairn.
-const STATE_FILE: &str = "pomo.state";
-/// The start of the line of the state file that names the vault of the
-/// timer. [`Timer::parse`] ignores this line.
-const VAULT_LINE: &str = "vault=";
 /// The longest sleep of `cairn pomo wait` before it reads the clock and the
 /// timer again.
 const WAIT_STEP: Duration = Duration::from_secs(5);
@@ -83,68 +77,13 @@ pub fn start_break(ctx: &mut Ctx<'_>, long: bool, minutes: Option<u32>) -> CliRe
     Ok(lines)
 }
 
-/// The timer in the state file, with the vault that it started in.
-struct Stored {
-    timer: Timer,
-    /// The vault that the state file names, if the folder still exists.
-    vault: Option<PathBuf>,
-}
-
 /// Returns one line about the timer for the status line of the full-screen
 /// interface: the phase, the time that remains, and the task. The phase
 /// also comes alone, for the color of the line. Returns `None` if no timer
 /// runs or the stored timer cannot be read.
-pub fn summary(state_dir: &Path, now: i64) -> Option<(Phase, String)> {
-    let stored = load(state_dir).ok()??;
-    Some((stored.timer.phase, describe(&stored.timer, now)))
-}
-
-/// Reads the stored timer. Returns `None` if no timer is stored.
-///
-/// The state file goes through the same storage as the vault files. A write
-/// is then complete or absent, so a prompt that reads the timer never sees
-/// half a file.
-fn load(state_dir: &Path) -> CliResult<Option<Stored>> {
-    let Some(text) = DirStorage::new(state_dir).read(STATE_FILE)? else {
-        return Ok(None);
-    };
-    let vault = text
-        .lines()
-        .find_map(|line| line.strip_prefix(VAULT_LINE))
-        .map(PathBuf::from)
-        .filter(|vault| vault.is_dir());
-    Ok(Some(Stored {
-        timer: Timer::parse(&text)?,
-        vault,
-    }))
-}
-
-/// Removes the stored timer.
-fn clear(ctx: &Ctx<'_>) -> CliResult<()> {
-    DirStorage::new(&ctx.state_dir).remove(STATE_FILE)?;
-    Ok(())
-}
-
-/// Stores a timer with the vault that it started in. The state file belongs
-/// to the device, and a later command can run with another vault. The
-/// session of the timer still goes to the log of its own vault.
-fn save(ctx: &Ctx<'_>, timer: &Timer) -> CliResult<()> {
-    let mut text = timer.to_text();
-    // A path that is not valid UTF-8 cannot be in the file. The log then
-    // goes to the vault of the command that stops the timer.
-    if let Some(vault) = canonical(ctx.storage.root()).to_str() {
-        text.push_str(VAULT_LINE);
-        text.push_str(vault);
-        text.push('\n');
-    }
-    DirStorage::new(&ctx.state_dir).write(STATE_FILE, &text)?;
-    Ok(())
-}
-
-/// Returns the full path of a folder, so that two names of one folder
-/// compare equal.
-fn canonical(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+pub fn summary<S: Storage + ?Sized>(storage: &S, now: i64) -> Option<(Phase, String)> {
+    let timer = load_timer(storage).ok()??;
+    Some((timer.phase, describe(&timer, now)))
 }
 
 /// Removes the stored timer before a new timer starts. [`settle`] of
@@ -152,37 +91,21 @@ fn canonical(path: &Path) -> PathBuf {
 /// phase that is over goes to the log. Returns the line about the logged
 /// session, if there is one.
 fn settle(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
-    let stored = load(&ctx.state_dir)?;
-    let timer = stored.as_ref().map(|stored| &stored.timer);
-    let Some(session) = pomodoro::settle(timer, ctx.clock.now)? else {
+    let timer = load_timer(&ctx.storage)?;
+    let Some(session) = pomodoro::settle(timer.as_ref(), ctx.clock.now)? else {
         return Ok(Vec::new());
     };
-    let line = record(ctx, &session, stored.and_then(|stored| stored.vault))?;
-    clear(ctx)?;
+    let line = record(ctx, &session)?;
+    clear_timer(&mut ctx.storage)?;
     Ok(vec![line])
 }
 
 /// Adds a finished session to the log, and returns the line for the
 /// person. A break goes to the log too, so the log shows the whole time of
 /// the pomodoro cycle.
-///
-/// The session goes to `vault`, the vault that the timer started in, also
-/// when this command runs with another vault.
-fn record(ctx: &mut Ctx<'_>, session: &Session, vault: Option<PathBuf>) -> CliResult<String> {
-    match vault {
-        Some(vault) if vault != canonical(ctx.storage.root()) => {
-            append_session(&mut DirStorage::new(&vault), session)?;
-            Ok(format!(
-                "logged  {}  (in {})",
-                session.to_line(),
-                vault.display()
-            ))
-        }
-        _ => {
-            append_session(&mut ctx.storage, session)?;
-            Ok(format!("logged  {}", session.to_line()))
-        }
-    }
+fn record(ctx: &mut Ctx<'_>, session: &Session) -> CliResult<String> {
+    append_session(&mut ctx.storage, session)?;
+    Ok(format!("logged  {}", session.to_line()))
 }
 
 /// Returns the text of a task for the timer: the body, without the
@@ -196,7 +119,7 @@ fn task_text(ctx: &Ctx<'_>, reference: CheckedRef) -> CliResult<String> {
 /// Stores a new timer and returns the line that describes it.
 fn start(ctx: &mut Ctx<'_>, phase: Phase, minutes: u32, task: Option<&str>) -> CliResult<String> {
     let timer = Timer::start(phase, minutes, ctx.clock.now, ctx.clock.local, task)?;
-    save(ctx, &timer)?;
+    save_timer(&mut ctx.storage, &timer)?;
     Ok(describe(&timer, ctx.clock.now))
 }
 
@@ -221,7 +144,7 @@ fn over(timer: &Timer) -> String {
 }
 
 fn status(ctx: &Ctx<'_>, short: bool) -> CliResult<Vec<String>> {
-    let timer = load(&ctx.state_dir)?.map(|stored| stored.timer);
+    let timer = load_timer(&ctx.storage)?;
     let lines = match (timer, short) {
         (None, true) => Vec::new(),
         (None, false) => vec![NO_TIMER.to_string()],
@@ -241,18 +164,18 @@ fn status(ctx: &Ctx<'_>, short: bool) -> CliResult<Vec<String>> {
 /// Stops the timer. A phase that is over goes to the log. Returns the lines
 /// that tell the person what happened.
 pub fn stop(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
-    let Some(Stored { timer, vault }) = load(&ctx.state_dir)? else {
+    let Some(timer) = load_timer(&ctx.storage)? else {
         return Ok(vec![NO_TIMER.to_string()]);
     };
     let line = match timer.stop(ctx.clock.now) {
-        Stopped::Finished(session) => record(ctx, &session, vault)?,
+        Stopped::Finished(session) => record(ctx, &session)?,
         Stopped::Early(phase, elapsed) => format!(
             "stopped the {} timer after {}. The log does not get a session.",
             phase.name(),
             format_clock(elapsed)
         ),
     };
-    clear(ctx)?;
+    clear_timer(&mut ctx.storage)?;
     Ok(vec![line])
 }
 
@@ -262,10 +185,11 @@ pub fn stop(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
 /// The command sleeps in short steps, and reads the clock and the timer
 /// again after each one. The clock of the system goes on while the
 /// computer sleeps, so the bell rings on time after a wake. Another command
-/// can stop the timer, and then this command ends without the bell, or start
-/// a new one, and then this command waits for the new one.
+/// or another device can stop the timer, and then this command ends without
+/// the bell, or start a new one, and then this command waits for the new
+/// one.
 fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
-    let Some(Stored { mut timer, .. }) = load(&ctx.state_dir)? else {
+    let Some(mut timer) = load_timer(&ctx.storage)? else {
         return fail("no timer runs. Start one with `cairn pomo start`.");
     };
     loop {
@@ -277,8 +201,8 @@ fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
         if let Some(clock) = Clock::read() {
             ctx.clock = clock;
         }
-        match load(&ctx.state_dir)? {
-            Some(next) => timer = next.timer,
+        match load_timer(&ctx.storage)? {
+            Some(next) => timer = next,
             None => {
                 writeln!(ctx.out, "the timer was stopped before its end")?;
                 return Ok(());
@@ -322,7 +246,7 @@ fn log(ctx: &Ctx<'_>, days: u32) -> CliResult<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testing::{cairn, cairn_at, file, NOW};
+    use crate::app::testing::{NOW, cairn, cairn_at, file};
 
     /// A number of minutes in seconds.
     const fn minutes(count: i64) -> i64 {
@@ -530,21 +454,56 @@ mod tests {
     }
 
     #[test]
-    fn a_session_goes_to_the_vault_that_the_timer_started_in() {
+    fn the_timer_is_a_file_in_its_vault() {
         let first = tempfile::tempdir().unwrap();
         let second = tempfile::tempdir().unwrap();
         let (first, second) = (first.path(), second.path());
-        cairn(first, &["pomo", "start"]).unwrap();
-        // The state file belongs to the device. The tests keep it in the
-        // vault, so copy it, as if both vaults were on one device.
-        let state = |dir: &std::path::Path| dir.join(".cairn-state").join("pomo.state");
-        std::fs::create_dir_all(second.join(".cairn-state")).unwrap();
-        std::fs::copy(state(first), state(second)).unwrap();
+        cairn(first, &["pomo", "start", "--minutes", "50"]).unwrap();
+        assert_eq!(
+            file(first, "pomodoro.state"),
+            "phase=work\nstarted_at=1795775400\nseconds=3000\nstarted_local=2026-11-27 10:30\n"
+        );
+        // Another vault has its own timer.
+        assert_eq!(
+            cairn(second, &["pomo", "status"]).unwrap(),
+            "no timer runs\n"
+        );
+        cairn(second, &["pomo", "start"]).unwrap();
 
-        let output = cairn_at(second, &["pomo", "stop"], NOW + minutes(25)).unwrap();
-        assert!(output.contains("  (in "), "{output}");
-        assert_eq!(file(first, "pomodoro.txt"), "2026-11-27 10:30 25m\n");
-        assert_eq!(file(second, "pomodoro.txt"), "");
+        // A copy of the file, as a sync tool makes it on another device,
+        // gives the same timer there.
+        let other = tempfile::tempdir().unwrap();
+        let other = other.path();
+        std::fs::copy(first.join("pomodoro.state"), other.join("pomodoro.state")).unwrap();
+        let later = NOW + minutes(6) + 18;
+        assert_eq!(
+            cairn_at(other, &["pomo", "status"], later).unwrap(),
+            "work 43:42\n"
+        );
+        // The device that ends the timer logs the session and removes the
+        // file.
+        assert_eq!(
+            cairn_at(other, &["pomo", "stop"], NOW + minutes(50)).unwrap(),
+            "logged  2026-11-27 10:30 50m\n"
+        );
+        assert_eq!(file(other, "pomodoro.txt"), "2026-11-27 10:30 50m\n");
+        assert!(!other.join("pomodoro.state").exists());
+        // The timer of the other vault still runs.
+        assert_eq!(
+            cairn_at(second, &["pomo", "status", "--short"], NOW + minutes(5)).unwrap(),
+            "20:00\n"
+        );
+    }
+
+    #[test]
+    fn a_broken_timer_file_is_an_error_that_names_the_file() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path();
+        std::fs::write(dir.join("pomodoro.state"), "phase=nap\n").unwrap();
+        let error = cairn(dir, &["pomo", "status"]).unwrap_err();
+        assert!(error.to_string().contains("pomodoro.state"), "{error}");
+        // The file stays as it is, so the person can repair it.
+        assert_eq!(file(dir, "pomodoro.state"), "phase=nap\n");
     }
 
     #[test]

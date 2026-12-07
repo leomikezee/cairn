@@ -1,4 +1,4 @@
-use crate::pomodoro::{format_clock, Phase};
+use crate::pomodoro::{Phase, format_clock};
 use crate::vault::TaskRef;
 
 /// The errors that `cairn-core` returns.

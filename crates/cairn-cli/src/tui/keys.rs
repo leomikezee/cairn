@@ -7,9 +7,9 @@
 //! A key therefore cannot act in one way and show in another.
 
 // `j` and `k` move the selected day in a grid of days by one week.
+use cairn_core::ListKind;
 use cairn_core::agenda::DAYS_IN_WEEK;
 use cairn_core::calendar::Period;
-use cairn_core::ListKind;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::state::{AgendaView, App, Focus, Mode, Prompt, RowKind, Tab};
@@ -223,11 +223,7 @@ impl When {
     /// Keeps this answer if the condition holds, and turns the keys off if
     /// not.
     fn when(self, condition: bool) -> When {
-        if condition {
-            self
-        } else {
-            When::Off
-        }
+        if condition { self } else { When::Off }
     }
 }
 

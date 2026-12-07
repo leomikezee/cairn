@@ -12,7 +12,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::date::{Date, DATE_LEN};
+use crate::date::{DATE_LEN, Date};
 use crate::error::{Error, Result};
 
 /// The text at the start of a completed task.
@@ -154,12 +154,12 @@ impl Task {
     /// Sets or clears the priority. The priority must be a letter from `A`
     /// to `Z`.
     pub fn set_priority(&mut self, priority: Option<char>) -> Result<()> {
-        if let Some(letter) = priority {
-            if !letter.is_ascii_uppercase() {
-                return Err(Error::Invalid(format!(
-                    "priority must be a letter from A to Z, got {letter:?}"
-                )));
-            }
+        if let Some(letter) = priority
+            && !letter.is_ascii_uppercase()
+        {
+            return Err(Error::Invalid(format!(
+                "priority must be a letter from A to Z, got {letter:?}"
+            )));
         }
         if self.completed {
             let value = priority.map(|letter| letter.to_string());
@@ -268,10 +268,10 @@ impl Task {
         if !is_tag_key(key) {
             return Err(Error::BadTagKey(key.to_string()));
         }
-        if let Some(value) = value {
-            if !is_tag_value(value) || value.contains(char::is_whitespace) {
-                return Err(Error::BadTagValue(value.to_string()));
-            }
+        if let Some(value) = value
+            && (!is_tag_value(value) || value.contains(char::is_whitespace))
+        {
+            return Err(Error::BadTagValue(value.to_string()));
         }
         self.write_tag(key, value);
         Ok(())

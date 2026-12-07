@@ -33,9 +33,6 @@ pub struct Ctx<'a> {
     pub settings: Settings,
     /// True if `NO_COLOR` is set in the environment.
     pub no_color: bool,
-    /// The folder for the state of this device, outside the vault. It holds
-    /// the pomodoro timer that runs.
-    pub state_dir: PathBuf,
     pub out: &'a mut dyn Write,
 }
 
@@ -239,9 +236,6 @@ pub mod testing {
     /// The time of the tests in seconds after 1970-01-01 00:00 UTC. Only the
     /// differences between times matter in the tests.
     pub const NOW: i64 = 1_795_775_400;
-    /// The folder in the test vault for the state of the device. A name
-    /// that starts with a dot is not part of the vault.
-    const STATE_DIR: &str = ".cairn-state";
 
     /// Runs one `cairn` command in the vault `dir` on 2026-11-27 at 10:30,
     /// with no editor. Returns the output without the codes in its
@@ -277,11 +271,11 @@ pub mod testing {
     fn line_without_code(line: &str) -> String {
         let mut offset = 0;
         for word in line.split(' ') {
-            if let Ok(reference) = word.parse::<CheckedRef>() {
-                if reference.code.is_some() {
-                    let end = offset + word.len();
-                    return format!("{}{}{}", &line[..offset], reference.task, &line[end..]);
-                }
+            if let Ok(reference) = word.parse::<CheckedRef>()
+                && reference.code.is_some()
+            {
+                let end = offset + word.len();
+                return format!("{}{}{}", &line[..offset], reference.task, &line[end..]);
             }
             offset += word.len() + 1;
         }
@@ -305,7 +299,6 @@ pub mod testing {
             config_path: None,
             settings: Settings::default(),
             no_color: false,
-            state_dir: dir.join(STATE_DIR),
             out: &mut out,
         };
         run(cli.command, &mut ctx)?;

@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::date::Date;
 pub use crate::date::DAYS_IN_WEEK;
+use crate::date::Date;
 use crate::note::{Note, NoteIndex};
 use crate::pomodoro::Session;
 use crate::vault::{Entry, Vault};

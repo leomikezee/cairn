@@ -4,7 +4,7 @@ use cairn_core::note::{edit_template, list_templates};
 use cairn_core::task::PROJECT_PREFIX;
 use cairn_core::{Link, NewNote, Note, NoteIndex, Related, Vault};
 
-use crate::app::{entry_line, fail, join_words, CliResult, Ctx};
+use crate::app::{CliResult, Ctx, entry_line, fail, join_words};
 use crate::cli::{NoteCommand, TemplateCommand};
 use crate::editor;
 
@@ -257,9 +257,10 @@ mod tests {
             cairn(dir, &new).unwrap(),
             "notes/projects/kitchen/202611271030-tile-choices.md\n"
         );
-        assert!(dir
-            .join("notes/projects/kitchen/202611271030-tile-choices.md")
-            .exists());
+        assert!(
+            dir.join("notes/projects/kitchen/202611271030-tile-choices.md")
+                .exists()
+        );
         // The other commands find the note in its folder.
         assert_eq!(
             cairn(dir, &["note", "list"]).unwrap(),
@@ -387,10 +388,12 @@ mod tests {
             file(dir, "notes/202611271030-weekly-sync.md"),
             "---\nid: \"202611271030\"\ntitle: \"Weekly sync\"\ntype: meeting\n---\n\n# Weekly sync (2026-11-27)\n"
         );
-        assert!(cairn(
-            dir,
-            &["note", "add", "--no-edit", "--template", "missing", "Nope"],
-        )
-        .is_err());
+        assert!(
+            cairn(
+                dir,
+                &["note", "add", "--no-edit", "--template", "missing", "Nope"],
+            )
+            .is_err()
+        );
     }
 }

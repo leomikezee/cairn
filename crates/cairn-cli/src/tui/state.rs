@@ -13,7 +13,7 @@
 
 use cairn_core::browse::{self, Item};
 use cairn_core::calendar::Period;
-use cairn_core::pomodoro::{self, read_log, Session};
+use cairn_core::pomodoro::{self, Session, read_log};
 use cairn_core::query::has_every_word;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
@@ -22,7 +22,7 @@ use cairn_core::{
 use ratatui::text::Line;
 use tui_input::Input;
 
-use crate::app::{task_ref, CliResult};
+use crate::app::{CliResult, task_ref};
 
 mod actions;
 mod agenda;
@@ -30,10 +30,10 @@ mod layout;
 mod notes;
 mod rows;
 
+pub use self::rows::{Row, RowKind};
 use self::rows::{
     clamp_row, heading, indented, note_text, prefixed, relative_day, task_rows, title,
 };
-pub use self::rows::{Row, RowKind};
 use super::theme::Theme;
 
 /// The line of the details pane for a note that has no link, no project,
@@ -468,10 +468,10 @@ impl App {
 
     /// Returns the label for an open input prompt.
     pub fn prompt_label(&self, prompt: Prompt) -> String {
-        if prompt == Prompt::NewNoteFromTemplate {
-            if let Some(template) = &self.pending_template {
-                return format!("new note ({template})");
-            }
+        if prompt == Prompt::NewNoteFromTemplate
+            && let Some(template) = &self.pending_template
+        {
+            return format!("new note ({template})");
         }
         prompt.label().to_string()
     }
@@ -1177,15 +1177,15 @@ impl App {
     /// for `cairn task list`. Another row matches if its line contains
     /// every word of the filter.
     fn matches_filter(&self, filter: &Filter, row: &Row) -> bool {
-        if let RowKind::Task(kind, index) = &row.kind {
-            if let Some(task) = self.vault.list(*kind).file().get(*index) {
-                let entry = Entry {
-                    list: *kind,
-                    index: *index,
-                    task,
-                };
-                return filter.matches(&entry);
-            }
+        if let RowKind::Task(kind, index) = &row.kind
+            && let Some(task) = self.vault.list(*kind).file().get(*index)
+        {
+            let entry = Entry {
+                list: *kind,
+                index: *index,
+                task,
+            };
+            return filter.matches(&entry);
         }
         // The titles of the review stay, so that the rows keep their place.
         if row.kind.is_text() {

@@ -221,7 +221,7 @@ mod dir {
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
 
-    use super::{check_path, DirEntry, Storage, SEPARATOR};
+    use super::{DirEntry, SEPARATOR, Storage, check_path};
     use crate::error::{Error, Result};
 
     /// The start and the end of the name of a temporary file.
@@ -440,10 +440,12 @@ mod dir {
             let mut storage = DirStorage::new(vault.path());
             storage.write("todo.txt", "one\ntwo\n").unwrap();
 
-            assert!(fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink());
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
             assert_eq!(fs::read_to_string(&target).unwrap(), "one\ntwo\n");
             assert_eq!(
                 storage.read("todo.txt").unwrap().as_deref(),

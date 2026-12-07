@@ -222,7 +222,6 @@ Some state and some settings belong to a device and not to the vault:
   and the command at the end of a timer. A phone has none of them.
 - The look of one front end, such as the colors and the mouse of the
   terminal.
-- A pomodoro timer that is in progress.
 
 Cairn stores device state outside the vault, in the directory that the
 platform provides for application state and settings. If you lose device
@@ -230,22 +229,39 @@ state, you do not lose any of your data.
 
 ## Pomodoro timer
 
-Each device has its own timer. While a timer runs, a small state file holds
-the start time and the length. `cairn pomo status` reads that file and
-compares it with the clock, so you can show the timer in a shell prompt or
-a status bar without a daemon.
+The timer belongs to the vault. One timer runs at a time in a vault, and
+every device and every front end that opens the vault shows the same
+timer. You can start a work session on the phone and see it in the web app
+and in the terminal.
+
+While a timer runs, `pomodoro.state` in the vault holds the start time,
+the length, the phase, and the task. The start time is in UTC, so every
+device computes the same end in any time zone. `cairn pomo status` reads
+that file and compares it with the clock, so you can show the timer in a
+shell prompt or a status bar without a daemon. The file syncs with the rest
+of the vault. A front end that watches the vault shows a timer that another
+device starts or stops.
 
 Cairn appends each work session and each break that ran to its end to
 `pomodoro.txt` in the vault. Breaks are in the log because a break is part
-of the pomodoro cycle, so breaks count as working time. The log syncs with
-the vault, and a timer in progress does not. `cairn-core` contains the
-timer logic, and the caller passes the current time.
+of the pomodoro cycle, so breaks count as working time. The device that
+ends a timer writes its line to the log and removes the state file.
+`cairn-core` contains the timer logic, and the caller passes the current
+time.
+
+A sync tool can deliver a change late. If two devices change the timer
+before a sync, your sync tool reports a conflict, as it does for any other
+file in the vault.
+[Pomodoro timer](../specs/vault-format.md#pomodoro-timer) in the vault
+format specifies the file.
 
 Without a daemon, nothing runs at the moment that a timer ends. A
 notification therefore needs a process that waits. In the terminal, that
 process is `cairn pomo wait`, which sleeps until the end and then runs a
-command from the config file. The full-screen interface and the phone apps
-show their own notifications while they are open.
+command from the config file. The full-screen interface, the web app, and
+the phone apps show their own notifications while they are open. The
+command at the end of a timer stays in the config file of each device,
+because each device has its own programs.
 
 ## Planned features that affect the design now
 

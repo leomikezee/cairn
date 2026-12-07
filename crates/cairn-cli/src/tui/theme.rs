@@ -6,8 +6,8 @@
 //! marks things with bold, dim, and reversed text.
 
 use cairn_core::pomodoro::Phase;
-use cairn_core::task::word_kind;
 use cairn_core::task::PROJECT_PREFIX;
+use cairn_core::task::word_kind;
 use cairn_core::{Date, PartKind, Task, TaskRef};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -911,14 +911,16 @@ mod tests {
 
     #[test]
     fn the_lines_of_another_program_have_no_colors_when_the_colors_are_off() {
-        let lines = vec![Line::from(vec![
-            Span::styled("red", Style::new().fg(Color::Red).bg(Color::Black)),
-            Span::styled(
-                " bold",
-                Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
-            ),
-        ])
-        .style(Style::new().fg(Color::Green))];
+        let lines = vec![
+            Line::from(vec![
+                Span::styled("red", Style::new().fg(Color::Red).bg(Color::Black)),
+                Span::styled(
+                    " bold",
+                    Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                ),
+            ])
+            .style(Style::new().fg(Color::Green)),
+        ];
         let rendered = Theme::new(false, Palette::default()).external(lines.clone());
         // The words stay, and no part has a color. The bold part is still
         // bold.

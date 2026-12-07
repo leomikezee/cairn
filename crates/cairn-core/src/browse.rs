@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::note::{Note, NOTES_DIR};
+use crate::note::{NOTES_DIR, Note};
 use crate::storage::{SEPARATOR, VAULT_ROOT};
 
 /// One thing in a folder.

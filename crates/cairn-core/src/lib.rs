@@ -50,6 +50,6 @@ pub use storage::{DirStorage, MemoryStorage, Storage};
 pub use task::{Part, PartKind, Task, Word};
 pub use todo_file::TodoFile;
 pub use vault::{
-    line_code, CheckedRef, Entry, Hide, ListKind, Moved, Position, ProjectSummary, Rules, TaskRef,
-    TodoList, Vault,
+    CheckedRef, Entry, Hide, ListKind, Moved, Position, ProjectSummary, Rules, TaskRef, TodoList,
+    Vault, line_code,
 };

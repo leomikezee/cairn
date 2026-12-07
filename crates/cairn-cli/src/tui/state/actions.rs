@@ -1,8 +1,8 @@
 //! The actions on tasks: the input line and its questions, and the changes
 //! that the interface writes to the todo files.
 
-use cairn_core::date::LocalTime;
 use cairn_core::Position;
+use cairn_core::date::LocalTime;
 
 use super::*;
 

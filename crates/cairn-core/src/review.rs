@@ -3,7 +3,7 @@
 
 use crate::date::Date;
 use crate::query::{Filter, Show};
-use crate::task::{Task, CONTEXT_PREFIX};
+use crate::task::{CONTEXT_PREFIX, Task};
 use crate::vault::{Entry, ListKind, Vault};
 
 /// The number of days that a review looks at, today included: the days
@@ -286,10 +286,12 @@ mod tests {
             .unwrap()
             .with_rules(rules());
         let review = vault.review(today()).unwrap();
-        assert!(review
-            .sections
-            .iter()
-            .all(|section| section.entries.is_empty()));
+        assert!(
+            review
+                .sections
+                .iter()
+                .all(|section| section.entries.is_empty())
+        );
         assert_eq!(review.sections.len(), 6);
         assert!(review.stalled_projects.is_empty());
         assert!(review.done.entries.is_empty());

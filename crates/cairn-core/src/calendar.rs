@@ -12,7 +12,7 @@
 //! screen.
 
 pub use crate::date::Period;
-use crate::date::{Date, DAYS_IN_WEEK, MONTHS_IN_YEAR};
+use crate::date::{DAYS_IN_WEEK, Date, MONTHS_IN_YEAR};
 use crate::ganzhi::{GanZhiMonth, GanZhiYear};
 
 /// The number of days in a week, as the length of a [`Week`].

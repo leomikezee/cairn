@@ -13,7 +13,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
+use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
@@ -22,8 +22,8 @@ use cairn_core::settings::SETTINGS_FILE;
 use cairn_core::storage::SEPARATOR;
 use cairn_core::{DirStorage, Settings};
 
-use crate::app::{fail, CliError, CliResult};
-use crate::editor::{line_arg_words, LINE_PLACEHOLDER, VI_LINE_PREFIX};
+use crate::app::{CliError, CliResult, fail};
+use crate::editor::{LINE_PLACEHOLDER, VI_LINE_PREFIX, line_arg_words};
 use crate::tui::theme::{Theme, ThemeSettings};
 
 /// The folder of Cairn in the config directory of the platform.
@@ -38,16 +38,6 @@ pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
 /// `cairn pomo wait` runs, for error messages. It is the name of the field
 /// [`Pomo::on_finish`].
 pub const ON_FINISH_SETTING: &str = "on_finish";
-
-/// Returns the folder for the state of this device, such as the pomodoro
-/// timer that runs. The folder is outside the vault, so the state does not
-/// sync. On Linux, the folder is `~/.local/state/cairn`. Returns `None` if
-/// the platform has no folder for state or for local data.
-pub fn state_dir() -> Option<PathBuf> {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .map(|dir| dir.join(CONFIG_DIR))
-}
 
 /// Returns a text without the spaces around it. Returns `None` if nothing
 /// is left, because an empty setting means that the setting is off.

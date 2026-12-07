@@ -64,7 +64,8 @@ keys, the mouse, the views, and the settings.
 Before phase 4, the rules that the web app needs moved into `cairn-core`:
 the day and the week of the agenda, the parts of a task line, the
 pomodoro cycle, the months and the years of the calendar, and the settings
-file of the vault.
+file of the vault. The timer that runs also moved into the vault, so the
+terminal and every browser show the same timer.
 
 ## Phase 4: self-hosted web app and PWA
 

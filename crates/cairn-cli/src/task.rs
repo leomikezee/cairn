@@ -2,7 +2,7 @@
 
 use cairn_core::{Entry, Filter, ListKind, Position, Section, Show, Vault};
 
-use crate::app::{entry_line, fail, join_words, print_entries, CliResult, Ctx};
+use crate::app::{CliResult, Ctx, entry_line, fail, join_words, print_entries};
 use crate::cli::TaskCommand;
 use crate::editor;
 
@@ -117,11 +117,7 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
 }
 
 fn position(top: bool) -> Position {
-    if top {
-        Position::Top
-    } else {
-        Position::Bottom
-    }
+    if top { Position::Top } else { Position::Bottom }
 }
 
 /// Returns the reference and the text of one line. Returns `None` if the

@@ -6,7 +6,7 @@
 //! later due dates.
 
 use crate::date::{Date, Period};
-use crate::task::{Task, DEFER_KEY, RECURRENCE_KEY};
+use crate::task::{DEFER_KEY, RECURRENCE_KEY, Task};
 
 /// The character at the start of a strict interval, as in `+2w`.
 const STRICT_PREFIX: char = '+';

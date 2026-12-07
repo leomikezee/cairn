@@ -48,6 +48,7 @@ files that exist, and writes the path of the vault to the config file.
 | `todo.txt` | `todo` | Every task that the user has processed |
 | `done.txt` | `done` | Completed tasks. A move to `done` completes a task. |
 | `pomodoro.txt` | | The log of pomodoro work sessions and breaks, one line for each |
+| `pomodoro.state` | | The pomodoro timer that runs. It exists only while a timer runs. Change it only with `cairn pomo`. |
 | `cairn.toml` | | The settings that every device shares: the views, the pomodoro lengths, and the calendar |
 | `notes/` | | Notes. Subfolders are allowed. |
 | `journal/` | | One note for each day, `journal/YYYY-MM-DD.md`. A note in a subfolder of `journal/` is not the note of a day. |
@@ -254,8 +255,9 @@ To edit a note, edit its file. Keep the front matter and the `id`.
 
 ## Pomodoro timer
 
-One timer runs at a time. The timer has no background process, so each
-command returns at once, except `cairn pomo wait`.
+One timer runs at a time in a vault, and every device that opens the vault
+shows it. The timer has no background process, so each command returns at
+once, except `cairn pomo wait`.
 
 | Command | Effect |
 |---|---|

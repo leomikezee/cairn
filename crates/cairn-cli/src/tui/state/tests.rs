@@ -1033,11 +1033,13 @@ fn the_details_pane_has_rows_that_the_keys_work_on() {
     // above it.
     app.complete(&mut storage).unwrap();
     assert_eq!(app.message, "completed todo:3");
-    assert!(storage
-        .read("done.txt")
-        .unwrap()
-        .unwrap()
-        .contains("x 2026-11-27 Quote from Ann +kitchen"));
+    assert!(
+        storage
+            .read("done.txt")
+            .unwrap()
+            .unwrap()
+            .contains("x 2026-11-27 Quote from Ann +kitchen")
+    );
     assert_eq!(app.focus(), Focus::Detail);
     assert_eq!(app.current_task(), Some((ListKind::Todo, 1)));
 

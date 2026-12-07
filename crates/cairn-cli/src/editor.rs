@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cairn_core::storage::SEPARATOR;
 
-use crate::app::{run_command, CliError, CliResult, Ctx};
+use crate::app::{CliError, CliResult, Ctx, run_command};
 
 /// The text in a word of `line_arg` that becomes the line number.
 pub const LINE_PLACEHOLDER: &str = "{line}";

@@ -4,8 +4,8 @@
 //! the day at a place of the screen, and the kinds of line in a day. It
 //! does not draw.
 
-use cairn_core::calendar::{Month, Year};
 use cairn_core::Date;
+use cairn_core::calendar::{Month, Year};
 
 /// One line of a day of a grid. The theme gives each kind its style, and
 /// the state of the Agenda tab gives each kind its text.

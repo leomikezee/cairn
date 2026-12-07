@@ -4,6 +4,7 @@
 //! The drawing and the mouse use the same function, so a click always lands
 //! on the thing that the screen shows at that place.
 
+use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -13,23 +14,22 @@ use ratatui::widgets::{
     Block, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
     ScrollbarState, Wrap,
 };
-use ratatui::Frame;
 
 use std::collections::BTreeMap;
 
+use cairn_core::Date;
 use cairn_core::calendar::{self, Month, WEEKDAY_SHORT_NAMES};
 use cairn_core::ganzhi::GanZhi;
 use cairn_core::pomodoro::Phase;
 use cairn_core::storage::SEPARATOR;
-use cairn_core::Date;
 
 use crate::app::task_ref;
 
 use super::calendar::{
-    month_date_at, year_date_at, DayItem, Grid, YearGrid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH,
-    SHARED_BORDER,
+    DayItem, Grid, HEADER_ROWS, MONTH_HEIGHT, MONTH_WIDTH, SHARED_BORDER, YearGrid, month_date_at,
+    year_date_at,
 };
-use super::keys::{help, hints, Hint};
+use super::keys::{Hint, help, hints};
 use super::state::{AgendaView, App, Bar, Divider, Focus, Mode, Splits, Tab};
 use super::theme::Theme;
 
@@ -197,16 +197,16 @@ impl Areas {
         // the note. The two share the place of the details pane.
         let mut detail_frame = detail_frame;
         let mut preview_frame = None;
-        if let Some(whole) = detail_frame {
-            if app.is_some_and(|app| app.preview_note().is_some()) {
-                let [preview, related] = Layout::vertical([
-                    Constraint::Percentage(PREVIEW_PERCENT),
-                    Constraint::Percentage(100 - PREVIEW_PERCENT),
-                ])
-                .areas(whole);
-                preview_frame = Some(preview);
-                detail_frame = Some(related);
-            }
+        if let Some(whole) = detail_frame
+            && app.is_some_and(|app| app.preview_note().is_some())
+        {
+            let [preview, related] = Layout::vertical([
+                Constraint::Percentage(PREVIEW_PERCENT),
+                Constraint::Percentage(100 - PREVIEW_PERCENT),
+            ])
+            .areas(whole);
+            preview_frame = Some(preview);
+            detail_frame = Some(related);
         }
 
         // The part of a frame inside its border.
@@ -247,15 +247,15 @@ impl Areas {
             (column == right.x || column + 1 == right.x)
                 && (left.contains(place) || right.contains(place))
         };
-        if let Some(detail) = self.detail_frame {
-            if on_line(self.list_frame, detail) {
-                return Some(Divider::Detail);
-            }
+        if let Some(detail) = self.detail_frame
+            && on_line(self.list_frame, detail)
+        {
+            return Some(Divider::Detail);
         }
-        if let Some(parent) = self.parent_frame {
-            if on_line(parent, self.list_frame) {
-                return Some(Divider::Parent);
-            }
+        if let Some(parent) = self.parent_frame
+            && on_line(parent, self.list_frame)
+        {
+            return Some(Divider::Parent);
         }
         None
     }
@@ -270,10 +270,11 @@ impl Areas {
             let (x, top, bottom) = bar_track(frame);
             column == x && row >= top && row <= bottom
         };
-        if let Some(frame) = self.preview_frame {
-            if app.preview_limit() > 0 && on(frame) {
-                return Some(Bar::Preview);
-            }
+        if let Some(frame) = self.preview_frame
+            && app.preview_limit() > 0
+            && on(frame)
+        {
+            return Some(Bar::Preview);
         }
         if list_overflow(app, self) > 0 && on(self.list_frame) {
             return Some(Bar::List);

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use cairn_core::agenda::{self, day_summaries, Day};
+use cairn_core::agenda::{self, Day, day_summaries};
 use cairn_core::calendar::{self, long_date};
 use cairn_core::ganzhi::GanZhi;
 
@@ -134,11 +134,7 @@ impl App {
     /// Returns the 干支 of a day, if the calendar is on and the day is in
     /// the years of the 干支 calendar.
     pub(crate) fn ganzhi_of(&self, day: Date) -> Option<GanZhi> {
-        if self.ganzhi {
-            GanZhi::of(day)
-        } else {
-            None
-        }
+        if self.ganzhi { GanZhi::of(day) } else { None }
     }
 
     /// Moves the selected day by the unit of the view: a day in the day

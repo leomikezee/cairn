@@ -28,9 +28,9 @@ use std::io;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use cairn_core::Settings;
 use cairn_core::pomodoro::Phase;
 use cairn_core::settings::SETTINGS_FILE;
-use cairn_core::Settings;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -39,13 +39,13 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
-    enable_raw_mode, supports_keyboard_enhancement, EnterAlternateScreen,
+    EnterAlternateScreen, enable_raw_mode, supports_keyboard_enhancement,
 };
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 use ratatui::{DefaultTerminal, Terminal};
-use tui_input::backend::crossterm::EventHandler;
 use tui_input::InputRequest;
+use tui_input::backend::crossterm::EventHandler;
 
 use crate::app::{CliResult, Clock, Ctx};
 use crate::pomo;
@@ -220,17 +220,17 @@ fn event_loop(
         // Read the files that another program changed. While the input
         // line or a question is open, the change waits, so that the task
         // of the question stays the task on the screen.
-        if matches!(app.mode(), Mode::Normal) {
-            if let Some(pending) = watch.as_mut().and_then(Watch::take) {
-                // New settings change the views, so read everything again.
-                let result = if pending.settings {
-                    reload_settings(app, ctx)
-                } else {
-                    app.reload_changed(&ctx.storage, pending.lists, pending.notes)
-                };
-                report(app, result);
-                dirty = true;
-            }
+        if matches!(app.mode(), Mode::Normal)
+            && let Some(pending) = watch.as_mut().and_then(Watch::take)
+        {
+            // New settings change the views, so read everything again.
+            let result = if pending.settings {
+                reload_settings(app, ctx)
+            } else {
+                app.reload_changed(&ctx.storage, pending.lists, pending.notes)
+            };
+            report(app, result);
+            dirty = true;
         }
         // The interface stays open, so it reads the clock at each tick.
         // The date can change, and the timer needs the current time.
@@ -249,7 +249,7 @@ fn event_loop(
         }
         // The line of the timer changes as it counts down, and when
         // another program starts or stops the timer.
-        let now_timer = pomo::summary(&ctx.state_dir, ctx.clock.now);
+        let now_timer = pomo::summary(&ctx.storage, ctx.clock.now);
         if now_timer != timer {
             timer = now_timer;
             app.set_timer(timer.is_some());
@@ -382,11 +382,11 @@ fn on_event(
                 // line or a question is open. When the button goes up after
                 // a drag of a task, the task moves to the row under the
                 // mouse.
-                if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
-                    if let Some((from, to)) = app.end_row_drag() {
-                        let result = app.move_row(&mut ctx.storage, from, to);
-                        report(app, result);
-                    }
+                if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left))
+                    && let Some((from, to)) = app.end_row_drag()
+                {
+                    let result = app.move_row(&mut ctx.storage, from, to);
+                    report(app, result);
                 }
                 on_mouse(mouse, &areas, offset, app);
             }
@@ -648,10 +648,10 @@ fn apply(
         Action::Help => app.set_help(true),
         Action::Reload => reload_settings(app, ctx)?,
         Action::Submit => {
-            if let Some(path) = app.submit_at(&mut ctx.storage, ctx.clock.local)? {
-                if ctx.editor.is_some() {
-                    open_note_in_editor(app, ctx, terminal, &path)?;
-                }
+            if let Some(path) = app.submit_at(&mut ctx.storage, ctx.clock.local)?
+                && ctx.editor.is_some()
+            {
+                open_note_in_editor(app, ctx, terminal, &path)?;
             }
         }
         Action::Cancel => app.cancel(),

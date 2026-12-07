@@ -15,6 +15,7 @@ vault/
   todo.txt
   done.txt
   pomodoro.txt
+  pomodoro.state
   cairn.toml
   notes/
     templates/
@@ -37,8 +38,8 @@ vault root.
 
 - The three lists always exist. A missing file is an empty list. Cairn
   creates the file on the first write to the list.
-- Besides the three lists, `pomodoro.txt`, and `cairn.toml`, Cairn does
-  not read or change any file in the vault root.
+- Besides the three lists, `pomodoro.txt`, `pomodoro.state`, and
+  `cairn.toml`, Cairn does not read or change any file in the vault root.
 
 Words in a task say what the task belongs to. `+name` is a project and
 `@name` is a context.
@@ -160,7 +161,41 @@ line is one work session or one break that ran to its end.
 - Cairn ignores a line in another form and keeps it.
 - A work session or a break that you stop before its end is not in the
   log.
-- The timer that runs is device state, and is not in the vault.
+
+## Pomodoro timer
+
+`pomodoro.state` in the vault root holds the pomodoro timer that runs. The
+timer belongs to the vault, so every device and every front end that opens
+the vault shows the same timer. One timer runs at a time in a vault. The
+file exists only while a timer is stored.
+
+```
+phase=work
+started_at=1795775400
+seconds=1500
+started_local=2026-11-27 10:30
+task=Order the tiles +kitchen
+```
+
+Each line is a key, `=`, and a value.
+
+| Key | Value |
+|---|---|
+| `phase` | `work`, `short-break`, or `long-break` |
+| `started_at` | The start, in whole seconds after 1970-01-01 00:00 UTC. Every device computes the end from this value, in any time zone. |
+| `seconds` | The length of the phase in seconds, 1 or more |
+| `started_local` | The start as `YYYY-MM-DD HH:MM` in your time zone. The line in the log gets this time. |
+| `task` | Optional. For a work session, the text of the task, as in the log. The value can contain `=`. |
+
+- Cairn reads the first line of each key and ignores other lines. The
+  file can have `\n` or `\r\n` line endings.
+- Cairn writes the file when a timer starts and removes it when the timer
+  stops. The device that ends a timer writes the session to the log, if
+  the session ran to its end, and then removes the file.
+- If the file does not hold a valid timer, the timer commands report an
+  error and do not change the file. Delete the file to clear the timer.
+- When two devices change the timer before a sync, your sync tool
+  reports a conflict, as it does for any other file.
 
 ## Settings
 
@@ -250,7 +285,7 @@ behind. You can delete it.
 ## State outside the vault
 
 Cairn keeps device state outside the vault, and device state is not part
-of this format. Examples are a pomodoro timer that is in progress and the
-editor of one computer.
+of this format. Examples are the path of the vault and the editor of one
+computer.
 [State that belongs to one device](../designs/architecture.md#state-that-belongs-to-one-device)
 lists the device state.

@@ -24,8 +24,8 @@ use crate::error::{Error, Result};
 use crate::note::VAULT_DIRS;
 use crate::query::Filter;
 use crate::recur::next_occurrence;
-use crate::storage::{Storage, SEPARATOR};
-use crate::task::{Task, DEFER_KEY};
+use crate::storage::{SEPARATOR, Storage};
+use crate::task::{DEFER_KEY, Task};
 use crate::todo_file::TodoFile;
 
 /// The file names of the three todo lists.
@@ -644,10 +644,11 @@ impl Vault {
         position: Position,
     ) -> Result<usize> {
         let mut task = typed_task(text)?;
-        if let Some(today) = today {
-            if task.creation_date().is_none() && !task.is_completed() {
-                task.set_creation_date(Some(today))?;
-            }
+        if let Some(today) = today
+            && task.creation_date().is_none()
+            && !task.is_completed()
+        {
+            task.set_creation_date(Some(today))?;
         }
         let list = self.list_mut(kind);
         let index = place(&mut list.file, task, position);
@@ -1285,9 +1286,11 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(vault
-            .edit(ListKind::Todo, 1, |task| task.add_word("@waiting"))
-            .is_err());
+        assert!(
+            vault
+                .edit(ListKind::Todo, 1, |task| task.add_word("@waiting"))
+                .is_err()
+        );
         vault.save(&mut storage).unwrap();
 
         assert_eq!(
@@ -1328,12 +1331,16 @@ mod tests {
         vault
             .add(ListKind::Inbox, "no date", None, Position::Bottom)
             .unwrap();
-        assert!(vault
-            .add(ListKind::Inbox, "   ", None, Position::Bottom)
-            .is_err());
-        assert!(vault
-            .add(ListKind::Inbox, "two\nlines", None, Position::Bottom)
-            .is_err());
+        assert!(
+            vault
+                .add(ListKind::Inbox, "   ", None, Position::Bottom)
+                .is_err()
+        );
+        assert!(
+            vault
+                .add(ListKind::Inbox, "two\nlines", None, Position::Bottom)
+                .is_err()
+        );
 
         assert_eq!(vault.save(&mut storage).unwrap(), 1);
         assert_eq!(
@@ -1694,12 +1701,16 @@ mod tests {
             .unwrap();
         // Each call returns the index of the task in the todo list.
         assert_eq!((top.index, bottom.index), (0, 2));
-        assert!(vault
-            .move_to(inbox, 0, todo, Position::Bottom, today)
-            .is_err());
-        assert!(vault
-            .move_to(todo, 0, todo, Position::Bottom, today)
-            .is_err());
+        assert!(
+            vault
+                .move_to(inbox, 0, todo, Position::Bottom, today)
+                .is_err()
+        );
+        assert!(
+            vault
+                .move_to(todo, 0, todo, Position::Bottom, today)
+                .is_err()
+        );
         vault.save(&mut storage).unwrap();
 
         assert_eq!(storage.read("inbox.txt").unwrap().unwrap(), "");

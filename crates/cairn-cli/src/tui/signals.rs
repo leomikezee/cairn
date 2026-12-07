@@ -13,13 +13,13 @@
 
 #[cfg(unix)]
 mod unix {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use signal_hook::SigId;
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     use signal_hook::flag;
     use signal_hook::low_level;
-    use signal_hook::SigId;
 
     /// The signals that end the interface.
     const END_SIGNALS: [i32; 3] = [SIGTERM, SIGHUP, SIGINT];

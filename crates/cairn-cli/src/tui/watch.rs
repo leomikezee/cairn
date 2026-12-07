@@ -3,7 +3,7 @@
 //! vault, so that the interface can read the file again.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 
 use cairn_core::note::NOTE_EXTENSION;
 use cairn_core::settings::SETTINGS_FILE;
@@ -105,7 +105,8 @@ impl Watch {
 /// Returns the part of the vault that a path belongs to. Returns `None`
 /// for a file that Cairn does not read: a hidden file or a file in a hidden
 /// folder, such as `.git`, and a file with another extension, such as the
-/// temporary file of an editor.
+/// temporary file of an editor. Returns `None` for the timer file
+/// `pomodoro.state` too, because the interface reads the timer at each tick.
 fn classify(roots: &[PathBuf], path: &Path) -> Option<Change> {
     // Look only at the part of the path inside the vault. A folder above
     // the vault can have a hidden name, and that does not hide the vault.
@@ -155,7 +156,7 @@ mod tests {
         assert_eq!(kind("/home/you/vault/cairn.toml"), Some(Change::Settings));
         // Only the settings file in the vault root is the settings file.
         assert_eq!(kind("/home/you/vault/notes/cairn.toml"), None);
-        // Cairn does not read these files.
+        // The interface does not reload for these files.
         for path in [
             "/home/you/vault/.git/index",
             "/home/you/vault/.git/notes.txt",
@@ -163,6 +164,9 @@ mod tests {
             "/home/you/vault/notes/.hidden.md",
             "/home/you/vault/attachments/photo.png",
             "/home/you/vault/todo.txt~",
+            // The interface reads the timer at each tick, so a change of the
+            // timer file needs no reload.
+            "/home/you/vault/pomodoro.state",
         ] {
             assert_eq!(kind(path), None, "{path}");
         }

@@ -18,7 +18,7 @@ use ansi_to_tui::IntoText;
 use lru::LruCache;
 use ratatui::text::Line;
 
-use crate::app::{command_line, CliResult};
+use crate::app::{CliResult, command_line};
 
 /// The text in the command that stands for the path of the note.
 const PATH_PLACEHOLDER: &str = "{path}";
@@ -471,10 +471,12 @@ mod tests {
         assert_eq!(lines[0].to_string(), "red plain");
         assert_eq!(lines[0].spans[0].style.fg, Some(Color::Red));
         assert_eq!(lines[1].to_string(), "bold");
-        assert!(lines[1].spans[0]
-            .style
-            .add_modifier
-            .contains(Modifier::BOLD));
+        assert!(
+            lines[1].spans[0]
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
     }
 
     /// Asks for the preview of a note, waits until the program ended, and
@@ -507,9 +509,11 @@ mod tests {
     #[test]
     fn without_a_command_the_interface_uses_its_own_preview() {
         let mut previewer = Previewer::new(None);
-        assert!(previewer
-            .lines(Path::new("/vault"), "notes/a.md", "text", 40)
-            .is_none());
+        assert!(
+            previewer
+                .lines(Path::new("/vault"), "notes/a.md", "text", 40)
+                .is_none()
+        );
         assert!(!previewer.busy());
     }
 

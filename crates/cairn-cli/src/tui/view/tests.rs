@@ -1,12 +1,12 @@
 use super::*;
 use cairn_core::{Date, MemoryStorage};
+use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::KeyCode;
-use ratatui::Terminal;
 use tui_input::Input;
 
-use crate::tui::state::testing::{load, today};
 use crate::tui::state::Prompt;
+use crate::tui::state::testing::{load, today};
 
 fn screen(width: u16, height: u16) -> Rect {
     Rect::new(0, 0, width, height)

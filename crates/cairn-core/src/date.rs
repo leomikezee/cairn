@@ -13,8 +13,8 @@
 
 use std::fmt;
 
-use jiff::civil;
 use jiff::Span;
+use jiff::civil;
 
 pub use jiff::civil::Weekday;
 

@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use cairn_core::{DirStorage, Settings};
 use clap::Parser;
 
-use crate::app::{fail, CliError, CliResult, Clock, Ctx};
+use crate::app::{CliError, CliResult, Clock, Ctx, fail};
 use crate::cli::{Cli, Command};
 
 /// The environment variables that name the editor, in the order of use.
@@ -60,9 +60,6 @@ fn run(cli: Cli) -> CliResult<()> {
             let Some(clock) = Clock::read() else {
                 return fail("the system clock has a date that Cairn does not support");
             };
-            let Some(state_dir) = config::state_dir() else {
-                return fail("this platform has no folder for the state of Cairn");
-            };
             let storage = DirStorage::new(vault);
             let settings = Settings::load(&storage)?;
             let mut ctx = Ctx {
@@ -73,7 +70,6 @@ fn run(cli: Cli) -> CliResult<()> {
                 config_path,
                 settings,
                 no_color: no_color(),
-                state_dir,
                 out: &mut out,
             };
             app::run(command, &mut ctx)

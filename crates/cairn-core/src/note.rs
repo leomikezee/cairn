@@ -7,7 +7,7 @@
 //! The `pulldown-cmark` crate parses the Markdown, so a wikilink in a code
 //! block is not a link. The `serde_yaml_ng` crate parses the front matter.
 
-use handlebars::{handlebars_helper, Handlebars};
+use handlebars::{Handlebars, handlebars_helper};
 use pulldown_cmark::{
     Event, HeadingLevel, LinkType, MetadataBlockKind, Options, Parser, Tag, TagEnd,
 };
@@ -17,10 +17,10 @@ use std::str::Lines;
 
 use serde_yaml_ng::{Mapping, Value};
 
-use crate::date::{Date, LocalTime, HOURS_IN_DAY, MINUTES_IN_HOUR};
+use crate::date::{Date, HOURS_IN_DAY, LocalTime, MINUTES_IN_HOUR};
 use crate::error::{Error, Result};
 use crate::query::has_every_word;
-use crate::storage::{join, walk, Storage, HIDDEN_PREFIX, SEPARATOR};
+use crate::storage::{HIDDEN_PREFIX, SEPARATOR, Storage, join, walk};
 use crate::task::Task;
 use crate::vault::{Entry, ListKind, Vault};
 
@@ -300,11 +300,7 @@ fn scalar(value: &Value) -> Option<String> {
         Value::Number(number) => number.to_string(),
         _ => return None,
     };
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
+    if text.is_empty() { None } else { Some(text) }
 }
 
 /// Returns the tags from a front matter value. The value is a YAML list, or
@@ -1663,9 +1659,11 @@ mod tests {
             .create_from_template(&mut storage, "202611271031", &new, "old", at(day, 10, 31))
             .unwrap_err();
         assert!(error.to_string().contains("not valid YAML"), "{error}");
-        assert!(!storage
-            .exists("notes/202611271031-say-hi-to-c-temp.md")
-            .unwrap());
+        assert!(
+            !storage
+                .exists("notes/202611271031-say-hi-to-c-temp.md")
+                .unwrap()
+        );
     }
 
     #[test]
@@ -1685,16 +1683,18 @@ mod tests {
         let day = d("2026-11-27");
 
         // A note cannot go in `notes/templates/`.
-        assert!(index
-            .create(
-                &mut storage,
-                "202611271029",
-                &NewNote {
-                    folder: "templates",
-                    ..titled("Not a template")
-                },
-            )
-            .is_err());
+        assert!(
+            index
+                .create(
+                    &mut storage,
+                    "202611271029",
+                    &NewNote {
+                        folder: "templates",
+                        ..titled("Not a template")
+                    },
+                )
+                .is_err()
+        );
 
         // A template with front matter keeps its rendered front matter.
         // Cairn does not HTML-escape the Markdown characters.

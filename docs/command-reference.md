@@ -338,15 +338,16 @@ creates it first.
 ## `cairn pomo`
 
 The pomodoro timer has three phases: work, a short break, and a long break.
-One timer runs at a time on a device.
+One timer runs at a time in a vault, and every device that opens the vault
+shows the same timer.
 
 | Command | Effect |
 |---|---|
 | `start [TASK] [--minutes N]` | Starts a work session. `TASK` is the task that you work on, in the form `LIST:LINE` or `LIST:LINE:CODE`. |
 | `break [--long] [--minutes N]` | Starts a break. With the default settings, Cairn starts a long break after every fourth work session of the day, and a short break at other times. `--long` starts a long break. |
 | `status [--short]` | Shows the phase, the time that remains, and the task. `--short` prints only the time. After the end of the timer, it prints that the phase is over, for example `work is over`. If no timer is stored, it prints `no timer runs`, or nothing with `--short`. |
-| `stop` | Stops the timer. A work session or a break that ran to its end goes to `pomodoro.txt` of the vault that the timer started in, also when `stop` runs with another vault. |
-| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. It reads the clock and the timer every few seconds, so the bell rings on time after the computer sleeps. If another command stops the timer, `wait` ends without the bell. If another command starts a new timer, `wait` waits for the new one. A failed `on_finish` command is an error. If no timer runs, `wait` prints an error and exits with status 1. |
+| `stop` | Stops the timer. A work session or a break that ran to its end goes to `pomodoro.txt`. |
+| `wait` | Waits until the timer ends. Then rings the bell of the terminal and runs the `on_finish` command. It reads the clock and the timer every few seconds, so the bell rings on time after the computer sleeps. If another command or another device stops the timer, `wait` ends without the bell. If another command or another device starts a new timer, `wait` waits for the new one. A failed `on_finish` command is an error. If no timer runs, `wait` prints an error and exits with status 1. |
 | `log [--days N]` | Shows the work sessions and the breaks of the last `N` days, their counts, and the total of their minutes. The default is 1, which is today. |
 
 - A work session or a break that runs to its end goes to `pomodoro.txt` in
@@ -356,10 +357,13 @@ One timer runs at a time on a device.
 - [Pomodoro log](../specs/vault-format.md#pomodoro-log) has the form of the
   log and the rules for what the log counts.
 
-Cairn runs no background process for the timer. `start` stores the start time in
-`pomo.state`, in the state folder of Cairn. On Linux, the folder is
-`~/.local/state/cairn`. Every other command reads that file. The timer does
-not sync between devices.
+Cairn runs no background process for the timer. `start` stores the timer in
+`pomodoro.state` in the vault root, and `stop` removes the file. Every other
+command reads that file. The file syncs with the rest of the vault, so a
+timer that you start on one device shows on the others after the sync.
+[Pomodoro timer](../specs/vault-format.md#pomodoro-timer) has the form of
+the file. If the file does not hold a valid timer, the commands report an
+error. Delete the file to clear the timer.
 
 To show the timer in a shell prompt or a status bar, call
 `cairn pomo status --short`.

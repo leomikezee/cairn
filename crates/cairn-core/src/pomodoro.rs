@@ -1,9 +1,10 @@
 //! The pomodoro timer and the log of work sessions.
 //!
-//! A [`Timer`] is the state of one device. It records when a phase started
-//! and how long the phase is. The front end stores it outside the vault. A
-//! command reads the stored timer and compares it with the current time, so
-//! no process needs to run while the timer runs.
+//! A [`Timer`] belongs to the vault. It records when a phase started and how
+//! long the phase is. [`save_timer`] stores it in `pomodoro.state` in the
+//! vault root, so every device and every front end that opens the vault
+//! shows the same timer. A command reads the stored timer and compares it
+//! with the current time, so no process needs to run while the timer runs.
 //!
 //! A [`Session`] is one finished phase: a work session or a break. The
 //! sessions are lines of `pomodoro.txt` in the vault, so they sync with the
@@ -21,6 +22,9 @@ use crate::todo_file::{CR, CRLF, LF};
 
 /// The file in the vault root that holds the log of work sessions.
 pub const LOG_FILE: &str = "pomodoro.txt";
+/// The file in the vault root that holds the timer that runs. The file
+/// exists only while a timer is stored.
+pub const TIMER_FILE: &str = "pomodoro.state";
 
 /// The seconds in one minute.
 const MINUTE: i64 = 60;
@@ -171,13 +175,13 @@ impl Timer {
             Some(text) if text.contains('\n') || text.contains('\r') => {
                 return Err(Error::Invalid(
                     "the task of a timer must be a single line".into(),
-                ))
+                ));
             }
             // The log would read this text back as a break.
             Some(text) if phase == Phase::Work && break_phase(text).is_some() => {
                 return Err(Error::Invalid(format!(
                     "{text} marks a break in the log, so it cannot be the task of a work session"
-                )))
+                )));
             }
             Some("") | None => None,
             Some(text) => Some(text.to_string()),
@@ -250,7 +254,7 @@ impl Timer {
     /// Parses the text of [`Timer::to_text`].
     pub fn parse(text: &str) -> Result<Timer> {
         let value = |key: &str| stored_value(text, key);
-        let broken = || Error::Invalid("the stored timer is not valid".into());
+        let broken = || Error::Invalid(format!("{TIMER_FILE} does not hold a valid timer"));
         let phase = value(KEY_PHASE).and_then(Phase::parse).ok_or_else(broken)?;
         let started_at: i64 = value(KEY_STARTED_AT)
             .and_then(|value| value.parse().ok())
@@ -353,6 +357,26 @@ fn break_phase(text: &str) -> Option<Phase> {
     text.strip_prefix(PHASE_PREFIX)
         .and_then(Phase::parse)
         .filter(Phase::is_break)
+}
+
+/// Reads the timer that the vault stores. Returns `None` if no timer is
+/// stored, and an error if the file does not hold a valid timer.
+pub fn load_timer<S: Storage + ?Sized>(storage: &S) -> Result<Option<Timer>> {
+    storage
+        .read(TIMER_FILE)?
+        .map(|text| Timer::parse(&text))
+        .transpose()
+}
+
+/// Stores a timer in the vault. It replaces a timer that the vault stores.
+/// The write is complete or absent, so a reader never sees half a timer.
+pub fn save_timer<S: Storage + ?Sized>(storage: &mut S, timer: &Timer) -> Result<()> {
+    storage.write(TIMER_FILE, &timer.to_text())
+}
+
+/// Removes the timer that the vault stores. Succeeds if no timer is stored.
+pub fn clear_timer<S: Storage + ?Sized>(storage: &mut S) -> Result<()> {
+    storage.remove(TIMER_FILE)
 }
 
 /// Reads the sessions of the log, in file order. Skips a line in another
@@ -593,6 +617,38 @@ mod tests {
         ] {
             assert!(Timer::parse(broken).is_err(), "{broken:?}");
         }
+    }
+
+    #[test]
+    fn the_vault_stores_one_timer_until_it_is_cleared() {
+        let mut storage = MemoryStorage::new();
+        assert_eq!(load_timer(&storage).unwrap(), None);
+        let timer = work(Some("Order the tiles +kitchen"));
+        save_timer(&mut storage, &timer).unwrap();
+        assert_eq!(
+            storage.read(TIMER_FILE).unwrap().unwrap(),
+            "phase=work\nstarted_at=1795775400\nseconds=1500\nstarted_local=2026-11-27 10:30\ntask=Order the tiles +kitchen\n"
+        );
+        assert_eq!(load_timer(&storage).unwrap(), Some(timer));
+        // A new timer replaces the stored one.
+        let long = Timer::start(Phase::LongBreak, 15, START, local(11, 0), None).unwrap();
+        save_timer(&mut storage, &long).unwrap();
+        assert_eq!(load_timer(&storage).unwrap(), Some(long));
+        clear_timer(&mut storage).unwrap();
+        assert_eq!(load_timer(&storage).unwrap(), None);
+        // A clear without a stored timer is no error.
+        clear_timer(&mut storage).unwrap();
+        // A file that a sync tool or an editor broke is an error that names
+        // the file.
+        let broken = MemoryStorage::with_files(&[(TIMER_FILE, "phase=sleep\n")]);
+        let error = load_timer(&broken).unwrap_err();
+        assert!(error.to_string().contains(TIMER_FILE), "{error}");
+    }
+
+    #[test]
+    fn a_timer_with_crlf_line_endings_still_parses() {
+        let text = work(None).to_text().replace('\n', "\r\n");
+        assert_eq!(Timer::parse(&text).unwrap(), work(None));
     }
 
     #[test]

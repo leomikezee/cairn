@@ -20,25 +20,21 @@ echo "Building cairn..."
 cargo build --quiet --manifest-path "$repo/Cargo.toml"
 cairn="$repo/target/debug/cairn"
 
-# Keep cairn away from your own config file and your own timer. Linux finds
-# both through the XDG variables, and macOS finds both through HOME. Set
-# HOME after the build, because cargo needs your own HOME.
+# Keep cairn away from your own config file. Linux finds it through the XDG
+# variables, and macOS finds it through HOME. Set HOME after the build,
+# because cargo needs your own HOME.
 export HOME="$work/home"
 export XDG_CONFIG_HOME="$work/config"
-export XDG_STATE_HOME="$work/state"
 # The config file selects the vault, so CAIRN_VAULT must not override it.
 # With no editor variable, no command starts an editor.
 unset CAIRN_VAULT VISUAL EDITOR
 
 vault="$work/vault"
-# `cairn init` writes the config file in `config_dir`, and `cairn pomo`
-# keeps the timer that runs in `state_dir`.
+# `cairn init` writes the config file in `config_dir`.
 if [ "$(uname -s)" = Darwin ]; then
     config_dir="$HOME/Library/Application Support/cairn"
-    state_dir="$config_dir"
 else
     config_dir="$XDG_CONFIG_HOME/cairn"
-    state_dir="$XDG_STATE_HOME/cairn"
 fi
 config="$config_dir/config.toml"
 
@@ -124,6 +120,16 @@ exists() {
         fail "expected $1 to exist" "$(ls -A "$(dirname "$1")" 2>&1)"
     fi
     echo "ok  ${1#"$work"/} exists"
+}
+
+# Checks that a path does not exist.
+#   absent <path>
+absent() {
+    steps=$((steps + 1))
+    if [ -e "$1" ]; then
+        fail "expected $1 not to exist" "$(cat "$1" 2>&1)"
+    fi
+    echo "ok  ${1#"$work"/} does not exist"
 }
 
 echo
@@ -411,7 +417,7 @@ has "status reports no timer" "$out" "no timer runs"
 out="$("$cairn" pomo start todo:1)"
 has "start shows the phase and the length" "$out" "work 25:00"
 has "start shows the task" "$out" "Quote from Ann"
-exists "$state_dir/pomo.state"
+exists "$vault/pomodoro.state"
 out="$("$cairn" pomo status)"
 has "status shows the timer that runs" "$out" "work 2"
 out="$("$cairn" pomo status --short)"
@@ -428,6 +434,7 @@ steps=$((steps + 1))
 echo "ok  a timer of 0 minutes cannot start"
 out="$("$cairn" pomo stop)"
 has "stop reports a session that stopped early" "$out" "The log does not get a session"
+absent "$vault/pomodoro.state"
 out="$("$cairn" pomo break --long)"
 has "break --long starts a long break" "$out" "long-break 15:00"
 "$cairn" pomo stop >/dev/null

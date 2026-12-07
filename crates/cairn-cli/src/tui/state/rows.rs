@@ -3,7 +3,7 @@
 //! A row is one line of a list with the thing that the line shows. The
 //! state builds rows for the list of each tab and for the details pane.
 
-use cairn_core::pomodoro::{totals, Session, Totals};
+use cairn_core::pomodoro::{Session, Totals, totals};
 use cairn_core::{Entry, ListKind, Note};
 
 use crate::app::task_ref;
