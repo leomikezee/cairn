@@ -1,0 +1,100 @@
+/*
+ * The styles of the web UI. The colors are named tokens. The `cairn` theme
+ * defines them here, in light and dark. Step 3 of phase 4 in
+ * designs/roadmap.md adds the views and the `material` theme.
+ */
+
+:root {
+  --font-sans: Inter, system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius-m: 8px;
+
+  --surface: #f5f4f0;
+  --surface-container: #ffffff;
+  --on-surface: #1b1d20;
+  --on-surface-variant: #5d636b;
+  --outline: #e2e0da;
+  --primary: #3a52d4;
+  --on-primary: #ffffff;
+  --error: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #121417;
+    --surface-container: #1d2125;
+    --on-surface: #e7e5e0;
+    --on-surface-variant: #9aa1a9;
+    --outline: #2b3036;
+    --primary: #8da2ff;
+    --on-primary: #10131a;
+    --error: #ff8f80;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 48px 16px;
+}
+
+.login form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.login label {
+  width: 100%;
+  font-weight: 600;
+}
+
+.login input {
+  flex: 1 1 240px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-m);
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font: inherit;
+}
+
+.login button {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: var(--primary);
+  color: var(--on-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.error {
+  color: var(--error);
+}
+
+.muted {
+  color: var(--on-surface-variant);
+}

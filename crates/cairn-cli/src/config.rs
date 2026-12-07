@@ -13,6 +13,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,36 @@ pub struct Pomo {
     /// example `notify-send Cairn`. The message is its last argument. The
     /// default is an empty text, which runs no command.
     pub on_finish: String,
+}
+
+/// The address of `cairn serve` when the config file sets none. Only this
+/// computer can reach it.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:4127";
+/// The name of the setting of `[serve]` with the address, for error
+/// messages. It is the name of the field [`Serve::listen`].
+pub const LISTEN_SETTING: &str = "listen";
+
+/// The settings of `cairn serve`. A setting that the config file leaves out
+/// takes its default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Serve {
+    /// The address and the port to listen on. The default is
+    /// [`DEFAULT_LISTEN`], which only this computer can reach.
+    pub listen: String,
+    /// The secret that a browser must give. An address that other
+    /// computers can reach needs it. The default is an empty text, which is
+    /// no token.
+    pub token: String,
+}
+
+impl Default for Serve {
+    fn default() -> Serve {
+        Serve {
+            listen: DEFAULT_LISTEN.to_string(),
+            token: String::new(),
+        }
+    }
 }
 
 /// The settings of the full-screen interface. A setting that the config
@@ -131,6 +162,9 @@ pub struct Config {
     /// The settings of the editor.
     #[serde(default)]
     pub editor: Editor,
+    /// The settings of `cairn serve`.
+    #[serde(default)]
+    pub serve: Serve,
 }
 
 impl Config {
@@ -157,6 +191,23 @@ impl Config {
         self.editor.line_arg.trim().to_string()
     }
 
+    /// Returns the address that `cairn serve` listens on.
+    pub fn listen(&self) -> CliResult<SocketAddr> {
+        let text = self.serve.listen.trim();
+        text.parse().map_err(|_| {
+            CliError::Message(format!(
+                "{LISTEN_SETTING} in [serve] is not an address and a port: {text:?}. \
+                 Write it as {DEFAULT_LISTEN}."
+            ))
+        })
+    }
+
+    /// Returns the token of `cairn serve`. Returns `None` if the config
+    /// file sets no token.
+    pub fn token(&self) -> Option<String> {
+        non_empty(&self.serve.token)
+    }
+
     pub fn parse(text: &str) -> CliResult<Config> {
         let moved = moved_settings(text);
         if !moved.is_empty() {
@@ -169,6 +220,7 @@ impl Config {
         let config: Config = toml::from_str(text)
             .map_err(|error| CliError::Message(format!("the config file is not valid: {error}")))?;
         line_arg_words(&config.editor.line_arg)?;
+        config.listen()?;
         Ok(config)
     }
 
@@ -396,6 +448,9 @@ mod tests {
             "on_finish = \"\"",
             "[editor]",
             "line_arg = \"+{line}\"",
+            "[serve]",
+            "listen = \"127.0.0.1:4127\"",
+            "token = \"\"",
         ] {
             assert!(text.contains(part), "{part} is missing from:\n{text}");
         }
@@ -605,6 +660,30 @@ mod tests {
         assert!(!config.tui.mouse);
         // A second run changes nothing.
         assert_eq!(config_text(&after, Path::new("/new/vault")).unwrap(), after);
+    }
+
+    #[test]
+    fn serve_reads_its_address_and_its_token() {
+        let config = Config::default();
+        assert_eq!(config.listen().unwrap().to_string(), DEFAULT_LISTEN);
+        assert_eq!(config.token(), None);
+
+        let config =
+            Config::parse("[serve]\nlisten = \" 0.0.0.0:8080 \"\ntoken = \" s3cret \"\n").unwrap();
+        assert_eq!(config.listen().unwrap().to_string(), "0.0.0.0:8080");
+        assert_eq!(config.token(), Some("s3cret".to_string()));
+
+        // An address without a port is an error that names the setting.
+        let error = Config::parse("[serve]\nlisten = \"localhost\"\n").unwrap_err();
+        assert!(
+            error.to_string().starts_with("listen in [serve]"),
+            "{error}"
+        );
+        // A blank token is no token.
+        assert_eq!(
+            Config::parse("[serve]\ntoken = \"  \"\n").unwrap().token(),
+            None
+        );
     }
 
     #[test]

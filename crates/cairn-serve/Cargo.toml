@@ -1,0 +1,26 @@
+[package]
+name = "cairn-serve"
+description = "The web app of Cairn: an HTTP server on cairn-core and the web UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# The build script runs esbuild, which bundles the TypeScript of the web UI.
+build = "build.rs"
+
+[dependencies]
+# The HTTP server.
+axum = "0.8"
+# The cookie that keeps the token in a browser.
+axum-extra = { version = "0.10", features = ["cookie"] }
+cairn-core = { path = "../cairn-core" }
+# Compares the token in a time that does not depend on where the texts
+# differ, so that a guess learns nothing from the time of the answer.
+constant_time_eq = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+# Sends one request to the router in a test, without a network.
+tower = { version = "0.5", features = ["util"] }

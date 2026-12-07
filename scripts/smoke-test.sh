@@ -452,6 +452,32 @@ steps=$((steps + 1))
 echo "ok  wait fails when no timer runs"
 
 echo
+echo "== web app =="
+if "$cairn" serve --listen 0.0.0.0:47127 >/dev/null 2>&1; then
+    fail "serve on an address for other computers must fail without a token" ""
+fi
+steps=$((steps + 1))
+echo "ok  serve needs a token for an address that other computers reach"
+port=47128
+"$cairn" serve --listen "127.0.0.1:$port" >"$work/serve.log" 2>&1 &
+server=$!
+# Stop the server also when a check below fails.
+trap 'kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
+out=""
+for _ in $(seq 50); do
+    if out="$(curl --silent --fail "http://127.0.0.1:$port/api/status")"; then
+        break
+    fi
+    sleep 0.1
+done
+has "serve answers /api/status" "$out" '"vault":"vault"'
+has "serve prints its address" "$(cat "$work/serve.log")" "http://127.0.0.1:$port"
+out="$(curl --silent --fail "http://127.0.0.1:$port/")"
+has "serve serves the page of the app" "$out" '<script type="module" src="/app.js">'
+kill "$server"
+wait "$server" 2>/dev/null || true
+
+echo
 echo "== skill =="
 out="$("$cairn" skill)"
 has "skill prints the skill" "$out" "name: cairn"

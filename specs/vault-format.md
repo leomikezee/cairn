@@ -271,7 +271,7 @@ variables.
 
 `attachments/` contains images and other files that notes refer to. Cairn
 does not read these files. Cairn does not support attachments yet. The
-[roadmap](../designs/roadmap.md) lists attachments in phase 7.
+[roadmap](../designs/roadmap.md) lists attachments in phase 5.
 
 ## Temporary files
 

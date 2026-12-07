@@ -271,6 +271,8 @@ Do not run `cairn pomo wait`. It blocks until the timer ends.
 
 Do not run `cairn tui`. It opens a full-screen interface for a person.
 
+Do not run `cairn serve`. It serves the web app until a person stops it.
+
 A line of `pomodoro.txt` is the start, the length, and the task:
 `2026-11-27 10:30 25m Order the tiles +kitchen`. A break has the word
 `phase:short-break` or `phase:long-break` in place of the task. Breaks

@@ -3,7 +3,7 @@
 //! This file reads the arguments, the environment, and the config file,
 //! which `cairn-core` must not read. It also loads the settings file of
 //! the vault. [`app`] reads the clock. The modules [`task`], [`note`],
-//! [`pomo`], and [`tui`] run the commands.
+//! [`pomo`], [`tui`], and [`serve`] run the commands.
 
 mod app;
 mod cli;
@@ -11,6 +11,7 @@ mod config;
 mod editor;
 mod note;
 mod pomo;
+mod serve;
 mod task;
 mod tui;
 

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Cairn · Log in</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main class="page login">
+    <h1>Cairn</h1>
+    <p>This server needs its token. You find it as <code>token</code> in the
+      <code>[serve]</code> table of the config file on the computer that runs
+      <code>cairn serve</code>. This browser keeps it after you log in.</p>
+    <!-- message -->
+    <form method="post" action="/login">
+      <label for="token">Token</label>
+      <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+      <button type="submit">Log in</button>
+    </form>
+  </main>
+</body>
+</html>

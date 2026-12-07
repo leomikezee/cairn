@@ -13,8 +13,8 @@ Cairn has two settings files.
 
 - The settings file of the vault, `cairn.toml` in the vault root, holds
   the settings that every device shares: the views, the pomodoro lengths,
-  and the calendar. It syncs with the vault, so the terminal, the web app,
-  and the phone apps show the same views.
+  and the calendar. It syncs with the vault, so the terminal and the web
+  app on every device show the same views.
 - The config file of a device holds the settings of that device: the vault
   folder, the full-screen interface, the editor, and the command at the
   end of a timer.
@@ -79,6 +79,10 @@ on_finish = ""
 
 [editor]
 line_arg = "+{line}"
+
+[serve]
+listen = "127.0.0.1:4127"
+token = ""
 ```
 
 ## Vault selection
@@ -178,6 +182,29 @@ Other editors need another value:
 A placeholder that Cairn does not know, such as `{row}`, is an error of the
 config file.
 
+## Web app settings
+
+The `[serve]` table sets `cairn serve`.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `listen` | The IP address and the port that the server listens on. A host name such as `localhost` is an error. The `--listen` option overrides it. | `127.0.0.1:4127` |
+| `token` | The secret that a browser must give. An empty text is no token. | Empty |
+
+`127.0.0.1` and `::1` reach only the computer that runs the server. Any
+other address, such as `0.0.0.0` or the address of a VPN, needs a token,
+because the server can read and change the whole vault. `cairn serve`
+refuses to start without it. With a token, every request must give it:
+
+- A browser gets the login page and enters the token once. The browser
+  keeps it in a cookie.
+- A script sends the header `Authorization: Bearer <token>`.
+
+Use a long random token, for example the output of `openssl rand -hex 32`.
+The server speaks HTTP, not HTTPS. To install the app on a phone, reach the
+server through a VPN or a reverse proxy that adds HTTPS, because a browser
+installs a PWA only from HTTPS or from `localhost`.
+
 ## Commands without a group
 
 | Command | Effect |
@@ -185,6 +212,7 @@ config file.
 | `cairn init [DIR]` | Creates the vault in the folder, writes the settings file of the vault, and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
+| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app is in progress: it shows the vault and the version only. |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
 `notes/`, `notes/templates/`, and `journal/`. It keeps every file and

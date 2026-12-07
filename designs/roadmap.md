@@ -1,8 +1,8 @@
 # Roadmap
 
 Each phase ends with a result that you can use. The self-hosted web app,
-which you can install as a PWA, is the first graphical app. The iOS app is
-the second, and the Android app is the third.
+which you can install as a PWA, is the only graphical app. It is the app
+for computers and for phones.
 
 | Phase | Work | Result |
 |---|---|---|
@@ -10,9 +10,7 @@ the second, and the Android app is the third.
 | 2 | Command-line tool | You can use Cairn daily from a shell |
 | 3 | Full-screen terminal interface and pomodoro timer | The desktop terminal tool is complete |
 | 4 | Self-hosted web app and PWA (`cairn serve`) | You can capture and read from any browser or installed PWA |
-| 5 | iOS app | A native app with capture, a widget, and offline use |
-| 6 | Android app | The same features on Android |
-| 7 | Later features | Reminders, attachments, and AI |
+| 5 | Later features | Reminders, attachments, and AI |
 
 ## Phase 1: vault format and core library
 
@@ -78,32 +76,25 @@ Phase 4 will deliver these parts:
   phone.
 - Capture, inbox processing, task lists, notes with wikilinks and
   backlinks, the agenda, and small edits.
+- [Architecture](architecture.md#how-cairn-serve-works) has the server.
 
-## Phase 5: iOS app
+Phase 4 is built in steps. Each step ends with something that you can run.
 
-Phase 5 will deliver these parts:
+| Step | Work | Result |
+|---|---|---|
+| 1 | The `cairn-serve` crate, `cairn serve`, the `[serve]` settings, the token, and the build of the web UI with `esbuild` | `cairn serve` serves a page and `/api/status` |
+| 2 | The read API: the lists, the next actions, the projects, the agenda, the review, the notes, and the settings | Every view has its data as JSON |
+| 3 | The web UI: the layout, the views, and the `cairn` and `material` themes in light and dark | You can read the vault in a browser |
+| 4 | The write API and the UI for it: capture, done, reopen, edit a line, move, delete, and a new note | You can make small edits in a browser |
+| 5 | The timer API and the timer bar, and live updates with Server-Sent Events | A change on one device shows on the others |
+| 6 | The PWA: the manifest, the service worker, the icons, and the settings page of the browser | You can install the app on a phone |
+| 7 | The command reference, the smoke test, and a service in the NixOS module and the Home Manager module | `cairn serve` runs as a service |
 
-- SwiftUI on UniFFI bindings to `cairn-core`.
-- All the features of the web app, with offline use.
-- The share sheet and a home-screen widget for capture.
-- A local vault folder that you pick through the Files picker. An external
-  tool such as iCloud Drive, Syncthing, or git syncs the folder.
-
-## Phase 6: Android app
-
-Phase 6 will deliver these parts:
-
-- Kotlin and Jetpack Compose on UniFFI bindings to `cairn-core`.
-- All the features of the iOS app, with the Android share target, a widget,
-  and a quick-settings tile.
-- A local vault folder. An external tool such as Syncthing, git, or a
-  cloud drive syncs the folder.
-
-## Phase 7: later features
+## Phase 5: later features
 
 The planned order is:
 
-1. Reminders for due dates, as local notifications on phones.
+1. Reminders for due dates, in the web app.
 2. Attachments and images in notes.
 3. AI features that help you process the inbox, reflect, and find missing
    links between notes.

@@ -10,24 +10,23 @@ Cairn has five goals:
   same files.
 - Work in the terminal on a computer.
 - Offer a self-hosted web app that you can install as a PWA on a computer
-  or a phone, and native apps on iOS and Android. The graphical apps
-  capture, display, and make small edits. Large edits happen in the
-  terminal.
+  or a phone. The web app captures, displays, and makes small edits. Large
+  edits happen in the terminal.
 - Work cleanly with external sync tools, such as git, Syncthing, and cloud
   drives. Cairn does not sync.
 
-## One core library and four front ends
+## One core library and two front ends
 
 ```
-           ┌───────────── cairn-core (Rust) ─────────────┐
-           │ todo.txt lists · GTD views · repeating tasks│
-           │         note index · pomodoro · agenda      │
-           └─────────────────────────────────────────────┘
-    direct          HTTP to cairn serve          UniFFI         UniFFI
-┌────────────┐  ┌─────────────────────────┐  ┌────────────┐ ┌────────────┐
-│ Terminal   │  │ Web app and PWA         │  │ iOS app    │ │ Android app│
-│ Rust       │  │ TypeScript              │  │ SwiftUI    │ │ Compose    │
-└────────────┘  └─────────────────────────┘  └────────────┘ └────────────┘
+        ┌───────────── cairn-core (Rust) ─────────────┐
+        │ todo.txt lists · GTD views · repeating tasks│
+        │         note index · pomodoro · agenda      │
+        └─────────────────────────────────────────────┘
+             direct                 HTTP to cairn serve
+        ┌────────────┐         ┌─────────────────────────┐
+        │ Terminal   │         │ Web app and PWA         │
+        │ Rust       │         │ TypeScript              │
+        └────────────┘         └─────────────────────────┘
 ```
 
 `cairn-core` contains every rule. Each front end contains little logic.
@@ -36,16 +35,6 @@ Cairn has five goals:
 |---|---|---|
 | Terminal | Rust. `clap` for commands and `ratatui` for the full-screen interface. | Direct |
 | Web and PWA | TypeScript. You can install the app as a PWA, a web app that runs like an installed app on a computer or a phone. | Over HTTP to `cairn serve`, which calls `cairn-core` directly as native Rust |
-| iOS | Swift and SwiftUI | UniFFI, a tool that generates Swift and Kotlin bindings for Rust |
-| Android | Kotlin and Jetpack Compose | UniFFI |
-
-### The phone apps are native
-
-The iOS app and the Android app each use the UI framework of their own
-platform. A native framework gives each app the share sheet, the widgets,
-and the file picker of its platform, and capture on a phone depends on all
-three. Each phone app opens a local vault folder that an external tool
-syncs. One shared library already prevents duplicate logic.
 
 ### The web app is self-hosted and installable as a PWA
 
@@ -53,15 +42,39 @@ syncs. One shared library already prevents duplicate logic.
 serves a TypeScript web UI over HTTP. You can open the web app in a
 browser or install it as a PWA on a computer or a phone.
 
-The PWA fills the role of a desktop GUI without a separate framework.
-Tauri and the Rust GUI frameworks (gpui, iced, egui, and Freya) were the
-alternatives. Each alternative adds another front end to build, package,
-and maintain on Linux, macOS, and Windows.
+The PWA fills the role of a desktop GUI and of a phone app without a
+separate framework. Tauri, the Rust GUI frameworks (gpui, iced, egui, and
+Freya), and native iOS and Android apps were the alternatives. Each
+alternative adds another front end to build, package, and maintain.
 
 Because `cairn-core` runs on the server inside `cairn serve`, `cairn-core`
 does not build for WebAssembly and the browser keeps no local copy of the
 vault. The cost is that the web app needs a connection to `cairn serve`.
-The terminal and the phone apps work offline on a local folder.
+The terminal works offline on a local folder.
+
+### How `cairn serve` works
+
+- **Crates.** The crate `cairn-serve` holds the HTTP server and the web UI.
+  `cairn serve` in `cairn-cli` reads the config file and the vault, and
+  starts the server. The server uses `axum` on `tokio`.
+- **The web UI.** The source is plain TypeScript in
+  `crates/cairn-serve/web/`, with no framework and no npm packages. The
+  build script of `cairn-serve` runs `esbuild` to bundle the source, and the
+  `cairn` binary embeds the bundle, the HTML, the CSS, and the icons. One
+  binary therefore serves the whole app. `tsc --noEmit` checks the types.
+- **The API.** The browser reads and changes the vault through a JSON API
+  under `/api/`. Each request that changes the vault calls the same
+  `cairn-core` operation as the command, so the rules are the same.
+- **Live updates.** The server watches the vault, as the full-screen
+  interface does. When a file changes, it sends an event to each open
+  browser over Server-Sent Events, and the browser reads the changed data
+  again. The timer comes from `pomodoro.state` in the vault.
+- **Access.** The server listens on `127.0.0.1` by default, so only the
+  computer that runs it can open the app. To listen on another address,
+  such as a home network or a VPN, the config file must set a secret
+  token. A browser enters the token once and keeps it in a cookie. The
+  server does not serve HTTPS. For a phone, use a VPN or a reverse proxy
+  that adds HTTPS, because a PWA needs HTTPS outside `localhost`.
 
 ## Sync stays outside Cairn
 
@@ -76,8 +89,8 @@ Instead, Cairn does four things that help external sync tools:
 - **Atomic file writes.** Cairn writes a temporary file in the same folder
   and renames it into place. A sync tool never reads a partial file.
 - **File watching.** Long-running front ends (the full-screen terminal
-  interface, `cairn serve`, and the phone apps) watch the vault folder and
-  reload when another program changes a file.
+  interface and `cairn serve`) watch the vault folder and reload when
+  another program changes a file.
 - **Minimal diffs.** Lossless parsing and stable line order ensure that an
   edit touches only the line that you changed. Git history stays readable,
   and external three-way merges have fewer conflicts.
@@ -94,18 +107,16 @@ editor or merge tool.
 `cairn-core` reads and writes files only through the `Storage` trait. Each
 platform supplies two things:
 
-- **Storage.** The storage is a directory on a computer or a server, or a
-  folder that you pick on a phone. `cairn-core` has two implementations of the trait:
-  `MemoryStorage` for tests, and `DirStorage` for a directory, which the
-  desktop and the server use. `DirStorage` is the one place in
-  `cairn-core` that calls `std::fs`. A phone app supplies its own
-  implementation for the folder that the platform gives it.
+- **Storage.** The storage is a directory on a computer or a server.
+  `cairn-core` has two implementations of the trait: `MemoryStorage` for
+  tests, and `DirStorage` for a directory, which the terminal and the
+  server use. `DirStorage` is the one place in `cairn-core` that calls
+  `std::fs`.
 - **The current date.** The caller passes the date to every function that
   needs it.
 
 Because the platform supplies both, you can test every rule without a file
-system and without a clock. Every native platform also shares the same
-core code.
+system and without a clock.
 
 ## The vault files hold all the data
 
@@ -184,8 +195,6 @@ give every command access to that index. Cairn uses neither.
 - **Shared memory needs an owner.** Some process must create the segment,
   keep it current, and guard it with locks. That process is a daemon. Every
   version of Cairn must also agree on the binary layout of the segment.
-- **Phones cannot use a daemon or shared memory.** Each phone app keeps
-  its own index in memory while the app is open.
 
 The time of a note command grows in proportion to the number of notes. At
 5000 notes, a note command is at the limit of what feels instant, about
@@ -201,15 +210,15 @@ needs no owner process. If you delete the cache, Cairn builds it again.
 
 Two parts of Cairn do run for a long time. The full-screen terminal
 interface keeps its index in memory and watches the vault for changes.
-`cairn serve` will do the same when phase 4 of the [roadmap](roadmap.md)
-adds the web app. The other commands do not keep an index in memory and do
-not watch the vault.
+`cairn serve`, which phase 4 of the [roadmap](roadmap.md) adds, does the
+same. The other commands do not keep an index in memory and do not watch
+the vault.
 
 ## Settings that belong to the vault
 
 Settings that change what Cairn shows belong to the vault. `cairn.toml` in
 the vault root holds the views, the pomodoro lengths, and the calendar. The
-file syncs with the vault, so the terminal, the web app, and the phone apps
+file syncs with the vault, so the terminal and the web app on every device
 hide the same tasks and run the same pomodoro cycle. `cairn-core` reads the
 file, so no front end parses it on its own.
 
@@ -219,9 +228,10 @@ Some state and some settings belong to a device and not to the vault:
 
 - The path of the vault to open. It differs on each device.
 - Programs on the device: the editor, the program that previews a note,
-  and the command at the end of a timer. A phone has none of them.
+  and the command at the end of a timer.
 - The look of one front end, such as the colors and the mouse of the
-  terminal.
+  terminal, and the theme of the web app.
+- The address and the token of `cairn serve`.
 
 Cairn stores device state outside the vault, in the directory that the
 platform provides for application state and settings. If you lose device
@@ -231,8 +241,8 @@ state, you do not lose any of your data.
 
 The timer belongs to the vault. One timer runs at a time in a vault, and
 every device and every front end that opens the vault shows the same
-timer. You can start a work session on the phone and see it in the web app
-and in the terminal.
+timer. You can start a work session in the web app on your phone and see
+it in the terminal.
 
 While a timer runs, `pomodoro.state` in the vault holds the start time,
 the length, the phase, and the task. The start time is in UTC, so every
@@ -258,8 +268,8 @@ format specifies the file.
 Without a daemon, nothing runs at the moment that a timer ends. A
 notification therefore needs a process that waits. In the terminal, that
 process is `cairn pomo wait`, which sleeps until the end and then runs a
-command from the config file. The full-screen interface, the web app, and
-the phone apps show their own notifications while they are open. The
+command from the config file. The full-screen interface and the web app
+show their own notifications while they are open. The
 command at the end of a timer stays in the config file of each device,
 because each device has its own programs.
 
@@ -269,5 +279,6 @@ because each device has its own programs.
   reflect, and find missing links between notes. These features will use
   the same `cairn-core` operations as the commands. The AI will propose a
   change, and you will approve it. Your device will send each AI request.
-- **Reminders.** Each phone will schedule local notifications from the
-  `due:` tags. Reminders need no server.
+- **Reminders.** The web app will show notifications for the `due:` tags.
+  A browser shows a notification only while the app is open, or through a
+  push service, so reminders need more design.

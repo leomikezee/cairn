@@ -11,16 +11,16 @@ the vault.
 
 - On a computer, you use Cairn in the terminal, as commands and as a
   full-screen interface.
-- On a phone, you use a native app to capture, view, and make small edits.
-- In a browser, or installed as a PWA, you can use a self-hosted web app.
-- Every front end uses the same core library, so the rules are the same
+- In a browser, or installed as a PWA on a computer or a phone, you use a
+  self-hosted web app to capture, view, and make small edits.
+- Both front ends use the same core library, so the rules are the same
   everywhere.
 
 ## What exists now
 
 The core library, the `cairn` command, and the full-screen interface exist.
-The graphical apps do not exist yet. The [roadmap](designs/roadmap.md)
-lists the phases.
+The web app is in progress. The [roadmap](designs/roadmap.md) lists the
+phases.
 
 Cairn does not sync vaults itself. Use git, Syncthing, or a cloud drive to
 sync the vault folder across devices.
@@ -60,6 +60,7 @@ These documents have the details:
 | Path | Contents |
 |---|---|
 | `crates/cairn-core` | The core library, in Rust |
+| `crates/cairn-serve` | The web app: the HTTP server of `cairn serve` and the TypeScript web UI |
 | `crates/cairn-cli` | The `cairn` command |
 | `specs/` | The files in a vault and what Cairn reads from each one |
 | `designs/` | The architecture and the roadmap |

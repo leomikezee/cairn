@@ -17,6 +17,7 @@ direnv loads the tools from `flake.nix`. Outside a direnv shell, put
 | Run the tests | `cargo test` |
 | Lint | `cargo clippy --all-targets -- -D warnings` |
 | Format the Rust code | `cargo fmt` |
+| Check the types of the web UI | `tsc --noEmit -p crates/cairn-serve/web` |
 | Run the `cairn` command against a temporary vault | `scripts/smoke-test.sh` |
 | Measure the commands on a large random vault | `scripts/bench-index.sh` |
 | Format the Nix files | `nix fmt` |
@@ -73,7 +74,7 @@ Keep the message short.
   date as an argument. These limits make `cairn-core` testable and
   portable across platforms.
 - **Every dependency of `cairn-core` must build on all targets.** The
-  targets are the desktop, iOS, and Android.
+  targets are Linux and macOS, the systems of `flake.nix`.
 - **Use an existing crate first.** Choose a well-maintained crate before
   you write a utility. Write your own code only when no crate meets a
   requirement in `specs/`, and give the reason in a comment. The todo.txt
@@ -98,15 +99,17 @@ Keep the message short.
 ## Front ends
 
 Each front end contains little logic.
-[Architecture](designs/architecture.md#one-core-library-and-four-front-ends)
+[Architecture](designs/architecture.md#one-core-library-and-two-front-ends)
 has the table of the front ends, with the UI of each one and its access to
 `cairn-core`.
 
-- Build the iOS app and the Android app with the UI framework of their own
-  platform. Do not use a cross-platform UI framework on phones.
 - Serve the web app and the PWA from `cairn serve`. `cairn serve` calls
-  `cairn-core` on the server.
-- Put logic that two front ends need in `cairn-core`.
+  `cairn-core` on the server. The installed PWA is the app for phones.
+  There are no native phone apps.
+- Write the web UI in plain TypeScript, with no framework and no npm
+  packages. `esbuild` bundles it in the build script of `cairn-serve`.
+- Put logic that two front ends need in `cairn-core`. The web UI shows
+  what the API returns and does not repeat a rule of the vault format.
 
 ## Tests
 

@@ -165,6 +165,7 @@ pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
         Command::Note(command) => crate::note::run(command, ctx),
         Command::Pomo(command) => crate::pomo::run(command, ctx),
         Command::Tui => crate::tui::run(ctx),
+        Command::Serve { listen } => crate::serve::run(ctx, listen),
     }
 }
 

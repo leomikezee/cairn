@@ -5,8 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Every dependency must also build for desktop, iOS, and Android, because
-# all native front ends use this crate.
+# Every dependency must build on Linux and macOS, the systems of flake.nix,
+# because the terminal and `cairn serve` both use this crate.
 [dependencies]
 handlebars = "6"
 # This crate uses only calendar dates, so it does not need the time zone

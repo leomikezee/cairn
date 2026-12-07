@@ -1,7 +1,7 @@
 # Source layout
 
-The repository has two crates. `cairn-core` is the core library, and
-`cairn-cli` is the `cairn` command.
+The repository has three crates. `cairn-core` is the core library,
+`cairn-serve` is the web app, and `cairn-cli` is the `cairn` command.
 
 ## `crates/cairn-core/src`
 
@@ -59,12 +59,29 @@ ls crates/cairn-core/src
 | `tui/view/tests.rs` | The tests of the layout and the drawing |
 | `tui/watch.rs` | The file watcher of the interface |
 | `config.rs` | The config file of a device, the choice of the vault folder, and `cairn init` |
+| `serve.rs` | `cairn serve`: reads the `[serve]` settings and starts the server of `cairn-serve` |
 
 To list the files, run this command from the repository root:
 
 ```sh
 ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state crates/cairn-cli/src/tui/view
 ```
+
+## `crates/cairn-serve`
+
+| File | Contents |
+|---|---|
+| `build.rs` | Bundles the TypeScript of the web UI with `esbuild` |
+| `src/lib.rs` | The options of the server, the routes, the run loop, and `/api/status` |
+| `src/assets.rs` | The embedded files of the web UI: the page, the bundle, and the styles |
+| `src/auth.rs` | The token check, the login page, and the cookie |
+| `src/tests.rs` | The tests of the routes and of the token check |
+| `web/index.html` | The page of the app |
+| `web/login.html` | The login page for a server with a token |
+| `web/app.css` | The styles and the colors of the themes |
+| `web/src/main.ts` | The entry point of the TypeScript |
+| `web/src/api.ts` | The JSON API, with a type for each answer |
+| `web/tsconfig.json` | The settings of `tsc`, which checks the types |
 
 ## Other directories
 

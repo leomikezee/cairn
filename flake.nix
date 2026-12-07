@@ -33,6 +33,8 @@
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
+          # The build script of cairn-serve bundles the web UI with esbuild.
+          nativeBuildInputs = [ pkgs.esbuild ];
           meta = {
             description = "Plain-text GTD, Zettelkasten, and pomodoro";
             license = lib.licenses.agpl3Plus;
@@ -70,6 +72,9 @@
             rustfmt
             rust-analyzer
             git
+            # The web UI: esbuild bundles it, and tsc checks its types.
+            esbuild
+            typescript
           ];
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };

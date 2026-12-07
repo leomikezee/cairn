@@ -6,7 +6,9 @@ the tests. You need Nix with flakes enabled. direnv is optional.
 ## Load the tools
 
 `flake.nix` names the tools, and `flake.lock` pins their versions:
-`cargo`, `rustc`, `clippy`, `rustfmt`, `rust-analyzer`, and `git`.
+`cargo`, `rustc`, `clippy`, `rustfmt`, `rust-analyzer`, `git`, `esbuild`,
+and `typescript`. The build of `cairn-serve` runs `esbuild` to bundle the
+web UI, so `cargo build` and `cargo test` need the shell of the flake.
 
 If you use direnv, do these steps:
 

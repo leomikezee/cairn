@@ -2,6 +2,7 @@
 //! every note command is under `cairn note`, and every timer command is
 //! under `cairn pomo`.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use cairn_core::vault::INBOX_NAME;
@@ -47,6 +48,14 @@ pub enum Command {
     Pomo(PomoCommand),
     /// Open the full-screen interface
     Tui,
+    /// Serve the web app for a browser or an installed PWA
+    Serve {
+        /// The address and the port, such as 127.0.0.1:4127. The default
+        /// comes from the config file. An address that other computers can
+        /// reach needs a token in the config file.
+        #[arg(long, value_name = "ADDR")]
+        listen: Option<SocketAddr>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
