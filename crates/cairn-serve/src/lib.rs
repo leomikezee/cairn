@@ -15,18 +15,23 @@ mod auth;
 mod clock;
 mod model;
 mod theme;
+mod write;
+
+#[cfg(test)]
+mod testing;
 
 pub use theme::{Mode, Theme};
 
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router, middleware};
 use cairn_core::Date;
+use cairn_core::date::LocalTime;
 use serde::Serialize;
 
 /// The path of the API that reports the server and the vault.
@@ -83,15 +88,36 @@ pub struct AppState {
     pub token: Option<String>,
     pub theme: Theme,
     pub mode: Mode,
-    /// A fixed date for the tests. `None` reads the clock at each request,
+    /// A fixed time for the tests. `None` reads the clock at each request,
     /// so the views follow the date while the server runs.
-    pub fixed_today: Option<Date>,
+    pub fixed_now: Option<LocalTime>,
+    /// Held while a request changes the vault, so that two changes from
+    /// two browsers do not read the same files and write over each other.
+    pub writes: Mutex<()>,
 }
 
 impl AppState {
+    /// Returns the state of a server for a vault, with a token, a theme,
+    /// and a mode.
+    pub fn new(vault: PathBuf, token: Option<String>, theme: Theme, mode: Mode) -> AppState {
+        AppState {
+            vault,
+            token,
+            theme,
+            mode,
+            fixed_now: None,
+            writes: Mutex::new(()),
+        }
+    }
+
+    /// Returns the date and the time that a request uses.
+    pub fn now(&self) -> Option<LocalTime> {
+        self.fixed_now.or_else(clock::now)
+    }
+
     /// Returns the date that decides what the views hide.
     pub fn today(&self) -> Option<Date> {
-        self.fixed_today.or_else(clock::today)
+        self.now().map(LocalTime::date)
     }
 }
 
@@ -108,13 +134,12 @@ pub fn run(options: Options, on_ready: impl FnOnce(SocketAddr)) -> Result<(), Er
             .await
             .map_err(|error| Error::Listen(options.listen, error))?;
         on_ready(listener.local_addr()?);
-        let state = Arc::new(AppState {
-            vault: options.vault,
-            token: options.token,
-            theme: options.theme,
-            mode: options.mode,
-            fixed_today: None,
-        });
+        let state = Arc::new(AppState::new(
+            options.vault,
+            options.token,
+            options.theme,
+            options.mode,
+        ));
         axum::serve(listener, router(state))
             .with_graceful_shutdown(shutdown())
             .await?;
@@ -128,6 +153,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(assets::routes())
         .merge(auth::routes())
         .merge(api::routes())
+        .merge(write::routes())
         .route(STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(state.clone(), auth::check))
         .with_state(state)

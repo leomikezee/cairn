@@ -2,7 +2,8 @@
 // that has some, the projects without a next action, and the tasks done in
 // the last days.
 
-import { getReview, type Section, type Task } from "../api";
+import { run } from "../actions";
+import { archiveTasks, getReview, type Section, type Task } from "../api";
 import { shortDate } from "../dates";
 import { h, replace } from "../dom";
 import { type Context, group, heading, taskList } from "./common";
@@ -46,6 +47,9 @@ export async function reviewView(ctx: Context): Promise<void> {
   const clear = sections.filter((section) => state(section) === "clear").length;
   const checks = sections.length + 1;
   const stalled = review.stalled_projects;
+  const unarchived = sections
+    .filter((section) => section.kind === "unarchived")
+    .reduce((count, section) => count + section.tasks.length, 0);
   // The cards jump to their sections in this view.
   const cards = h(
     "div",
@@ -63,7 +67,17 @@ export async function reviewView(ctx: Context): Promise<void> {
   );
   replace(
     ctx.shell.main,
-    heading("Weekly review", `${clear + (stalled.length === 0 ? 1 : 0)} of ${checks} checks are clear`),
+    heading(
+      "Weekly review",
+      `${clear + (stalled.length === 0 ? 1 : 0)} of ${checks} checks are clear`,
+      unarchived === 0
+        ? null
+        : h(
+            "button",
+            { type: "button", class: "button push-right", onclick: () => void run(ctx, archiveTasks) },
+            `Archive completed (${unarchived})`,
+          ),
+    ),
     cards,
     sections.map((section, index) =>
       section.tasks.length === 0

@@ -233,10 +233,32 @@ the views hide.
 | `GET /api/notes/folder?path=PATH` | The folders and the notes in a folder. The default is `notes`. |
 | `GET /api/notes/note?path=PATH` | A note with its text, its links, its backlinks, its projects, and its tasks |
 | `GET /api/notes/search?q=WORDS` | The notes that contain every word |
+| `GET /api/templates` | The names of the templates in `notes/templates/` |
 
 Each task in an answer has `ref`, its reference with the code of its line,
 such as `todo:3:k7q`, and `parts`, the parts of its line. An error is
 `{"error": "MESSAGE"}` with a status of 400, 404, 409, or 500.
+
+A change is a `POST` with a JSON body. Each one does what the command in
+the last column does, with the same rules.
+
+| Request | Body | Like |
+|---|---|---|
+| `POST /api/tasks/add` | `{"text": "...", "list": "inbox" \| "todo", "top": false}`. The list is the inbox by default. | `cairn task add` |
+| `POST /api/tasks/done` | `{"ref": "todo:3:k7q"}` | `cairn task move REF done` |
+| `POST /api/tasks/reopen` | `{"ref": "done:9:m2p"}` | `cairn task move REF todo` |
+| `POST /api/tasks/edit` | `{"ref": "...", "text": "the whole new line"}` | Editing the line |
+| `POST /api/tasks/move` | `{"ref": "...", "list": "inbox" \| "todo" \| "done", "top": false}` | `cairn task move` |
+| `POST /api/tasks/delete` | `{"ref": "..."}` | `cairn task rm` |
+| `POST /api/tasks/archive` | `{}` | `cairn task archive` |
+| `POST /api/notes/new` | `{"title": "...", "folder": "projects", "template": "meeting"}`. The folder and the template are optional. | `cairn note add` |
+| `POST /api/notes/journal` | `{"date": "2026-11-27"}`. The date is today by default. | `cairn note journal` |
+
+A change of a task answers `{"message": "...", "task": TASK, "next": TASK}`,
+with the task in its list after the change, and the next task of a
+repeating task. If the line of `ref` changed after the browser read it, the
+server changes nothing and answers 409. The server makes one change at a
+time.
 The server speaks HTTP, not HTTPS. To install the app on a phone, reach the
 server through a VPN or a reverse proxy that adds HTTPS, because a browser
 installs a PWA only from HTTPS or from `localhost`.
@@ -248,7 +270,7 @@ installs a PWA only from HTTPS or from `localhost`.
 | `cairn init [DIR]` | Creates the vault in the folder, writes the settings file of the vault, and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
-| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, and j and k move the selection. It cannot change the vault yet. |
+| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, j and k move the selection, and a opens the capture. It captures tasks, marks them done, reopens, edits, moves, and deletes them, archives, and creates notes and journal notes. |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
 `notes/`, `notes/templates/`, and `journal/`. It keeps every file and

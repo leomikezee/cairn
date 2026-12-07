@@ -6,7 +6,15 @@
 // link. The server resolves the wikilinks, so this module only finds them
 // in the text.
 
-import { getFolder, getNote, searchNotes, type NoteDetail, type NoteSummary } from "../api";
+import {
+  createNote,
+  getFolder,
+  getNote,
+  getTemplates,
+  searchNotes,
+  type NoteDetail,
+  type NoteSummary,
+} from "../api";
 import { empty, h, icon, replace } from "../dom";
 import { type Context, group, heading, taskList } from "./common";
 
@@ -129,6 +137,71 @@ function notePanel(ctx: Context, note: NoteDetail, params: URLSearchParams): HTM
   );
 }
 
+/** Returns the folder of a new note, below `notes/`, for a folder of the view. */
+function noteFolder(path: string): string {
+  if (path === HOME) {
+    return "";
+  }
+  return path.startsWith(`${HOME}/`) ? path.slice(HOME.length + 1) : "";
+}
+
+/** The form of a new note: its title, its folder, and an optional template. */
+function newNoteDialog(ctx: Context, folder: string): HTMLDialogElement {
+  const title = h("input", { type: "text", class: "field", name: "title", required: true, autocomplete: "off" });
+  const place = h("input", { type: "text", class: "field", name: "folder", value: folder, autocomplete: "off" });
+  const template = h("select", { class: "field", name: "template" }, h("option", { value: "" }, "No template"));
+  void getTemplates()
+    .then((names) => {
+      for (const name of names) {
+        template.appendChild(h("option", { value: name }, name));
+      }
+    })
+    .catch(() => {
+      // Without the list, a note starts without a template.
+    });
+  const close = (): void => {
+    dialog.close();
+    dialog.remove();
+  };
+  const dialog: HTMLDialogElement = h(
+    "dialog",
+    { class: "sheet form-sheet", "aria-label": "New note" },
+    h(
+      "form",
+      {
+        class: "stack",
+        onsubmit: async (event: Event) => {
+          event.preventDefault();
+          try {
+            const note = await createNote({
+              title: title.value.trim(),
+              folder: place.value.trim(),
+              template: template.value,
+            });
+            close();
+            ctx.notify(`created ${note.path}`);
+            window.location.hash = `#/notes?note=${encodeURIComponent(note.path)}`;
+          } catch (error) {
+            ctx.notify(error instanceof Error ? error.message : String(error), true);
+          }
+        },
+      },
+      h("h2", {}, "New note"),
+      h("label", { class: "stack-field" }, h("span", { class: "label" }, "Title"), title),
+      h("label", { class: "stack-field" }, h("span", { class: "label" }, "Folder below notes/"), place),
+      h("label", { class: "stack-field" }, h("span", { class: "label" }, "Template"), template),
+      h(
+        "div",
+        { class: "button-row" },
+        h("button", { type: "button", class: "button text", onclick: close }, "Cancel"),
+        h("button", { type: "submit", class: "button filled" }, "Create"),
+      ),
+    ),
+  );
+  dialog.addEventListener("close", () => dialog.remove());
+  return dialog;
+}
+
 export async function notesView(ctx: Context): Promise<void> {
   const params = ctx.route.params;
   const query = params.get("q");
@@ -212,6 +285,21 @@ export async function notesView(ctx: Context): Promise<void> {
   } else {
     content = [];
   }
-  replace(ctx.shell.main, form, content);
+  const newNote = h(
+    "button",
+    {
+      type: "button",
+      class: "button filled",
+      onclick: () => {
+        const dialog = newNoteDialog(ctx, noteFolder(folder?.path ?? HOME));
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        dialog.querySelector("input")?.focus();
+      },
+    },
+    icon("plus", 16),
+    "New note",
+  );
+  replace(ctx.shell.main, h("div", { class: "notes-tools" }, form, newNote), content);
   ctx.shell.showDetail(note === null ? null : notePanel(ctx, note, listParams));
 }

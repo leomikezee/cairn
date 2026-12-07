@@ -474,6 +474,10 @@ has "serve answers /api/status" "$out" '"vault":"vault"'
 has "serve prints its address" "$(cat "$work/serve.log")" "http://127.0.0.1:$port"
 out="$(curl --silent --fail "http://127.0.0.1:$port/api/next")"
 has "serve answers /api/next" "$out" '"name":"next","tasks":['
+out="$(curl --silent --fail -H 'Content-Type: application/json' \
+    -d '{"text":"Captured from the web app"}' "http://127.0.0.1:$port/api/tasks/add")"
+has "serve adds a task" "$out" '"message":"added to inbox"'
+has "the task from the web app is in inbox.txt" "$(cat "$vault/inbox.txt")" "Captured from the web app"
 out="$(curl --silent --fail "http://127.0.0.1:$port/")"
 has "serve serves the page of the app" "$out" '<script type="module" src="/app.js">'
 kill "$server"

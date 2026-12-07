@@ -2,7 +2,16 @@
 // builds the frame, and draws the view of the address after `#`, such as
 // `#/next` or `#/agenda/month?date=2026-11-01`.
 
-import { getList, getNext, getProjects, getSettings, getStatus, type Settings } from "./api";
+import {
+  addTask,
+  getList,
+  getNext,
+  getProjects,
+  getSettings,
+  getStatus,
+  type OpenList,
+  type Settings,
+} from "./api";
 import { failure, h, replace } from "./dom";
 import { DEFAULT_VIEW, Shell, VIEWS, parseRoute } from "./shell";
 import * as look from "./theme";
@@ -37,7 +46,14 @@ async function draw(shell: Shell, settings: Settings): Promise<void> {
   shell.showDetail(null);
   const label = VIEWS.find((item) => item.name === view)?.label ?? "Cairn";
   document.title = `${label} · Cairn`;
-  const ctx: Context = { shell, settings, route, current: () => mine === drawing };
+  const ctx: Context = {
+    shell,
+    settings,
+    route,
+    current: () => mine === drawing,
+    refresh: () => void draw(shell, settings),
+    notify: (message, error) => shell.notify(message, error),
+  };
   try {
     const render = ROUTES[view];
     if (render !== undefined) {
@@ -110,6 +126,8 @@ function keys(shell: Shell): void {
       moveSelection(shell, 1);
     } else if (event.key === "k") {
       moveSelection(shell, -1);
+    } else if (event.key === "a") {
+      shell.openCapture();
     } else if (event.key === "Escape") {
       shell.showDetail(null);
     } else {
@@ -127,10 +145,26 @@ async function start(): Promise<void> {
   try {
     const [status, settings] = await Promise.all([getStatus(), getSettings()]);
     look.start(status.theme, status.mode);
-    const shell = new Shell(root, status);
-    keys(shell);
-    window.addEventListener("hashchange", () => void draw(shell, settings));
-    await draw(shell, settings);
+    // The frame calls this function for a capture, after it exists.
+    let shell: Shell | null = null;
+    const capture = async (text: string, list: OpenList): Promise<boolean> => {
+      try {
+        const changed = await addTask(text, list);
+        shell?.notify(changed.message);
+        if (shell !== null) {
+          void draw(shell, settings);
+        }
+        return true;
+      } catch (error) {
+        shell?.notify(error instanceof Error ? error.message : String(error), true);
+        return false;
+      }
+    };
+    const frame = new Shell(root, status, { today: settings.today, capture });
+    shell = frame;
+    keys(frame);
+    window.addEventListener("hashchange", () => void draw(frame, settings));
+    await draw(frame, settings);
   } catch (error) {
     replace(root, h("div", { class: "page" }, h("h1", {}, "Cairn"), failure(error)));
   }

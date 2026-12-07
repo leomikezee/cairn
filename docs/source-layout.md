@@ -75,6 +75,9 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `src/lib.rs` | The options of the server, the routes, the run loop, and `/api/status` |
 | `src/api.rs` | The read API: the data of each view, read from the vault for each request |
 | `src/api/tests.rs` | The tests of the read API, on a vault in a temporary folder |
+| `src/write.rs` | The write API: the changes of the tasks and the new notes |
+| `src/write/tests.rs` | The tests of the write API |
+| `src/testing.rs` | The test vault and the requests that the tests of the API share |
 | `src/model.rs` | The JSON types of the API. `web/src/api.ts` has a twin of each one. |
 | `src/clock.rs` | The date of the server |
 | `src/theme.rs` | The theme and the mode of the web app, from the config file |
@@ -91,6 +94,7 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/dates.ts` | The counting and the formatting of dates |
 | `web/src/theme.ts` | The theme and the mode of the browser |
 | `web/src/tasks.ts` | A task in a list, and the details of a task |
+| `web/src/actions.ts` | The changes of a task: done, reopen, edit, move, and delete |
 | `web/src/views/*.ts` | One file for each view: the lists, the agenda, the projects, the notes, and the review |
 | `web/tsconfig.json` | The settings of `tsc`, which checks the types |
 

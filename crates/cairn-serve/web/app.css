@@ -1325,6 +1325,219 @@ select {
   cursor: pointer;
 }
 
+/* Capture, actions, and messages. */
+
+.capture-bar {
+  flex: 1 1 360px;
+  max-width: 680px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--field);
+  color: var(--text-muted);
+}
+
+:root[data-theme="material"] .capture-bar {
+  min-height: 48px;
+  border-radius: var(--radius-pill);
+}
+
+.capture-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+}
+
+.key {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.fab {
+  display: none;
+  position: fixed;
+  right: 16px;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 10;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border: 0;
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-sheet);
+  cursor: pointer;
+}
+
+:root[data-theme="material"] .fab {
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  max-width: min(560px, 92vw);
+  padding: 10px 16px;
+  border-radius: var(--radius-m);
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: var(--shadow-sheet);
+  overflow-wrap: anywhere;
+}
+
+.toast.error {
+  background: var(--overdue-bg);
+  color: var(--overdue-fg);
+}
+
+.actions,
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.button-row {
+  justify-content: flex-end;
+}
+
+.button.filled {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.icon-button.danger {
+  color: var(--error);
+}
+
+select.button {
+  padding-right: 28px;
+}
+
+button.check {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+button.check.checked {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.field {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--field);
+  color: var(--text);
+}
+
+.edit-line {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-line .field {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.capture-sheet,
+.form-sheet {
+  width: min(480px, 100vw);
+  border-radius: var(--radius-l);
+}
+
+:root[data-theme="material"] .capture-sheet,
+:root[data-theme="material"] .form-sheet {
+  border-radius: 28px;
+}
+
+.capture-form,
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.capture-form .segmented {
+  margin: 0 auto 0 0;
+  width: auto;
+}
+
+.segment.on {
+  background: var(--selected);
+  color: var(--on-selected);
+  font-weight: 600;
+}
+
+button.segment {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stack-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notes-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.notes-tools .search {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.journal-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.push-right {
+  margin-left: auto;
+}
+
 /* A medium window: the details open as a sheet at the side. */
 
 @media (max-width: 1100px) {
@@ -1360,8 +1573,23 @@ select {
       "tabs";
   }
 
-  .rail {
+  .rail,
+  .capture-bar {
     display: none;
+  }
+
+  .fab {
+    display: grid;
+  }
+
+  .toasts {
+    bottom: calc(150px + env(safe-area-inset-bottom));
+  }
+
+  .capture-sheet,
+  .form-sheet {
+    margin: auto auto 0;
+    border-radius: 20px 20px 0 0;
   }
 
   .topbar {

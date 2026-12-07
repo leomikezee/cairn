@@ -7,13 +7,14 @@
 //!
 //! [`crate::model`] has the JSON types.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use cairn_core::date::LocalTime;
 use cairn_core::{
     Date, DirStorage, Error, Filter, ListKind, NoteIndex, Settings, Show, Vault, agenda, browse,
     calendar, pomodoro,
@@ -100,17 +101,17 @@ impl IntoResponse for ApiError {
 }
 
 /// The vault as one request reads it.
-struct Loaded {
-    storage: DirStorage,
-    settings: Settings,
+pub(crate) struct Loaded {
+    pub(crate) storage: DirStorage,
+    pub(crate) settings: Settings,
     /// The todo lists, with the rules of the settings file.
-    vault: Vault,
+    pub(crate) vault: Vault,
     /// The date that decides what the views hide.
-    today: Date,
+    pub(crate) today: Date,
 }
 
 impl Loaded {
-    fn read(state: &AppState) -> Result<Loaded, ApiError> {
+    pub(crate) fn read(state: &AppState) -> Result<Loaded, ApiError> {
         let storage = DirStorage::new(&state.vault);
         let settings = Settings::load(&storage)?;
         let vault = Vault::load(&storage)?.with_rules(settings.rules());
@@ -127,7 +128,7 @@ impl Loaded {
         })
     }
 
-    fn notes(&self) -> Result<NoteIndex, ApiError> {
+    pub(crate) fn notes(&self) -> Result<NoteIndex, ApiError> {
         Ok(NoteIndex::load(&self.storage)?)
     }
 
@@ -138,7 +139,7 @@ impl Loaded {
 
 /// Reads the vault on a thread for blocking work, and answers with what
 /// `build` makes of it.
-async fn answer<T, F>(state: Arc<AppState>, build: F) -> Result<Json<T>, ApiError>
+pub(crate) async fn answer<T, F>(state: Arc<AppState>, build: F) -> Result<Json<T>, ApiError>
 where
     T: Serialize + Send + 'static,
     F: FnOnce(Loaded) -> Result<T, ApiError> + Send + 'static,
@@ -149,8 +150,34 @@ where
         .map(Json)
 }
 
+/// Changes the vault on a thread for blocking work, and answers with what
+/// `build` returns. `build` gets the vault as it is now and the time of the
+/// request. One change runs at a time, so a change always reads the files
+/// that the change before it wrote.
+pub(crate) async fn change<T, F>(state: Arc<AppState>, build: F) -> Result<Json<T>, ApiError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&mut Loaded, LocalTime) -> Result<T, ApiError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        // A change that panicked leaves the files as they were, so the next
+        // change can still run.
+        let _turn = state.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut loaded = Loaded::read(&state)?;
+        let now = state.now().ok_or_else(|| {
+            ApiError::Internal(
+                "the clock of the server has a date that Cairn does not support".into(),
+            )
+        })?;
+        build(&mut loaded, now)
+    })
+    .await
+    .map_err(|error| ApiError::Internal(error.to_string()))?
+    .map(Json)
+}
+
 /// Reads a date in the form `YYYY-MM-DD`.
-fn parse_date(text: &str) -> Result<Date, ApiError> {
+pub(crate) fn parse_date(text: &str) -> Result<Date, ApiError> {
     Date::parse(text).ok_or_else(|| {
         ApiError::BadRequest(format!(
             "{text:?} is not a date. Write YYYY-MM-DD, such as 2026-11-27."

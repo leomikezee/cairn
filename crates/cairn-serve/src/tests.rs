@@ -16,13 +16,12 @@ use crate::auth::{LOGIN_PATH, TOKEN_COOKIE};
 const TOKEN: &str = "s3cret-token";
 
 fn app(token: Option<&str>) -> Router {
-    router(Arc::new(AppState {
-        vault: PathBuf::from("/home/you/vault"),
-        token: token.map(str::to_string),
-        theme: Theme::Material,
-        mode: Mode::Dark,
-        fixed_today: None,
-    }))
+    router(Arc::new(AppState::new(
+        PathBuf::from("/home/you/vault"),
+        token.map(str::to_string),
+        Theme::Material,
+        Mode::Dark,
+    )))
 }
 
 fn get(path: &str) -> Request<Body> {

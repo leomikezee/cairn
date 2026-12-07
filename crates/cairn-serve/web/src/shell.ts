@@ -3,9 +3,21 @@
 // a bar at the bottom replaces the navigation, and the details open as a
 // sheet over the list.
 
-import type { Project, Status } from "./api";
+import type { OpenList, Project, Status } from "./api";
+import { addDays, shortDate, weekStart } from "./dates";
 import { h, icon, replace, type IconName } from "./dom";
 import * as look from "./theme";
+
+/** What the frame needs from the app. */
+export interface ShellOptions {
+  /** The date of the server, for the date buttons of the capture sheet. */
+  today: string;
+  /** Adds a task. Returns true if the task is in the list. */
+  capture: (text: string, list: OpenList) => Promise<boolean>;
+}
+
+/** How long a message stays, in milliseconds. */
+const MESSAGE_TIME = 3500;
 
 /** A place in the app, from the part of the address after `#`. */
 export interface Route {
@@ -64,8 +76,14 @@ export class Shell {
   private readonly projectList: HTMLElement;
   private readonly contextList: HTMLElement;
   private readonly more: HTMLDialogElement;
+  private readonly captureSheet: HTMLDialogElement;
+  private readonly toasts: HTMLElement;
+  private readonly options: ShellOptions;
 
-  constructor(root: HTMLElement, status: Status) {
+  constructor(root: HTMLElement, status: Status, options: ShellOptions) {
+    this.options = options;
+    this.toasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+    this.captureSheet = this.captureDialog();
     this.main = h("section", { class: "pane list-pane", "aria-label": "View" });
     this.detailBody = h("div", { class: "detail-body" });
     this.detail = h(
@@ -110,6 +128,12 @@ export class Shell {
         icon("cairn", 26),
         h("span", { class: "brand-text" }, h("strong", {}, "Cairn"), h("span", { class: "muted mono" }, status.vault)),
       ),
+      this.captureBar(),
+    );
+    const fab = h(
+      "button",
+      { type: "button", class: "fab", "aria-label": "Capture a task", onclick: () => this.openCapture() },
+      icon("plus", 26),
     );
     this.frame = h(
       "div",
@@ -118,7 +142,10 @@ export class Shell {
       rail,
       h("main", { class: "content" }, this.main, this.detail),
       tabs,
+      fab,
       this.more,
+      this.captureSheet,
+      this.toasts,
     );
     replace(root, this.frame);
   }
@@ -221,6 +248,143 @@ export class Shell {
   showDetail(content: Node | null): void {
     replace(this.detailBody, content);
     this.frame.classList.toggle("has-detail", content !== null);
+  }
+
+  /** Shows a short message, or an error, for a few seconds. */
+  notify(message: string, error = false): void {
+    const toast = h("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : null }, message);
+    this.toasts.appendChild(toast);
+    window.setTimeout(() => toast.remove(), error ? MESSAGE_TIME * 2 : MESSAGE_TIME);
+  }
+
+  /** Opens the capture: the field of the top bar, or the sheet on a narrow screen. */
+  openCapture(): void {
+    const field = this.frame.querySelector<HTMLInputElement>(".capture-bar input");
+    if (field !== null && field.offsetParent !== null) {
+      field.focus();
+      return;
+    }
+    this.captureSheet.showModal();
+    this.captureSheet.querySelector<HTMLInputElement>("input")?.focus();
+  }
+
+  /** The capture field of the top bar. Enter adds the task to the inbox. */
+  private captureBar(): HTMLElement {
+    const input = h("input", {
+      type: "text",
+      name: "task",
+      placeholder: "Capture to inbox…  +project @context due:YYYY-MM-DD",
+      "aria-label": "Capture a task to the inbox",
+      autocomplete: "off",
+    });
+    return h(
+      "form",
+      {
+        class: "capture-bar",
+        onsubmit: async (event: Event) => {
+          event.preventDefault();
+          const text = input.value.trim();
+          if (text !== "" && (await this.options.capture(text, "inbox"))) {
+            input.value = "";
+          }
+        },
+      },
+      icon("plus", 18),
+      input,
+      h("kbd", { class: "key" }, "a"),
+    );
+  }
+
+  /** The capture sheet of a narrow screen, with buttons for the due date and the list. */
+  private captureDialog(): HTMLDialogElement {
+    const today = this.options.today;
+    const input = h("input", {
+      type: "text",
+      name: "task",
+      class: "field",
+      placeholder: "Call Bob about the tiles +kitchen @phone",
+      "aria-label": "The task",
+      autocomplete: "off",
+    });
+    let list: OpenList = "inbox";
+    const listButtons = (["inbox", "todo"] as const).map((name) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: `segment${name === list ? " on" : ""}`,
+          "aria-pressed": String(name === list),
+          onclick: () => {
+            list = name;
+            for (const button of listButtons) {
+              const on = button.textContent === (name === "inbox" ? "Inbox" : "Todo");
+              button.classList.toggle("on", on);
+              button.setAttribute("aria-pressed", String(on));
+            }
+          },
+        },
+        name === "inbox" ? "Inbox" : "Todo",
+      ),
+    );
+    // A due date as the format writes it. The buttons only write the date
+    // into the text, so the person sees the whole line before adding it.
+    const nextMonday = addDays(weekStart(today), 7);
+    const dates: [string, string][] = [
+      ["Today", today],
+      ["Tomorrow", addDays(today, 1)],
+      [shortDate(nextMonday), nextMonday],
+    ];
+    const dateButtons = dates.map(([label, date]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "filter",
+          onclick: () => {
+            const text = input.value.replace(/\s*\bdue:\S*/g, "").trimEnd();
+            input.value = `${text}${text === "" ? "" : " "}due:${date}`;
+            input.focus();
+          },
+        },
+        label,
+      ),
+    );
+    const close = (): void => dialog.close();
+    const dialog: HTMLDialogElement = h(
+      "dialog",
+      { class: "sheet capture-sheet", "aria-label": "Capture" },
+      h(
+        "form",
+        {
+          class: "capture-form",
+          onsubmit: async (event: Event) => {
+            event.preventDefault();
+            const text = input.value.trim();
+            if (text !== "" && (await this.options.capture(text, list))) {
+              input.value = "";
+              close();
+            }
+          },
+        },
+        h("h2", {}, "Capture"),
+        input,
+        h("p", { class: "label" }, "Due"),
+        h("div", { class: "chips" }, dateButtons),
+        h(
+          "div",
+          { class: "button-row" },
+          h("div", { class: "segmented" }, listButtons),
+          h("button", { type: "button", class: "button text", onclick: close }, "Cancel"),
+          h("button", { type: "submit", class: "button filled" }, "Add"),
+        ),
+      ),
+    );
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) {
+        close();
+      }
+    });
+    return dialog;
   }
 }
 

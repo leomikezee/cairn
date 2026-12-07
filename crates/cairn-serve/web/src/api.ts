@@ -244,7 +244,21 @@ function withQuery(path: string, parameters: Record<string, string | undefined>)
 
 /** Reads a JSON answer. A request without the token opens the login page. */
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+  return readJson<T>(await fetch(path, { headers: { Accept: "application/json" } }));
+}
+
+/** Sends a change as JSON and reads the JSON answer. */
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return readJson<T>(response);
+}
+
+/** Reads an answer. A request without the token opens the login page. */
+async function readJson<T>(response: Response): Promise<T> {
   if (response.status === UNAUTHORIZED) {
     window.location.assign(LOGIN_PATH);
     throw new ApiError(response.status, "This server needs its token.");
@@ -326,4 +340,73 @@ export function getNote(path: string): Promise<NoteDetail> {
 
 export function searchNotes(query: string): Promise<NoteSummary[]> {
   return getJson(withQuery("/api/notes/search", { q: query }));
+}
+
+/** The answer of a change of the tasks. */
+export interface Changed {
+  /** A line for the person, such as `done`. */
+  message: string;
+  /** The task after the change, in its list now. */
+  task: Task | null;
+  /** The next task of a repeating task that was completed. */
+  next: Task | null;
+}
+
+/** The lists that a new task can go to. */
+export type OpenList = "inbox" | "todo";
+
+/** Adds a task. Without a list, it goes to the inbox. */
+export function addTask(text: string, list?: OpenList, top = false): Promise<Changed> {
+  return postJson("/api/tasks/add", { text, list, top });
+}
+
+/** Completes a task and moves it to the archive. */
+export function completeTask(ref: string): Promise<Changed> {
+  return postJson("/api/tasks/done", { ref });
+}
+
+/** Reopens a completed task. */
+export function reopenTask(ref: string): Promise<Changed> {
+  return postJson("/api/tasks/reopen", { ref });
+}
+
+/** Replaces the whole line of a task. */
+export function editTask(ref: string, text: string): Promise<Changed> {
+  return postJson("/api/tasks/edit", { ref, text });
+}
+
+/** Moves a task to another list. A move to `done` completes it. */
+export function moveTask(ref: string, list: ListName, top = false): Promise<Changed> {
+  return postJson("/api/tasks/move", { ref, list, top });
+}
+
+export function deleteTask(ref: string): Promise<Changed> {
+  return postJson("/api/tasks/delete", { ref });
+}
+
+/** Moves the completed tasks of the inbox and the todo list to the archive. */
+export function archiveTasks(): Promise<Changed> {
+  return postJson("/api/tasks/archive", {});
+}
+
+export interface NewNote {
+  title: string;
+  /** The folder below `notes/`. Empty is `notes/` itself. */
+  folder?: string;
+  /** The name of a template in `notes/templates/`. */
+  template?: string;
+}
+
+export function createNote(note: NewNote): Promise<NoteSummary> {
+  return postJson("/api/notes/new", note);
+}
+
+/** The journal note of a day, which the server creates if the day has none. */
+export function journalNote(date?: string): Promise<NoteSummary> {
+  return postJson("/api/notes/journal", { date });
+}
+
+/** The names of the templates in `notes/templates/`. */
+export function getTemplates(): Promise<string[]> {
+  return getJson("/api/templates");
 }

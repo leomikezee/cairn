@@ -1,6 +1,7 @@
 // The parts that the views share.
 
 import type { Settings, Task } from "../api";
+import { actionBar, toggle } from "../actions";
 import { empty, h } from "../dom";
 import type { Route, Shell } from "../shell";
 import { details, row } from "../tasks";
@@ -12,11 +13,16 @@ export interface Context {
   route: Route;
   /** False after the person opened another place. A view then draws nothing more. */
   current(): boolean;
+  /** Draws the view again, with the files as they are now. */
+  refresh(): void;
+  /** Shows a short message, or an error. */
+  notify(message: string, error?: boolean): void;
 }
 
 /**
- * A list of tasks. A press on a task selects it and shows its details. The
- * keys j and k move the selection, see main.ts.
+ * A list of tasks. A press on a task selects it and shows its details and
+ * its actions. A press on the checkbox marks the task done or reopens it.
+ * The keys j and k move the selection, see main.ts.
  */
 export function taskList(ctx: Context, tasks: Task[], emptyText = "Nothing here."): HTMLElement {
   if (tasks.length === 0) {
@@ -27,6 +33,7 @@ export function taskList(ctx: Context, tasks: Task[], emptyText = "Nothing here.
     const item: HTMLElement = row(task, {
       today: ctx.settings.today,
       selected: false,
+      onToggle: () => toggle(ctx, task),
       onSelect: () => {
         for (const other of ctx.shell.main.querySelectorAll(".row.selected")) {
           other.classList.remove("selected");
@@ -34,7 +41,7 @@ export function taskList(ctx: Context, tasks: Task[], emptyText = "Nothing here.
         }
         item.classList.add("selected");
         item.querySelector(".row-main")?.setAttribute("aria-pressed", "true");
-        ctx.shell.showDetail(details(task, ctx.settings.today));
+        ctx.shell.showDetail(details(task, ctx.settings.today, actionBar(ctx, task)));
       },
     });
     list.appendChild(item);

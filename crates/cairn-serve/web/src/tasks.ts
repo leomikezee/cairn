@@ -54,9 +54,11 @@ export interface RowOptions {
   today: string;
   selected: boolean;
   onSelect: () => void;
+  /** Marks the task done, or reopens it. */
+  onToggle: () => void;
 }
 
-/** One task in a list. The checkbox shows the state; changes come in a later step. */
+/** One task in a list, with a checkbox that marks it done or reopens it. */
 export function row(task: Task, options: RowOptions): HTMLElement {
   const rec = recurrence(task);
   const due = task.due;
@@ -68,8 +70,13 @@ export function row(task: Task, options: RowOptions): HTMLElement {
       "data-ref": task.ref,
     },
     h(
-      "span",
-      { class: `check${task.completed ? " checked" : ""}`, "aria-hidden": "true" },
+      "button",
+      {
+        type: "button",
+        class: `check${task.completed ? " checked" : ""}`,
+        "aria-label": task.completed ? "Reopen" : "Mark done",
+        onclick: options.onToggle,
+      },
       task.completed ? icon("check", 14) : null,
     ),
     h(
@@ -87,8 +94,8 @@ export function row(task: Task, options: RowOptions): HTMLElement {
   );
 }
 
-/** The details of a task: its line as it is in the file, and its fields. */
-export function details(task: Task, today: string): HTMLElement {
+/** The details of a task: its line as it is in the file, its fields, and the actions. */
+export function details(task: Task, today: string, actions: Node | null = null): HTMLElement {
   const fields: [string, Node | string][] = [
     ["List", `${task.list}.txt · line ${task.line}`],
   ];
@@ -125,6 +132,7 @@ export function details(task: Task, today: string): HTMLElement {
     "div",
     { class: "details" },
     h("h2", { class: "details-title" }, line(task)),
+    actions,
     h("p", { class: "label" }, `Line in ${task.list}.txt`),
     h("code", { class: "raw" }, task.text),
     h(

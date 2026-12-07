@@ -7,6 +7,7 @@ import {
   getDay,
   getMonth,
   getYear,
+  journalNote,
   type Day,
   type DayCounts,
   type Month,
@@ -78,7 +79,27 @@ export function dayPanel(ctx: Context, day: Day): HTMLElement {
     day.due.length === 0 ? null : group("Due", taskList(ctx, day.due)),
     day.done.length === 0 ? null : group("Done", taskList(ctx, day.done)),
     day.journal === null
-      ? h("p", { class: "muted" }, "No journal note for this day.")
+      ? h(
+          "div",
+          { class: "journal-missing" },
+          h("p", { class: "muted" }, "No journal note for this day."),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "button",
+              onclick: async () => {
+                try {
+                  const note = await journalNote(day.date);
+                  window.location.hash = `#/notes?path=journal&note=${encodeURIComponent(note.path)}`;
+                } catch (error) {
+                  ctx.notify(error instanceof Error ? error.message : String(error), true);
+                }
+              },
+            },
+            "Create journal note",
+          ),
+        )
       : group(
           "Journal",
           h(
