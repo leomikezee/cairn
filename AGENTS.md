@@ -17,7 +17,7 @@ direnv loads the tools from `flake.nix`. Outside a direnv shell, put
 | Run the tests | `cargo test` |
 | Lint | `cargo clippy --all-targets -- -D warnings` |
 | Format the Rust code | `cargo fmt` |
-| Check the types of the web UI | `tsc --noEmit -p crates/cairn-serve/web` |
+| Check the types of the web UI and of its service worker | `tsc --noEmit -p crates/cairn-serve/web && tsc --noEmit -p crates/cairn-serve/web/worker` |
 | Run the `cairn` command against a temporary vault | `scripts/smoke-test.sh` |
 | Measure the commands on a large random vault | `scripts/bench-index.sh` |
 | Format the Nix files | `nix fmt` |

@@ -9,8 +9,8 @@ use axum::response::Response;
 use tower::ServiceExt;
 
 use super::*;
-use crate::assets::{INDEX_PATH, SCRIPT_PATH, STYLE_PATH};
-use crate::auth::{LOGIN_PATH, TOKEN_COOKIE};
+use crate::assets::{INDEX_PATH, MANIFEST_PATH, SCRIPT_PATH, STYLE_PATH, WORKER_PATH};
+use crate::auth::{LOGIN_PATH, LOGOUT_PATH, TOKEN_COOKIE};
 
 /// The token of the tests that need one.
 const TOKEN: &str = "s3cret-token";
@@ -72,7 +72,7 @@ async fn the_status_names_the_version_the_vault_folder_and_the_look() {
     assert_eq!(
         text(response).await,
         format!(
-            "{{\"version\":\"{}\",\"vault\":\"vault\",\"theme\":\"material\",\"mode\":\"dark\"}}",
+            "{{\"version\":\"{}\",\"vault\":\"vault\",\"theme\":\"material\",\"mode\":\"dark\",\"login\":false}}",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -84,13 +84,43 @@ async fn the_app_serves_its_page_its_script_and_its_styles() {
         (INDEX_PATH, "text/html; charset=utf-8"),
         (SCRIPT_PATH, "text/javascript; charset=utf-8"),
         (STYLE_PATH, "text/css; charset=utf-8"),
+        (MANIFEST_PATH, "application/manifest+json"),
+        (WORKER_PATH, "text/javascript; charset=utf-8"),
+        ("/icons/icon-512.png", "image/png"),
     ] {
         let response = send(app(None), get(path)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         assert_eq!(header_of(&response, header::CONTENT_TYPE), content_type);
         assert_eq!(header_of(&response, header::CACHE_CONTROL), "no-cache");
-        assert!(!text(response).await.is_empty(), "{path}");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(!bytes.is_empty(), "{path}");
     }
+    // The manifest is JSON, and its icons are files of the app.
+    let manifest = text(send(app(None), get(MANIFEST_PATH)).await).await;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(manifest["display"], "standalone");
+    for icon in manifest["icons"].as_array().unwrap() {
+        let path = icon["src"].as_str().unwrap();
+        let response = send(app(None), get(path)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn logout_removes_the_cookie_and_opens_the_login_page() {
+    let request = Request::builder()
+        .method("POST")
+        .uri(LOGOUT_PATH)
+        .header(header::COOKIE, format!("{TOKEN_COOKIE}={TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = send(app(Some(TOKEN)), request).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(header_of(&response, header::LOCATION), LOGIN_PATH);
+    let cookie = header_of(&response, header::SET_COOKIE);
+    assert!(cookie.starts_with(&format!("{TOKEN_COOKIE}=;")), "{cookie}");
 }
 
 #[test]
@@ -129,8 +159,15 @@ async fn with_a_token_a_request_without_it_is_refused() {
     .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    // The login page and its styles need no token.
-    for path in [LOGIN_PATH, STYLE_PATH] {
+    // The login page and its styles need no token, and neither do the files
+    // that install the app, which hold no data of the vault.
+    for path in [
+        LOGIN_PATH,
+        STYLE_PATH,
+        MANIFEST_PATH,
+        WORKER_PATH,
+        "/icons/icon-256.png",
+    ] {
         let response = send(app(Some(TOKEN)), get(path)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
     }

@@ -30,6 +30,10 @@
               ./crates
               # `cairn skill` prints this file, and the build embeds it.
               ./skills
+              # The web app embeds these icons for the PWA.
+              ./icons/icon_128.png
+              ./icons/icon_256.png
+              ./icons/icon_512.png
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;

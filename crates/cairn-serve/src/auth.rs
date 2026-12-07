@@ -9,12 +9,12 @@ use axum::extract::{RawQuery, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Form, Router};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::Deserialize;
 
-use crate::assets::{HTML, INDEX_PATH, STYLE_PATH};
+use crate::assets::{self, HTML, INDEX_PATH};
 use crate::{API_PREFIX, AppState};
 
 /// The path of the login page.
@@ -33,7 +33,19 @@ const WRONG_TOKEN: &str = "<p class=\"error\">That token is not right.</p>";
 const LOGIN_PAGE: &str = include_str!("../web/login.html");
 
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new().route(LOGIN_PATH, get(login_page).post(login))
+    Router::new()
+        .route(LOGIN_PATH, get(login_page).post(login))
+        .route(LOGOUT_PATH, post(logout))
+}
+
+/// The path that removes the cookie of the token from the browser.
+pub const LOGOUT_PATH: &str = "/logout";
+
+/// Removes the cookie of the token, so that this browser needs the token
+/// again, and opens the login page.
+async fn logout(jar: CookieJar) -> Response {
+    let cookie = Cookie::build((TOKEN_COOKIE, "")).path(INDEX_PATH);
+    (jar.remove(cookie), Redirect::to(LOGIN_PATH)).into_response()
 }
 
 /// The form of the login page.
@@ -84,7 +96,7 @@ pub async fn check(State(state): State<Arc<AppState>>, request: Request, next: N
         return next.run(request).await;
     };
     let path = request.uri().path();
-    let open = path == LOGIN_PATH || path == STYLE_PATH;
+    let open = path == LOGIN_PATH || assets::is_open(path);
     let api = path.starts_with(API_PREFIX);
     if open || given(&request).is_some_and(|given| same(token, &given)) {
         return next.run(request).await;

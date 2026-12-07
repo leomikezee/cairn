@@ -13,6 +13,7 @@ import {
   type TimerView,
 } from "./api";
 import { h, icon, replace } from "./dom";
+import * as pwa from "./pwa";
 
 const SECOND_MS = 1000;
 const MINUTE = 60;
@@ -242,20 +243,13 @@ function ring(timer: TimerView, remaining: number, size: number): SVGSVGElement 
   return svg;
 }
 
+
 /** Asks once for the permission to show a notification at the end of a phase. */
 function askForNotifications(): void {
-  if ("Notification" in window && Notification.permission === "default") {
-    void Notification.requestPermission();
-  }
+  void pwa.askForNotifications();
 }
 
 /** Shows a notification of the system, if the person allowed it. */
 function announce(title: string, task: string | null): void {
-  if ("Notification" in window && Notification.permission === "granted") {
-    try {
-      new Notification(title, task === null ? {} : { body: task });
-    } catch {
-      // A phone browser shows notifications only from a service worker.
-    }
-  }
+  void pwa.showNotification(title, task);
 }

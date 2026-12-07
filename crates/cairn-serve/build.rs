@@ -1,50 +1,64 @@
-//! Bundles the TypeScript of the web UI with esbuild. The server embeds the
-//! bundle, so the `cairn` binary serves the whole app.
+//! Bundles the TypeScript of the web UI with esbuild: the app and the
+//! service worker of the PWA. The server embeds the bundles, so the `cairn`
+//! binary serves the whole app.
 //!
 //! esbuild comes from `flake.nix`. The environment variable `ESBUILD` can
 //! name another esbuild program.
 
 use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The folder of the web UI. A change in it builds the bundle again.
+/// The folder of the web UI. A change in it builds the bundles again.
 const WEB_DIR: &str = "web";
-/// The entry point of the TypeScript.
-const ENTRY: &str = "web/src/main.ts";
-/// The name of the bundle in the output folder of the build.
-const BUNDLE: &str = "app.js";
+/// The icons of the app, outside the crate. A change of one builds again.
+const ICONS_DIR: &str = "../../icons";
+/// Each entry point of the TypeScript, the name of its bundle in the output
+/// folder of the build, and the form of the bundle. The page loads the app
+/// as a module. A service worker is a classic script in every browser, so
+/// its bundle is a function that runs at once.
+const BUNDLES: [(&str, &str, &str); 2] = [
+    ("web/src/main.ts", "app.js", "esm"),
+    ("web/worker/sw.ts", "sw.js", "iife"),
+];
 /// The environment variable that names the esbuild program.
 const ESBUILD_VARIABLE: &str = "ESBUILD";
 /// The esbuild program when the variable is not set.
 const ESBUILD: &str = "esbuild";
-/// The oldest JavaScript that the bundle needs. Browsers from 2023 on run
+/// The oldest JavaScript that the bundles need. Browsers from 2023 on run
 /// it.
 const TARGET: &str = "es2022";
 
 fn main() {
     println!("cargo::rerun-if-changed={WEB_DIR}");
+    println!("cargo::rerun-if-changed={ICONS_DIR}");
     println!("cargo::rerun-if-env-changed={ESBUILD_VARIABLE}");
 
-    let out_dir = env::var_os("OUT_DIR").expect("cargo sets OUT_DIR for a build script");
-    let bundle = PathBuf::from(out_dir).join(BUNDLE);
+    let out_dir =
+        PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR for a build script"));
     let esbuild = env::var_os(ESBUILD_VARIABLE).unwrap_or_else(|| OsString::from(ESBUILD));
+    for (entry, bundle, format) in BUNDLES {
+        bundle_one(&esbuild, entry, &out_dir.join(bundle), format);
+    }
+}
 
+/// Bundles one entry point into one file.
+fn bundle_one(esbuild: &OsString, entry: &str, bundle: &Path, format: &str) {
     let mut outfile = OsString::from("--outfile=");
-    outfile.push(&bundle);
-    let status = Command::new(&esbuild)
-        .arg(ENTRY)
+    outfile.push(bundle);
+    let status = Command::new(esbuild)
+        .arg(entry)
         .arg("--bundle")
         .arg("--minify")
-        .arg("--format=esm")
+        .arg(format!("--format={format}"))
         .arg(format!("--target={TARGET}"))
         .arg("--log-level=warning")
         .arg(outfile)
         .status();
     match status {
         Ok(status) if status.success() => {}
-        Ok(status) => panic!("esbuild could not bundle {ENTRY}: {status}"),
+        Ok(status) => panic!("esbuild could not bundle {entry}: {status}"),
         Err(error) => panic!(
             "cannot run {}: {error}. The web UI needs esbuild. Run the build in `nix develop`, \
              or set {ESBUILD_VARIABLE} to the esbuild program.",

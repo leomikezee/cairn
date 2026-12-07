@@ -221,6 +221,8 @@ struct Status {
     /// The theme and the mode of a browser that has not chosen one.
     theme: Theme,
     mode: Mode,
+    /// True if the server has a token, so a browser can log out.
+    login: bool,
 }
 
 async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
@@ -234,6 +236,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
         vault,
         theme: state.theme,
         mode: state.mode,
+        login: state.token.is_some(),
     })
 }
 

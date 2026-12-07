@@ -12,6 +12,8 @@ export interface Status {
   theme: string;
   /** The mode of a browser that has not chosen one: `auto`, `light`, or `dark`. */
   mode: string;
+  /** True if the server has a token, so this browser can log out. */
+  login: boolean;
 }
 
 /** The kind of one part of a task line. */

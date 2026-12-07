@@ -485,6 +485,10 @@ has "the timer of the web app shows in cairn pomo" "$out" "work 2"
 out="$(curl --silent --fail -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$port/api/timer/stop")"
 has "serve stops the timer" "$out" '"timer":null'
 absent "$vault/pomodoro.state"
+out="$(curl --silent --fail "http://127.0.0.1:$port/manifest.webmanifest")"
+has "serve serves the manifest of the PWA" "$out" '"display": "standalone"'
+out="$(curl --silent --fail "http://127.0.0.1:$port/sw.js")"
+lacks "the service worker has the version of the app" "$out" "__CAIRN_VERSION__"
 out="$(curl --silent --fail "http://127.0.0.1:$port/")"
 has "serve serves the page of the app" "$out" '<script type="module" src="/app.js">'
 kill "$server"

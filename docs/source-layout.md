@@ -71,7 +71,7 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 
 | File | Contents |
 |---|---|
-| `build.rs` | Bundles the TypeScript of the web UI with `esbuild` |
+| `build.rs` | Bundles the TypeScript of the web UI and of its service worker with `esbuild` |
 | `src/lib.rs` | The options of the server, the routes, the run loop, and `/api/status` |
 | `src/api.rs` | The read API: the data of each view, read from the vault for each request |
 | `src/api/tests.rs` | The tests of the read API, on a vault in a temporary folder |
@@ -84,11 +84,16 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `src/model.rs` | The JSON types of the API. `web/src/api.ts` has a twin of each one. |
 | `src/clock.rs` | The date of the server |
 | `src/theme.rs` | The theme and the mode of the web app, from the config file |
-| `src/assets.rs` | The embedded files of the web UI: the page, the bundle, and the styles |
+| `src/assets.rs` | The embedded files of the web UI: the page, the bundles, the styles, the manifest, and the icons from `icons/` |
 | `src/auth.rs` | The token check, the login page, and the cookie |
 | `src/tests.rs` | The tests of the routes and of the token check |
 | `web/index.html` | The page of the app |
 | `web/login.html` | The login page for a server with a token |
+| `web/manifest.webmanifest` | The manifest of the PWA: the name, the icons, and the start page |
+| `web/worker/sw.ts` | The service worker: the copy of the files of the app, and the notifications |
+| `web/worker/tsconfig.json` | The settings of `tsc` for the service worker, with the types of a worker |
+| `web/src/pwa.ts` | The install of the app, the service worker, and the notifications of the system |
+| `web/src/views/settings.ts` | The settings page of the browser |
 | `web/app.css` | The styles, with the values of the `cairn` and `material` themes in light and dark |
 | `web/src/main.ts` | The entry point: the routes after `#`, the counts in the navigation, and the keys |
 | `web/src/api.ts` | The JSON API, with a type for each answer |

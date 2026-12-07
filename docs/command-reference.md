@@ -280,6 +280,30 @@ The server speaks HTTP, not HTTPS. To install the app on a phone, reach the
 server through a VPN or a reverse proxy that adds HTTPS, because a browser
 installs a PWA only from HTTPS or from `localhost`.
 
+### Install the web app
+
+The web app is a PWA: a computer or a phone can install it, and it then
+opens in its own window from the home screen, the dock, or the menu of
+apps.
+
+- In Chrome, Edge, and other browsers that offer it, open **Settings** in
+  the web app and press **Install app**, or use the install button of the
+  address bar.
+- In Safari on iOS, press **Share**, then **Add to Home Screen**.
+
+The installed app keeps a copy of its own files, so it opens without a
+connection. It keeps no copy of the vault: without a connection to
+`cairn serve`, it says so, and it shows the vault again when the connection
+is back.
+
+**Settings** in the web app also asks for the permission to show a
+notification at the end of each pomodoro phase, and shows the version and
+the vault of the server. With a token, it has **Log out of this browser**,
+which removes the cookie of the token.
+
+The manifest, the icons, and the service worker need no token, because a
+browser fetches them without its cookie. They hold no data of the vault.
+
 ## Commands without a group
 
 | Command | Effect |

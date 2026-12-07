@@ -73,6 +73,8 @@ const ICONS = {
   check: "M20 6 9 17l-5-5",
   plus: "M12 5v14M5 12h14",
   timer: "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 9v4l2 2M10 2h4",
+  settings:
+    "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
   trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3",
   cairn:
@@ -109,6 +111,13 @@ export function empty(text: string): HTMLElement {
 
 /** A message for an error of the API. */
 export function failure(error: unknown): HTMLElement {
-  const text = error instanceof Error ? error.message : String(error);
+  // A request that never reached the server fails with a TypeError, such as
+  // in an installed app without a connection.
+  const text =
+    error instanceof TypeError
+      ? "No connection to cairn serve. The app shows the vault again when the connection is back."
+      : error instanceof Error
+        ? error.message
+        : String(error);
   return h("p", { class: "failure", role: "alert" }, text);
 }

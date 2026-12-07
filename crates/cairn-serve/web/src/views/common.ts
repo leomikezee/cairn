@@ -1,6 +1,6 @@
 // The parts that the views share.
 
-import type { Settings, Task } from "../api";
+import type { Settings, Status, Task } from "../api";
 import { actionBar, toggle } from "../actions";
 import { empty, h } from "../dom";
 import type { Route, Shell } from "../shell";
@@ -9,6 +9,8 @@ import { details, row } from "../tasks";
 /** What a view gets to draw itself. */
 export interface Context {
   shell: Shell;
+  /** The server and the defaults of its config file. */
+  status: Status;
   settings: Settings;
   route: Route;
   /** False after the person opened another place. A view then draws nothing more. */

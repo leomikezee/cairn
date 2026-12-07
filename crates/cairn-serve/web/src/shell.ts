@@ -112,7 +112,12 @@ export class Shell {
       VIEWS.map((view) => this.navLink(view, "rail-link")),
       this.projectList,
       this.contextList,
-      h("div", { class: "rail-footer" }, lookChoosers()),
+      h(
+        "div",
+        { class: "rail-footer" },
+        lookChoosers(),
+        h("a", { class: "nav-item settings-link", href: "#/settings" }, "Settings"),
+      ),
     );
     const tabs = h(
       "nav",
@@ -190,6 +195,7 @@ export class Shell {
           h("a", { class: "more-link", href: `#/${view.name}`, onclick: close }, icon(view.icon), view.label),
         ),
         h("a", { class: "more-link", href: "#/done", onclick: close }, icon("check"), "Archive"),
+        h("a", { class: "more-link", href: "#/settings", onclick: close }, icon("settings"), "Settings"),
       ),
       lookChoosers(),
       h("button", { type: "button", class: "button", onclick: close }, "Close"),
@@ -415,7 +421,7 @@ export class Shell {
 }
 
 /** The choices of the theme and the mode of this browser. */
-function lookChoosers(): HTMLElement {
+export function lookChoosers(): HTMLElement {
   const themeSelect = h(
     "select",
     { "aria-label": "Theme" },

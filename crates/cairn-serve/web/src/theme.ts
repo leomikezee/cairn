@@ -67,7 +67,26 @@ export function apply(): void {
   const root = document.documentElement;
   root.dataset["theme"] = theme();
   root.dataset["mode"] = mode();
+  paintSystemBar();
 }
+
+/**
+ * Gives the bar of the system, such as the status bar of a phone or the
+ * title bar of an installed app, the color of the top bar of the app.
+ */
+function paintSystemBar(): void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta === null) {
+    return;
+  }
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--bg-rail").trim();
+  if (color !== "") {
+    meta.content = color;
+  }
+}
+
+/** Paints the bar of the system again when the system switches between light and dark. */
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintSystemBar);
 
 /** Takes the defaults of the server and shows the look. */
 export function start(defaultTheme: string, defaultMode: string): void {

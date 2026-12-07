@@ -13,6 +13,7 @@ import {
   getStatus,
   type OpenList,
   type Settings,
+  type Status,
 } from "./api";
 import { failure, h, replace } from "./dom";
 import { DEFAULT_VIEW, Shell, VIEWS, parseRoute } from "./shell";
@@ -24,6 +25,8 @@ import { listView } from "./views/lists";
 import { notesView } from "./views/notes";
 import { projectsView } from "./views/projects";
 import { reviewView } from "./views/review";
+import { settingsView } from "./views/settings";
+import * as pwa from "./pwa";
 
 /** The views by the first part of the address. */
 const ROUTES: Record<string, (ctx: Context) => Promise<void>> = {
@@ -35,6 +38,7 @@ const ROUTES: Record<string, (ctx: Context) => Promise<void>> = {
   projects: projectsView,
   notes: notesView,
   review: reviewView,
+  settings: settingsView,
 };
 
 /**
@@ -47,6 +51,7 @@ const CHANGE_DELAY_MS = 300;
 /** The parts of the running app. */
 interface App {
   shell: Shell;
+  status: Status;
   settings: Settings;
   timer: Timer;
 }
@@ -55,17 +60,19 @@ interface App {
 let drawing = 0;
 
 async function draw(app: App): Promise<void> {
-  const { shell, settings, timer } = app;
+  const { shell, status, settings, timer } = app;
   drawing += 1;
   const mine = drawing;
   const route = parseRoute(window.location.hash);
   const view = ROUTES[route.view] === undefined ? DEFAULT_VIEW : route.view;
   shell.setActive(view);
   shell.showDetail(null);
-  const label = VIEWS.find((item) => item.name === view)?.label ?? "Cairn";
+  const label =
+    VIEWS.find((item) => item.name === view)?.label ?? (view === "settings" ? "Settings" : "Cairn");
   document.title = `${label} · Cairn`;
   const ctx: Context = {
     shell,
+    status,
     settings,
     route,
     current: () => mine === drawing,
@@ -217,10 +224,17 @@ async function start(): Promise<void> {
       timerChip: timer.chip,
       timerStrip: timer.strip,
     });
-    const running: App = { shell, settings, timer };
+    const running: App = { shell, status, settings, timer };
     app = running;
     keys(shell);
     listen(running);
+    pwa.start();
+    // The settings page shows the install, which can change at any time.
+    pwa.onInstallChange(() => {
+      if (parseRoute(window.location.hash).view === "settings") {
+        void draw(running);
+      }
+    });
     window.addEventListener("hashchange", () => void draw(running));
     await draw(running);
   } catch (error) {
