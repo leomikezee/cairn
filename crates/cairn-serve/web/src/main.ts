@@ -15,7 +15,8 @@ import {
   type Settings,
   type Status,
 } from "./api";
-import { failure, h, replace } from "./dom";
+import { LIST_LABELS } from "./actions";
+import { errorText, failure, h, replace } from "./dom";
 import { DEFAULT_VIEW, Shell, VIEWS, parseRoute } from "./shell";
 import * as look from "./theme";
 import { Timer } from "./timer";
@@ -48,6 +49,13 @@ const ROUTES: Record<string, (ctx: Context) => Promise<void>> = {
  */
 const CHANGE_DELAY_MS = 300;
 
+/** The titles of the views that are not among the six of the terminal. */
+const OTHER_TITLES: Record<string, string> = {
+  todo: "Todo",
+  done: "Archive",
+  settings: "Settings",
+};
+
 /** The parts of the running app. */
 interface App {
   shell: Shell;
@@ -68,7 +76,7 @@ async function draw(app: App): Promise<void> {
   shell.setActive(view);
   shell.showDetail(null);
   const label =
-    VIEWS.find((item) => item.name === view)?.label ?? (view === "settings" ? "Settings" : "Cairn");
+    VIEWS.find((item) => item.name === view)?.label ?? OTHER_TITLES[view] ?? "Cairn";
   document.title = `${label} · Cairn`;
   const ctx: Context = {
     shell,
@@ -77,7 +85,7 @@ async function draw(app: App): Promise<void> {
     route,
     current: () => mine === drawing,
     refresh: () => void draw(app),
-    notify: (message, error) => shell.notify(message, error),
+    notify: (message, error, action) => shell.notify(message, error, action),
     startTimer: (ref) => void timer.startWork(ref),
   };
   try {
@@ -137,10 +145,23 @@ function listen(app: App): void {
     return;
   }
   let pending: number | undefined;
+  let lost = false;
   const source = new EventSource(EVENTS_PATH);
-  source.addEventListener("open", () => app.shell.setLive(true));
-  source.addEventListener("error", () => app.shell.setLive(false));
-  source.addEventListener("change", () => {
+  source.addEventListener("open", () => {
+    app.shell.setLive(true);
+    // Changes made while the connection was lost sent no event, so the app
+    // reads the vault again once it is back.
+    if (lost) {
+      lost = false;
+      changed();
+    }
+  });
+  source.addEventListener("error", () => {
+    lost = true;
+    app.shell.setLive(false);
+  });
+  source.addEventListener("change", () => changed());
+  function changed(): void {
     window.clearTimeout(pending);
     pending = window.setTimeout(() => {
       void app.timer.refresh();
@@ -152,7 +173,7 @@ function listen(app: App): void {
         void draw(app);
       }
     }, CHANGE_DELAY_MS);
-  });
+  }
 }
 
 /** Moves the selection of the rows of the view by one, as j and k do in the terminal. */
@@ -205,17 +226,16 @@ async function start(): Promise<void> {
     let app: App | null = null;
     const notify = (message: string, error?: boolean): void => app?.shell.notify(message, error);
     const timer = new Timer(notify);
-    const capture = async (text: string, list: OpenList): Promise<boolean> => {
+    const capture = async (text: string, list: OpenList): Promise<string | null> => {
       try {
-        const changed = await addTask(text, list);
-        notify(changed.message);
+        await addTask(text, list);
+        notify(`Added to ${LIST_LABELS[list]}`);
         if (app !== null) {
           void draw(app);
         }
-        return true;
+        return null;
       } catch (error) {
-        notify(error instanceof Error ? error.message : String(error), true);
-        return false;
+        return errorText(error);
       }
     };
     const shell = new Shell(root, status, {

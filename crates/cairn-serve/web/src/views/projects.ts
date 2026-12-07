@@ -9,13 +9,12 @@ function projectPanel(ctx: Context, project: ProjectDetail): HTMLElement {
   return h(
     "div",
     { class: "project-panel" },
-    h("p", { class: "label" }, "Project"),
-    h("h2", { class: "chip-title project" }, `+${project.name}`),
+    h("h2", { class: "details-title" }, h("span", { class: "chip-title project" }, `+${project.name}`)),
     group("Open tasks", taskList(ctx, project.tasks, "No open task.")),
     group(
       "Notes",
       project.notes.length === 0
-        ? h("p", { class: "muted" }, `No note has the tag ${project.name}.`)
+        ? h("p", { class: "muted" }, `No note has the tag ${project.name} yet.`)
         : h(
             "ul",
             { class: "plain" },

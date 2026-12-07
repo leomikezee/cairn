@@ -11,7 +11,7 @@ export const THEMES: readonly { name: ThemeName; label: string }[] = [
 ];
 
 export const MODES: readonly { name: Mode; label: string }[] = [
-  { name: "auto", label: "Auto" },
+  { name: "auto", label: "Match system" },
   { name: "light", label: "Light" },
   { name: "dark", label: "Dark" },
 ];

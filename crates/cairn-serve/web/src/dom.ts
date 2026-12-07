@@ -104,9 +104,45 @@ export function icon(name: IconName, size = 20): SVGSVGElement {
   return svg;
 }
 
-/** A message in place of a list that has nothing to show. */
-export function empty(text: string): HTMLElement {
-  return h("p", { class: "empty" }, text);
+/**
+ * Runs the request of a control once at a time. The control, and the submit
+ * buttons of a form, are disabled and marked busy until the request ends, so
+ * a second press does not send it again.
+ */
+export async function busy(control: HTMLElement, work: () => Promise<unknown>): Promise<void> {
+  if (control.getAttribute("aria-busy") === "true") {
+    return;
+  }
+  const disabled: (HTMLButtonElement | HTMLSelectElement)[] =
+    control instanceof HTMLButtonElement || control instanceof HTMLSelectElement
+      ? [control]
+      : [...control.querySelectorAll<HTMLButtonElement>('button[type="submit"]')];
+  control.setAttribute("aria-busy", "true");
+  for (const item of disabled) {
+    item.disabled = true;
+  }
+  try {
+    await work();
+  } finally {
+    control.removeAttribute("aria-busy");
+    for (const item of disabled) {
+      item.disabled = false;
+    }
+  }
+}
+
+/** A message in place of a list that has nothing to show, with an optional next step. */
+export function empty(text: string, action: Node | null = null): HTMLElement {
+  return h("div", { class: "empty" }, h("p", {}, text), action);
+}
+
+/** Returns an error as one sentence for a message: the text of the server, with a capital letter. */
+export function errorText(error: unknown): string {
+  if (error instanceof TypeError) {
+    return "Can't reach cairn serve. Check the connection and try again.";
+  }
+  const text = error instanceof Error ? error.message : String(error);
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** A message for an error of the API. */
@@ -115,9 +151,7 @@ export function failure(error: unknown): HTMLElement {
   // in an installed app without a connection.
   const text =
     error instanceof TypeError
-      ? "No connection to cairn serve. The app shows the vault again when the connection is back."
-      : error instanceof Error
-        ? error.message
-        : String(error);
+      ? "Can't reach cairn serve. This view loads again when the connection is back."
+      : errorText(error);
   return h("p", { class: "failure", role: "alert" }, text);
 }

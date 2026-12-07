@@ -5,15 +5,15 @@
 
 import type { OpenList, Project, Status } from "./api";
 import { addDays, shortDate, weekStart } from "./dates";
-import { h, icon, replace, type IconName } from "./dom";
-import * as look from "./theme";
+import { busy, h, icon, replace, type IconName } from "./dom";
+import { syntaxHint } from "./tasks";
 
 /** What the frame needs from the app. */
 export interface ShellOptions {
   /** The date of the server, for the date buttons of the capture sheet. */
   today: string;
-  /** Adds a task. Returns true if the task is in the list. */
-  capture: (text: string, list: OpenList) => Promise<boolean>;
+  /** Adds a task. Returns the error, or `null` when the task is in the list. */
+  capture: (text: string, list: OpenList) => Promise<string | null>;
   /** The chip of the timer for the top bar. */
   timerChip: HTMLElement;
   /** The bar of the timer above the tabs of a phone. */
@@ -115,8 +115,8 @@ export class Shell {
       h(
         "div",
         { class: "rail-footer" },
-        lookChoosers(),
-        h("a", { class: "nav-item settings-link", href: "#/settings" }, "Settings"),
+        this.navLink({ name: "done", label: "Archive", icon: "check" }, "rail-link", false),
+        this.navLink({ name: "settings", label: "Settings", icon: "settings" }, "rail-link", false),
       ),
     );
     const tabs = h(
@@ -164,16 +164,16 @@ export class Shell {
   }
 
   /** A link to a view, in the rail or in the bar at the bottom. */
-  private navLink(view: ViewEntry, kind: "rail-link" | "tab"): HTMLElement {
+  private navLink(view: ViewEntry, kind: "rail-link" | "tab", counted = true): HTMLElement {
     const count = h("span", { class: "count" });
     const link = h(
       "a",
       { class: kind, href: `#/${view.name}` },
       icon(view.icon, kind === "tab" ? 22 : 18),
       h("span", { class: `${kind}-label` }, view.label),
-      kind === "rail-link" ? count : null,
+      kind === "rail-link" && counted ? count : null,
     );
-    if (kind === "rail-link") {
+    if (kind === "rail-link" && counted) {
       this.counts.set(view.name, count);
     }
     const links = this.navLinks.get(view.name) ?? [];
@@ -197,7 +197,6 @@ export class Shell {
         h("a", { class: "more-link", href: "#/done", onclick: close }, icon("check"), "Archive"),
         h("a", { class: "more-link", href: "#/settings", onclick: close }, icon("settings"), "Settings"),
       ),
-      lookChoosers(),
       h("button", { type: "button", class: "button", onclick: close }, "Close"),
     );
     // A press outside the sheet closes it.
@@ -265,8 +264,20 @@ export class Shell {
 
   /** Shows content in the details pane, or empties it with `null`. */
   showDetail(content: Node | null): void {
+    const opening = content !== null && !this.hasDetail();
     replace(this.detailBody, content);
     this.frame.classList.toggle("has-detail", content !== null);
+    if (content === null) {
+      for (const row of this.main.querySelectorAll(".row.selected")) {
+        row.classList.remove("selected");
+        row.querySelector(".row-main")?.setAttribute("aria-pressed", "false");
+      }
+    }
+    // Where the details cover the list as a sheet, the focus goes into the
+    // sheet, so a keyboard or a screen reader starts there.
+    if (opening && window.matchMedia("(max-width: 1100px)").matches) {
+      this.detail.querySelector<HTMLElement>(".sheet-close")?.focus();
+    }
   }
 
   /**
@@ -276,17 +287,37 @@ export class Shell {
    */
   setLive(online: boolean): void {
     this.live.className = `live${online ? " on" : " off"}`;
-    replace(this.live, online ? "live" : "offline");
+    replace(this.live, online ? "Live" : "Reconnecting…");
     this.live.title = online
       ? "Changes from other devices show here at once."
-      : "No connection to cairn serve. Changes from other devices show after a reload.";
+      : "Lost the live connection to cairn serve. Trying again; changes from other devices show once it is back.";
   }
 
-  /** Shows a short message, or an error, for a few seconds. */
-  notify(message: string, error = false): void {
-    const toast = h("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : null }, message);
+  /** Shows a short message, or an error, for a few seconds, with an optional action such as Undo. */
+  notify(message: string, error = false, action: { label: string; run: () => void } | null = null): void {
+    const toast = h(
+      "div",
+      { class: `toast${error ? " error" : ""}`, role: error ? "alert" : null },
+      h("span", {}, message),
+      action === null
+        ? null
+        : h(
+            "button",
+            {
+              type: "button",
+              class: "toast-action",
+              onclick: () => {
+                toast.remove();
+                action.run();
+              },
+            },
+            action.label,
+          ),
+    );
     this.toasts.appendChild(toast);
-    window.setTimeout(() => toast.remove(), error ? MESSAGE_TIME * 2 : MESSAGE_TIME);
+    // A message with an action stays longer, so there is time to press it.
+    const time = error || action !== null ? MESSAGE_TIME * 2 : MESSAGE_TIME;
+    window.setTimeout(() => toast.remove(), time);
   }
 
   /** Opens the capture: the field of the top bar, or the sheet on a narrow screen. */
@@ -305,26 +336,35 @@ export class Shell {
     const input = h("input", {
       type: "text",
       name: "task",
-      placeholder: "Capture to inbox…  +project @context due:YYYY-MM-DD",
+      placeholder: `Capture to inbox, e.g. Call Bob +kitchen @phone due:${addDays(this.options.today, 1)}`,
       "aria-label": "Capture a task to the inbox",
       autocomplete: "off",
     });
-    return h(
+    const form: HTMLFormElement = h(
       "form",
       {
         class: "capture-bar",
-        onsubmit: async (event: Event) => {
+        onsubmit: (event: Event) => {
           event.preventDefault();
           const text = input.value.trim();
-          if (text !== "" && (await this.options.capture(text, "inbox"))) {
-            input.value = "";
+          if (text === "") {
+            return;
           }
+          void busy(form, async () => {
+            const error = await this.options.capture(text, "inbox");
+            if (error === null) {
+              input.value = "";
+            } else {
+              this.notify(error, true);
+            }
+          });
         },
       },
       icon("plus", 18),
       input,
-      h("kbd", { class: "key" }, "a"),
+      h("kbd", { class: "key", title: "Press a to capture" }, "a"),
     );
+    return form;
   }
 
   /** The capture sheet of a narrow screen, with buttons for the due date and the list. */
@@ -335,9 +375,9 @@ export class Shell {
       name: "task",
       class: "field",
       placeholder: "Call Bob about the tiles +kitchen @phone",
-      "aria-label": "The task",
       autocomplete: "off",
     });
+    const problem = h("p", { class: "error", role: "alert" });
     let list: OpenList = "inbox";
     const listButtons = (["inbox", "todo"] as const).map((name) =>
       h(
@@ -389,23 +429,36 @@ export class Shell {
         "form",
         {
           class: "capture-form",
-          onsubmit: async (event: Event) => {
+          onsubmit: (event: Event) => {
             event.preventDefault();
+            const form = event.currentTarget as HTMLFormElement;
             const text = input.value.trim();
-            if (text !== "" && (await this.options.capture(text, list))) {
-              input.value = "";
-              close();
+            if (text === "") {
+              return;
             }
+            void busy(form, async () => {
+              const error = await this.options.capture(text, list);
+              if (error === null) {
+                input.value = "";
+                replace(problem);
+                close();
+              } else {
+                // A message under the open sheet would be hidden, so the error shows in the sheet.
+                replace(problem, error);
+              }
+            });
           },
         },
         h("h2", {}, "Capture"),
-        input,
-        h("p", { class: "label" }, "Due"),
-        h("div", { class: "chips" }, dateButtons),
+        h("label", { class: "stack-field" }, h("span", { class: "label" }, "Task"), input),
+        syntaxHint(today),
+        problem,
+        h("p", { class: "label", id: "capture-due" }, "Due"),
+        h("div", { class: "chips", role: "group", "aria-labelledby": "capture-due" }, dateButtons),
         h(
           "div",
           { class: "button-row" },
-          h("div", { class: "segmented" }, listButtons),
+          h("div", { class: "segmented", role: "group", "aria-label": "Add to" }, listButtons),
           h("button", { type: "button", class: "button text", onclick: close }, "Cancel"),
           h("button", { type: "submit", class: "button filled" }, "Add"),
         ),
@@ -417,40 +470,5 @@ export class Shell {
       }
     });
     return dialog;
-  }
-}
-
-/** The choices of the theme and the mode of this browser. */
-export function lookChoosers(): HTMLElement {
-  const themeSelect = h(
-    "select",
-    { "aria-label": "Theme" },
-    look.THEMES.map((item) => h("option", { value: item.name, selected: item.name === look.theme() }, item.label)),
-  );
-  themeSelect.addEventListener("change", () => {
-    look.chooseTheme(themeSelect.value as look.ThemeName);
-    syncChoosers();
-  });
-  const modeSelect = h(
-    "select",
-    { "aria-label": "Colors" },
-    look.MODES.map((item) => h("option", { value: item.name, selected: item.name === look.mode() }, item.label)),
-  );
-  modeSelect.addEventListener("change", () => {
-    look.chooseMode(modeSelect.value as look.Mode);
-    syncChoosers();
-  });
-  return h(
-    "div",
-    { class: "look" },
-    h("label", { class: "look-field" }, h("span", { class: "label" }, "Theme"), themeSelect),
-    h("label", { class: "look-field" }, h("span", { class: "label" }, "Colors"), modeSelect),
-  );
-}
-
-/** Shows the same choice in every chooser, the rail and the More sheet. */
-function syncChoosers(): void {
-  for (const select of document.querySelectorAll<HTMLSelectElement>(".look select")) {
-    select.value = select.getAttribute("aria-label") === "Theme" ? look.theme() : look.mode();
   }
 }

@@ -13,8 +13,13 @@ import {
   type Month,
 } from "../api";
 import { WEEKDAYS, addDays, dayOfMonth, longDate, relative, shortDate, weekStart } from "../dates";
-import { empty, h, icon, replace } from "../dom";
+import { busy, empty, errorText, h, icon, replace } from "../dom";
 import { type Context, group, taskList } from "./common";
+
+/** Returns a text with a capital first letter, such as `In 4 days`. */
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 const MODES = [
   { name: "schedule", label: "Schedule" },
@@ -30,6 +35,21 @@ function isMode(value: string | undefined): value is AgendaMode {
   return MODES.some((mode) => mode.name === value);
 }
 
+/** What one step back or forward moves by, for the names of the buttons. */
+const STEPS: Record<AgendaMode, string> = {
+  schedule: "day",
+  day: "day",
+  week: "week",
+  month: "month",
+  year: "year",
+};
+
+const PHASES: Record<string, string> = {
+  work: "Work",
+  "short-break": "Short break",
+  "long-break": "Long break",
+};
+
 function href(mode: AgendaMode, date?: string): string {
   return date === undefined ? `#/agenda/${mode}` : `#/agenda/${mode}?date=${date}`;
 }
@@ -39,9 +59,13 @@ function header(mode: AgendaMode, date: string, title: string, back: string | nu
   return h(
     "div",
     { class: "view-head agenda-head" },
-    back === null ? null : h("a", { class: "icon-button", href: href(mode, back), "aria-label": "Back" }, icon("back")),
+    back === null
+      ? null
+      : h("a", { class: "icon-button", href: href(mode, back), "aria-label": `Previous ${STEPS[mode]}`, title: `Previous ${STEPS[mode]}` }, icon("back")),
     h("h1", {}, title),
-    forward === null ? null : h("a", { class: "icon-button", href: href(mode, forward), "aria-label": "Forward" }, icon("forward")),
+    forward === null
+      ? null
+      : h("a", { class: "icon-button", href: href(mode, forward), "aria-label": `Next ${STEPS[mode]}`, title: `Next ${STEPS[mode]}` }, icon("forward")),
     mode === "schedule" ? null : h("a", { class: "button text", href: href(mode) }, "Today"),
     h(
       "nav",
@@ -67,8 +91,12 @@ export function dayPanel(ctx: Context, day: Day): HTMLElement {
   return h(
     "div",
     { class: "day-panel" },
-    h("p", { class: "label" }, day.date === today ? "Today" : relative(day.date, today)),
-    h("h2", {}, longDate(day.date)),
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", { class: "details-title" }, longDate(day.date)),
+      h("p", { class: "muted" }, day.date === today ? "Today" : capitalized(relative(day.date, today))),
+    ),
     h(
       "div",
       { class: "stats" },
@@ -88,14 +116,15 @@ export function dayPanel(ctx: Context, day: Day): HTMLElement {
             {
               type: "button",
               class: "button",
-              onclick: async () => {
-                try {
-                  const note = await journalNote(day.date);
-                  window.location.hash = `#/notes?path=journal&note=${encodeURIComponent(note.path)}`;
-                } catch (error) {
-                  ctx.notify(error instanceof Error ? error.message : String(error), true);
-                }
-              },
+              onclick: (event: Event) =>
+                void busy(event.currentTarget as HTMLElement, async () => {
+                  try {
+                    const note = await journalNote(day.date);
+                    window.location.hash = `#/notes?path=journal&note=${encodeURIComponent(note.path)}`;
+                  } catch (error) {
+                    ctx.notify(errorText(error), true);
+                  }
+                }),
             },
             "Create journal note",
           ),
@@ -121,7 +150,7 @@ export function dayPanel(ctx: Context, day: Day): HTMLElement {
                 {},
                 h("span", { class: "mono muted" }, `${session.start.slice(11)} ${session.minutes}m`),
                 " ",
-                session.phase === "work" ? session.task || "work" : session.phase,
+                session.phase === "work" && session.task ? session.task : PHASES[session.phase] ?? session.phase,
               ),
             ),
           ),
@@ -148,10 +177,10 @@ async function schedule(ctx: Context): Promise<void> {
     ctx.shell.main,
     header("schedule", today, "Schedule", null, null),
     due.length === 0
-      ? empty("Nothing is due.")
+      ? empty("Nothing is due. Add due:YYYY-MM-DD to a task line to schedule it.")
       : [...groups.entries()].map(([key, items]) =>
           group(
-            key === "overdue" ? "Overdue" : `${shortDate(key)} · ${relative(key, today)}`,
+            key === "overdue" ? "Overdue" : `${shortDate(key)}, ${relative(key, today)}`,
             taskList(ctx, items.map((item) => item.task)),
           ),
         ),
@@ -182,8 +211,8 @@ async function weekView(ctx: Context, date: string): Promise<void> {
     header("week", date, `Week of ${shortDate(monday)}`, addDays(monday, -7), addDays(monday, 7)),
     days.map((day) =>
       group(
-        `${shortDate(day.date)}${day.date === today ? " · today" : ""}`,
-        day.due.length === 0 && day.done.length === 0 ? h("p", { class: "muted" }, "Nothing.") : null,
+        `${shortDate(day.date)}${day.date === today ? ", today" : ""}`,
+        day.due.length === 0 && day.done.length === 0 ? h("p", { class: "muted" }, "Nothing due") : null,
         day.due.length === 0 ? null : taskList(ctx, day.due),
         day.done.length === 0 ? null : taskList(ctx, day.done),
         day.journal === null ? null : h("p", { class: "journal-line" }, `# ${day.journal.label || day.journal.title}`),
@@ -202,7 +231,7 @@ function marks(counts: DayCounts | undefined): HTMLElement[] {
     items.push(h("span", { class: "mark due" }, `${counts.due} due`));
   }
   if (counts.done > 0) {
-    items.push(h("span", { class: "mark done" }, `✓ ${counts.done} done`));
+    items.push(h("span", { class: "mark done" }, icon("check", 12), `${counts.done} done`));
   }
   for (const name of counts.projects.slice(0, 2)) {
     items.push(h("span", { class: "mark project" }, `+${name}`));
@@ -218,8 +247,8 @@ function monthGrid(ctx: Context, month: Month, days: Record<string, DayCounts>, 
   const today = ctx.settings.today;
   const grid = h(
     "div",
-    { class: `month-grid${compact ? " compact" : ""}`, role: "grid", "aria-label": month.title },
-    WEEKDAYS.map((name) => h("div", { class: "weekday", role: "columnheader" }, compact ? name.slice(0, 1) : name)),
+    { class: `month-grid${compact ? " compact" : ""}`, role: "group", "aria-label": month.title },
+    WEEKDAYS.map((name) => h("div", { class: "weekday", "aria-hidden": "true" }, compact ? name.slice(0, 1) : name)),
   );
   for (const week of month.weeks) {
     for (const date of week) {
@@ -239,12 +268,18 @@ function monthGrid(ctx: Context, month: Month, days: Record<string, DayCounts>, 
               window.location.hash = href("month", date);
               return;
             }
-            for (const other of grid.querySelectorAll(".day.selected")) {
-              other.classList.remove("selected");
-            }
-            cell.classList.add("selected");
-            const day = await getDay(date);
-            ctx.shell.showDetail(dayPanel(ctx, day));
+            await busy(cell, async () => {
+              try {
+                const day = await getDay(date);
+                for (const other of grid.querySelectorAll(".day.selected")) {
+                  other.classList.remove("selected");
+                }
+                cell.classList.add("selected");
+                ctx.shell.showDetail(dayPanel(ctx, day));
+              } catch (error) {
+                ctx.notify(errorText(error), true);
+              }
+            });
           },
         },
         h("span", { class: "day-number" }, String(dayOfMonth(date))),
@@ -269,7 +304,7 @@ async function monthView(ctx: Context, date: string): Promise<void> {
       "div",
       { class: "legend muted" },
       h("span", { class: "mark due" }, "due"),
-      h("span", { class: "mark done" }, "✓ done"),
+      h("span", { class: "mark done" }, icon("check", 12), "done"),
       h("span", { class: "mark journal" }, "# journal note"),
     ),
   );

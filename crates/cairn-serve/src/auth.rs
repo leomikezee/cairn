@@ -28,7 +28,8 @@ const BEARER_PREFIX: &str = "Bearer ";
 /// The text in the login page that the message replaces.
 const MESSAGE_SLOT: &str = "<!-- message -->";
 /// The message after a wrong token.
-const WRONG_TOKEN: &str = "<p class=\"error\">That token is not right.</p>";
+const WRONG_TOKEN: &str =
+    "<p class=\"error\">That token does not match. Copy it again from the config file.</p>";
 
 const LOGIN_PAGE: &str = include_str!("../web/login.html");
 

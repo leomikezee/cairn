@@ -15,7 +15,7 @@ import {
   type NoteDetail,
   type NoteSummary,
 } from "../api";
-import { empty, h, icon, replace } from "../dom";
+import { busy, empty, errorText, h, icon, replace } from "../dom";
 import { type Context, group, heading, taskList } from "./common";
 
 /** The folder of the notes, where the view starts. */
@@ -107,7 +107,7 @@ function notePanel(ctx: Context, note: NoteDetail, params: URLSearchParams): HTM
     notes.length === 0
       ? null
       : group(
-          `${title} · ${notes.length}`,
+          [title, notes.length],
           h(
             "ul",
             { class: "plain" },
@@ -119,8 +119,7 @@ function notePanel(ctx: Context, note: NoteDetail, params: URLSearchParams): HTM
   return h(
     "article",
     { class: "note-panel" },
-    h("p", { class: "label mono" }, note.path),
-    h("h2", { class: "note-title" }, note.title),
+    h("div", { class: "panel-head" }, h("h2", { class: "note-title" }, note.title), h("p", { class: "muted mono path" }, note.path)),
     h(
       "div",
       { class: "chips" },
@@ -163,6 +162,7 @@ function newNoteDialog(ctx: Context, folder: string): HTMLDialogElement {
     dialog.close();
     dialog.remove();
   };
+  const problem = h("p", { class: "error", role: "alert" });
   const dialog: HTMLDialogElement = h(
     "dialog",
     { class: "sheet form-sheet", "aria-label": "New note" },
@@ -170,25 +170,36 @@ function newNoteDialog(ctx: Context, folder: string): HTMLDialogElement {
       "form",
       {
         class: "stack",
-        onsubmit: async (event: Event) => {
+        onsubmit: (event: Event) => {
           event.preventDefault();
-          try {
-            const note = await createNote({
-              title: title.value.trim(),
-              folder: place.value.trim(),
-              template: template.value,
-            });
-            close();
-            ctx.notify(`created ${note.path}`);
-            window.location.hash = `#/notes?note=${encodeURIComponent(note.path)}`;
-          } catch (error) {
-            ctx.notify(error instanceof Error ? error.message : String(error), true);
-          }
+          const form = event.currentTarget as HTMLFormElement;
+          void busy(form, async () => {
+            try {
+              const note = await createNote({
+                title: title.value.trim(),
+                folder: place.value.trim(),
+                template: template.value,
+              });
+              close();
+              ctx.notify(`Created ${note.path}`);
+              window.location.hash = `#/notes?note=${encodeURIComponent(note.path)}`;
+            } catch (error) {
+              // A message under the open dialog would be hidden, so the error shows in the form.
+              replace(problem, errorText(error));
+            }
+          });
         },
       },
       h("h2", {}, "New note"),
+      problem,
       h("label", { class: "stack-field" }, h("span", { class: "label" }, "Title"), title),
-      h("label", { class: "stack-field" }, h("span", { class: "label" }, "Folder below notes/"), place),
+      h(
+        "label",
+        { class: "stack-field" },
+        h("span", { class: "label" }, "Folder"),
+        place,
+        h("span", { class: "hint" }, "Inside notes/. Leave it empty for notes/ itself."),
+      ),
       h("label", { class: "stack-field" }, h("span", { class: "label" }, "Template"), template),
       h(
         "div",
@@ -248,15 +259,17 @@ export async function notesView(ctx: Context): Promise<void> {
   let content: (Node | null)[];
   if (found !== null) {
     content = [
-      heading("Search", `${found.length} notes`),
-      found.length === 0 ? empty("No note has every word.") : noteList(found, selected, listParams),
+      heading("Search", `${found.length} ${found.length === 1 ? "note" : "notes"}`),
+      found.length === 0
+        ? empty("No note contains all of these words.", h("a", { class: "button", href: "#/notes" }, "Clear search"))
+        : noteList(found, selected, listParams),
     ];
   } else if (folder !== null) {
     const top = [HOME, JOURNAL].map((name) =>
       h("a", { class: `filter${folder.path === name ? " on" : ""}`, href: `#/notes?path=${name}` }, name),
     );
     content = [
-      heading(folder.path, `${folder.notes.length} notes`),
+      heading(folder.path, `${folder.notes.length} ${folder.notes.length === 1 ? "note" : "notes"}`),
       h("div", { class: "chips" }, top),
       folder.parent === null
         ? null
@@ -280,7 +293,11 @@ export async function notesView(ctx: Context): Promise<void> {
               ),
             ),
           ),
-      folder.notes.length === 0 ? null : noteList(folder.notes, selected, listParams),
+      folder.notes.length === 0
+        ? folder.folders.length === 0
+          ? empty("This folder has no notes yet.")
+          : null
+        : noteList(folder.notes, selected, listParams),
     ];
   } else {
     content = [];

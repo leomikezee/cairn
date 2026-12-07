@@ -708,7 +708,9 @@ mod tests {
         );
         // A blank token is no token.
         assert_eq!(
-            Config::parse("[serve]\ntoken = \"  \"\n").unwrap().token(None),
+            Config::parse("[serve]\ntoken = \"  \"\n")
+                .unwrap()
+                .token(None),
             None
         );
     }

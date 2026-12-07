@@ -5,7 +5,7 @@
 import { run } from "../actions";
 import { archiveTasks, getReview, type Section, type Task } from "../api";
 import { shortDate } from "../dates";
-import { h, replace } from "../dom";
+import { busy, h, replace } from "../dom";
 import { type Context, group, heading, taskList } from "./common";
 
 /** The checks that ask for an action when they have tasks. */
@@ -16,12 +16,40 @@ const NEEDS_ACTION: ReadonlySet<Section["kind"]> = new Set<Section["kind"]>([
   "due_soon",
 ]);
 
-function card(title: string, count: number, state: "clear" | "look" | "log", target: string): HTMLElement {
+/** The state of a check: nothing to do, something to act on, or a list to read. */
+type State = "clear" | "look" | "log";
+
+const STATE_LABELS: Record<State, string> = {
+  clear: "Clear",
+  look: "Needs attention",
+  log: "Look over",
+};
+
+/**
+ * A card of a check. A press scrolls to the tasks of the check in this view;
+ * a clear check has no tasks, so its card is not a link.
+ */
+function card(title: string, count: number, state: State, anchor: string | null): HTMLElement {
+  const content = [
+    h("span", { class: "card-head" }, h("strong", { class: "card-count" }, String(count)), h("span", { class: `state ${state}` }, STATE_LABELS[state])),
+    h("span", { class: "card-title" }, title),
+  ];
+  if (anchor === null || count === 0) {
+    return h("div", { class: `card ${state}` }, content);
+  }
+  const target: string = anchor;
   return h(
     "a",
-    { class: `card ${state}`, href: `#${target}` },
-    h("span", { class: "card-head" }, h("strong", { class: "card-count" }, String(count)), h("span", { class: `state ${state}` }, state)),
-    h("span", { class: "card-title" }, title),
+    {
+      class: `card ${state}`,
+      href: `#/review`,
+      onclick: (event: Event) => {
+        event.preventDefault();
+        const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById(target)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+      },
+    },
+    content,
   );
 }
 
@@ -41,7 +69,7 @@ export async function reviewView(ctx: Context): Promise<void> {
     return;
   }
   const sections = review.sections;
-  const state = (section: Section): "clear" | "look" | "log" =>
+  const state = (section: Section): State =>
     section.tasks.length === 0 ? "clear" : NEEDS_ACTION.has(section.kind) ? "look" : "log";
   const anchor = (index: number): string => `review-${index}`;
   const clear = sections.filter((section) => state(section) === "clear").length;
@@ -50,51 +78,53 @@ export async function reviewView(ctx: Context): Promise<void> {
   const unarchived = sections
     .filter((section) => section.kind === "unarchived")
     .reduce((count, section) => count + section.tasks.length, 0);
-  // The cards jump to their sections in this view.
+  const archive: HTMLButtonElement = h(
+    "button",
+    {
+      type: "button",
+      class: "button push-right",
+      onclick: () =>
+        void busy(archive, () =>
+          run(ctx, archiveTasks, () => `Archived ${unarchived} completed ${unarchived === 1 ? "task" : "tasks"}`),
+        ),
+    },
+    `Archive completed (${unarchived})`,
+  );
   const cards = h(
     "div",
     { class: "cards" },
-    sections.map((section, index) => {
-      const element = card(section.title, section.tasks.length, state(section), `/review`);
-      element.addEventListener("click", (event) => {
-        event.preventDefault();
-        document.getElementById(anchor(index))?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-      return element;
-    }),
-    card("Projects with no next action", stalled.length, stalled.length === 0 ? "clear" : "look", "/projects"),
-    card(review.done.title, review.done.tasks.length, "log", "/review"),
+    sections.map((section, index) => card(section.title, section.tasks.length, state(section), anchor(index))),
+    card("Projects with no next action", stalled.length, stalled.length === 0 ? "clear" : "look", "review-stalled"),
+    card(review.done.title, review.done.tasks.length, "log", "review-done"),
   );
   replace(
     ctx.shell.main,
-    heading(
-      "Weekly review",
-      `${clear + (stalled.length === 0 ? 1 : 0)} of ${checks} checks are clear`,
-      unarchived === 0
-        ? null
-        : h(
-            "button",
-            { type: "button", class: "button push-right", onclick: () => void run(ctx, archiveTasks) },
-            `Archive completed (${unarchived})`,
-          ),
-    ),
+    heading("Weekly review", `${clear + (stalled.length === 0 ? 1 : 0)} of ${checks} checks clear`, unarchived === 0 ? null : archive),
     cards,
     sections.map((section, index) =>
       section.tasks.length === 0
         ? null
-        : h("div", { id: anchor(index) }, group(`${section.title} · ${section.tasks.length}`, taskList(ctx, section.tasks))),
+        : h("div", { id: anchor(index) }, group([section.title, section.tasks.length], taskList(ctx, section.tasks))),
     ),
     stalled.length === 0
       ? null
-      : group(
-          "Projects with no next action",
-          h(
-            "ul",
-            { class: "plain" },
-            stalled.map((name) => h("li", {}, h("a", { class: "chip project", href: `#/projects/${encodeURIComponent(name)}` }, `+${name}`))),
+      : h(
+          "div",
+          { id: "review-stalled" },
+          group(
+            ["Projects with no next action", stalled.length],
+            h(
+              "ul",
+              { class: "plain" },
+              stalled.map((name) => h("li", {}, h("a", { class: "chip project", href: `#/projects/${encodeURIComponent(name)}` }, `+${name}`))),
+            ),
           ),
         ),
-    h("h2", { class: "section-title" }, `${review.done.title} · ${review.done.tasks.length}`),
-    doneByDay(ctx, review.done.tasks),
+    h(
+      "div",
+      { id: "review-done" },
+      h("h2", { class: "section-title" }, review.done.title, h("span", { class: "count" }, String(review.done.tasks.length))),
+      review.done.tasks.length === 0 ? h("p", { class: "muted" }, "No task was marked done in these days.") : doneByDay(ctx, review.done.tasks),
+    ),
   );
 }

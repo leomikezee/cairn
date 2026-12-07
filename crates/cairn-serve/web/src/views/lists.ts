@@ -3,7 +3,7 @@
 // projects.
 
 import { getList, getNext, type ListName, type Task } from "../api";
-import { h, replace } from "../dom";
+import { empty, h, icon, replace } from "../dom";
 import { type Context, heading, taskList } from "./common";
 
 const TITLES: Record<ListName | "next", string> = {
@@ -43,6 +43,23 @@ function chips(tasks: Task[]): Chip[] {
         word.startsWith("@") ? task.contexts.includes(word.slice(1)) : task.projects.includes(word.slice(1)),
     })),
   ];
+}
+
+/** What an empty list says, and the next step where there is one. */
+function emptyState(ctx: Context, source: ListName | "next"): HTMLElement {
+  switch (source) {
+    case "inbox":
+      return empty(
+        "The inbox is empty.",
+        h("button", { type: "button", class: "button", onclick: () => ctx.shell.openCapture() }, icon("plus", 16), "Capture a task"),
+      );
+    case "next":
+      return empty("No next actions. Open tasks in todo.txt show here.");
+    case "todo":
+      return empty("todo.txt has no tasks. Move a task here from the inbox when you know what to do with it.");
+    case "done":
+      return empty("The archive is empty. Tasks you mark done move here.");
+  }
 }
 
 export async function listView(ctx: Context, source: ListName | "next"): Promise<void> {
@@ -86,7 +103,7 @@ export async function listView(ctx: Context, source: ListName | "next"): Promise
           )
         : null,
     );
-    replace(body, taskList(ctx, shown, source === "inbox" ? "The inbox is empty." : "Nothing here."));
+    replace(body, taskList(ctx, shown, emptyState(ctx, source)));
   };
   draw();
 

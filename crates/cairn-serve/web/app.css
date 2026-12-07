@@ -284,6 +284,23 @@ select {
   outline-offset: 2px;
 }
 
+/* The parts of the browser carry the colors of the theme too. */
+::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+html {
+  caret-color: var(--accent);
+  scrollbar-color: var(--line) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
 .muted {
   color: var(--text-muted);
 }
@@ -292,8 +309,19 @@ select {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
+}
+
+.hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.hint code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--raised);
 }
 
 .empty,
@@ -302,9 +330,37 @@ select {
   padding: 24px 0;
 }
 
+.empty p {
+  margin: 0;
+  max-width: 60ch;
+}
+
+.empty .button {
+  margin-top: 12px;
+}
+
 .failure,
 .error {
   color: var(--error);
+}
+
+p.error {
+  margin: 0;
+}
+
+p.error:empty {
+  display: none;
+}
+
+/* A control that waits for the server. */
+[aria-busy="true"] {
+  cursor: progress;
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: progress;
 }
 
 .icon {
@@ -412,10 +468,8 @@ select {
 
 .nav-title {
   margin: 18px 12px 4px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -426,8 +480,11 @@ select {
 }
 
 .rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin-top: auto;
-  padding: 16px 4px 0;
+  padding-top: 16px;
 }
 
 .look {
@@ -518,6 +575,28 @@ select {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.group-title .count,
+.section-title .count {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+/* The title of a details pane, with a line of facts under it. */
+.panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.panel-head p {
+  margin: 0;
+}
+
+.panel-head .path {
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .section-title {
@@ -992,6 +1071,11 @@ select {
   color: var(--text-muted);
 }
 
+.mark .icon {
+  margin-right: 3px;
+  vertical-align: -2px;
+}
+
 .mark.project {
   color: var(--project-fg);
   background: var(--project-bg);
@@ -1181,6 +1265,10 @@ select {
   background: var(--field);
   color: var(--text);
   text-decoration: none;
+}
+
+a.card:hover {
+  background: var(--raised);
 }
 
 .card.look {
@@ -1400,6 +1488,9 @@ select {
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   max-width: min(560px, 92vw);
   padding: 10px 16px;
   border-radius: var(--radius-m);
@@ -1412,6 +1503,49 @@ select {
 .toast.error {
   background: var(--overdue-bg);
   color: var(--overdue-fg);
+}
+
+/* The container lets presses through; an action in a message takes them. */
+.toast-action {
+  pointer-events: auto;
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.toast-action:focus-visible {
+  outline-color: currentColor;
+}
+
+/* The question before a delete, in place of the buttons of a task. */
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--overdue-fg);
+  border-radius: var(--radius-m);
+  background: var(--overdue-bg);
+  color: var(--overdue-fg);
+}
+
+.confirm p {
+  margin: 0;
+}
+
+.button.danger {
+  border-color: transparent;
+  background: var(--error);
+  color: var(--bg);
+  font-weight: 600;
 }
 
 .actions,
@@ -1703,10 +1837,17 @@ button.segment {
   margin: 0 0 8px;
 }
 
-.settings-link {
-  margin-top: 8px;
-  padding-left: 4px;
-  color: var(--text-muted);
+.settings .group {
+  margin-bottom: 24px;
+}
+
+.fields.keys {
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+}
+
+.timer-sheet-title {
+  font-size: 16px;
 }
 
 /* A medium window: the details open as a sheet at the side. */

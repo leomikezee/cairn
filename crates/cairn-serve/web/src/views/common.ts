@@ -1,7 +1,7 @@
 // The parts that the views share.
 
 import type { Settings, Status, Task } from "../api";
-import { actionBar, toggle } from "../actions";
+import { actionBar, toggle, type MessageAction } from "../actions";
 import { empty, h } from "../dom";
 import type { Route, Shell } from "../shell";
 import { details, row } from "../tasks";
@@ -17,10 +17,18 @@ export interface Context {
   current(): boolean;
   /** Draws the view again, with the files as they are now. */
   refresh(): void;
-  /** Shows a short message, or an error. */
-  notify(message: string, error?: boolean): void;
+  /** Shows a short message, or an error, with an optional action such as Undo. */
+  notify(message: string, error?: boolean, action?: MessageAction | null): void;
   /** Starts a work session of the timer of the vault, on a task or on nothing. */
   startTimer(ref?: string): void;
+}
+
+/** Marks no row of the view as selected. */
+export function clearSelection(root: ParentNode): void {
+  for (const other of root.querySelectorAll(".row.selected")) {
+    other.classList.remove("selected");
+    other.querySelector(".row-main")?.setAttribute("aria-pressed", "false");
+  }
 }
 
 /**
@@ -28,21 +36,18 @@ export interface Context {
  * its actions. A press on the checkbox marks the task done or reopens it.
  * The keys j and k move the selection, see main.ts.
  */
-export function taskList(ctx: Context, tasks: Task[], emptyText = "Nothing here."): HTMLElement {
+export function taskList(ctx: Context, tasks: Task[], emptyState: string | HTMLElement = "Nothing here."): HTMLElement {
   if (tasks.length === 0) {
-    return empty(emptyText);
+    return typeof emptyState === "string" ? empty(emptyState) : emptyState;
   }
   const list = h("ul", { class: "rows" });
   for (const task of tasks) {
     const item: HTMLElement = row(task, {
       today: ctx.settings.today,
       selected: false,
-      onToggle: () => toggle(ctx, task),
+      onToggle: (control) => toggle(ctx, task, control),
       onSelect: () => {
-        for (const other of ctx.shell.main.querySelectorAll(".row.selected")) {
-          other.classList.remove("selected");
-          other.querySelector(".row-main")?.setAttribute("aria-pressed", "false");
-        }
+        clearSelection(ctx.shell.main);
         item.classList.add("selected");
         item.querySelector(".row-main")?.setAttribute("aria-pressed", "true");
         ctx.shell.showDetail(details(task, ctx.settings.today, actionBar(ctx, task)));
@@ -64,7 +69,14 @@ export function heading(title: string, count?: number | string, ...extra: (Node 
   );
 }
 
-/** A group of rows with a small title. */
-export function group(title: string, ...children: (Node | null)[]): HTMLElement {
-  return h("section", { class: "group" }, h("h2", { class: "group-title" }, title), children);
+/** A group of rows with a small title and an optional count after it. */
+export function group(title: string | [string, number], ...children: (Node | null)[]): HTMLElement {
+  const text = typeof title === "string" ? title : title[0];
+  const count = typeof title === "string" ? null : title[1];
+  return h(
+    "section",
+    { class: "group" },
+    h("h2", { class: "group-title" }, text, count === null ? null : h("span", { class: "count" }, String(count))),
+    children,
+  );
 }

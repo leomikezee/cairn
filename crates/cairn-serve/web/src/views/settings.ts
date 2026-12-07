@@ -5,8 +5,30 @@
 
 import { h, replace } from "../dom";
 import * as pwa from "../pwa";
-import { lookChoosers } from "../shell";
+import * as look from "../theme";
 import { type Context, group, heading } from "./common";
+
+/** The choices of the theme and the colors of this browser. */
+function lookChoosers(): HTMLElement {
+  const themeSelect = h(
+    "select",
+    {},
+    look.THEMES.map((item) => h("option", { value: item.name, selected: item.name === look.theme() }, item.label)),
+  );
+  themeSelect.addEventListener("change", () => look.chooseTheme(themeSelect.value as look.ThemeName));
+  const modeSelect = h(
+    "select",
+    {},
+    look.MODES.map((item) => h("option", { value: item.name, selected: item.name === look.mode() }, item.label)),
+  );
+  modeSelect.addEventListener("change", () => look.chooseMode(modeSelect.value as look.Mode));
+  return h(
+    "div",
+    { class: "look" },
+    h("label", { class: "look-field" }, h("span", { class: "label" }, "Theme"), themeSelect),
+    h("label", { class: "look-field" }, h("span", { class: "label" }, "Colors"), modeSelect),
+  );
+}
 
 /** The install of the app, as far as this browser allows it. */
 function installPart(): HTMLElement {
@@ -65,6 +87,21 @@ function notificationPart(ctx: Context): HTMLElement {
   );
 }
 
+/** The keys of the app, the same as in the terminal. */
+function keysPart(): HTMLElement {
+  const keys: [string, string][] = [
+    ["1 – 6", "Open Inbox, Next, Agenda, Projects, Notes, or Review"],
+    ["j / k", "Select the next or the previous row"],
+    ["a", "Capture a task"],
+    ["Esc", "Close the details"],
+  ];
+  return h(
+    "dl",
+    { class: "fields keys" },
+    keys.flatMap(([key, action]) => [h("dt", {}, h("kbd", { class: "key" }, key)), h("dd", {}, action)]),
+  );
+}
+
 export async function settingsView(ctx: Context): Promise<void> {
   const status = ctx.status;
   replace(
@@ -73,9 +110,10 @@ export async function settingsView(ctx: Context): Promise<void> {
       "div",
       { class: "settings" },
       heading("Settings"),
-      group("Look of this browser", lookChoosers()),
+      group("Appearance", h("p", { class: "muted" }, "Applies to this browser only."), lookChoosers()),
       group("App", installPart()),
       group("Notifications", notificationPart(ctx)),
+      group("Keyboard", keysPart()),
       group(
         "Server",
         h(
@@ -91,7 +129,7 @@ export async function settingsView(ctx: Context): Promise<void> {
         h(
           "p",
           { class: "muted" },
-          "The vault settings are in cairn.toml in the vault. The address, the token, and the default look are in the [serve] table of the config file on the computer that runs cairn serve.",
+          "Vault settings live in cairn.toml in the vault. The address, the token, and the default appearance live in the [serve] table of the config file on the computer that runs cairn serve.",
         ),
       ),
       status.login

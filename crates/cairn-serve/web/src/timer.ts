@@ -12,8 +12,28 @@ import {
   type TimerAnswer,
   type TimerView,
 } from "./api";
-import { h, icon, replace } from "./dom";
+import { errorText, h, icon, replace } from "./dom";
 import * as pwa from "./pwa";
+
+/**
+ * The message after a change of the timer, from the timer before the change
+ * and the seconds that remained then. A phase that ran to its end is logged
+ * when the next one starts or when it stops; a phase stopped early is not.
+ */
+function message(kind: "start" | "stop", before: TimerView | null, remaining: number | null, after: TimerView | null): string {
+  const finished = before !== null && remaining !== null && remaining <= 0;
+  const logged = finished ? `Logged the ${PHASE_NOUNS[before.phase]}. ` : "";
+  if (kind === "start" && after !== null) {
+    const started = `${PHASE_LABELS[after.phase]} started, ${clock(after.seconds)}`;
+    return `${logged}${after.task === null ? started : `${started}: ${after.task}`}`;
+  }
+  if (before === null) {
+    return "No timer was running.";
+  }
+  return finished
+    ? logged.trim()
+    : `Stopped the ${PHASE_NOUNS[before.phase]} early. It is not logged.`;
+}
 
 const SECOND_MS = 1000;
 const MINUTE = 60;
@@ -22,6 +42,13 @@ const PHASE_LABELS: Record<TimerView["phase"], string> = {
   work: "Work",
   "short-break": "Short break",
   "long-break": "Long break",
+};
+
+/** The phases as a sentence names them, such as `Logged the work session.` */
+const PHASE_NOUNS: Record<TimerView["phase"], string> = {
+  work: "work session",
+  "short-break": "short break",
+  "long-break": "long break",
 };
 
 /** Returns seconds as `MM:SS`. A negative number gives the same text as the positive one. */
@@ -43,6 +70,8 @@ export class Timer {
   private answeredAt = 0;
   /** True after the end of the phase was announced, so it is announced once. */
   private announced = false;
+  /** True while a change of the timer waits for the server. */
+  private pending = false;
   private readonly notify: (message: string, error?: boolean) => void;
 
   constructor(notify: (message: string, error?: boolean) => void) {
@@ -77,19 +106,31 @@ export class Timer {
 
   /** Starts a work session on a task, or on nothing. */
   async startWork(ref?: string): Promise<void> {
-    await this.change(() => startWork(ref));
+    await this.change(() => startWork(ref), "start");
   }
 
-  private async change(request: () => Promise<TimerAnswer>): Promise<void> {
+  /**
+   * Sends a change of the timer and says what happened. The server answers
+   * with the short lines of the terminal; the app writes its own message
+   * from the timer before and after the change.
+   */
+  private async change(request: () => Promise<TimerAnswer>, kind: "start" | "stop"): Promise<void> {
+    if (this.pending) {
+      return;
+    }
     askForNotifications();
+    const before = this.answer?.timer ?? null;
+    const remaining = this.remaining();
+    this.pending = true;
+    this.draw();
     try {
       const answer = await request();
+      this.pending = false;
       this.take(answer);
-      for (const message of answer.messages) {
-        this.notify(message);
-      }
+      this.notify(message(kind, before, remaining, answer.timer));
     } catch (error) {
-      this.notify(error instanceof Error ? error.message : String(error), true);
+      this.pending = false;
+      this.notify(errorText(error), true);
       await this.refresh();
     }
   }
@@ -119,13 +160,13 @@ export class Timer {
     const remaining = this.remaining();
     const title = document.title.replace(/^\d\d:\d\d · /, "");
     if (timer === null || remaining === null) {
-      replace(this.chip, icon("timer", 16), h("span", { class: "mono" }, "no timer"));
+      replace(this.chip, icon("timer", 16), h("span", {}, "Pomodoro"));
       this.chip.className = "timer-chip";
       this.strip.hidden = true;
       document.title = title;
     } else {
       const over = remaining <= 0;
-      const label = over ? `${timer.phase} is over` : `${PHASE_LABELS[timer.phase]} ${clock(remaining)}`;
+      const label = over ? `${PHASE_LABELS[timer.phase]} is over` : `${PHASE_LABELS[timer.phase]} ${clock(remaining)}`;
       replace(
         this.chip,
         icon("timer", 16),
@@ -168,30 +209,40 @@ export class Timer {
     const remaining = this.remaining();
     const every = answer?.lengths.long_break_every ?? 0;
     const today = answer?.work_today ?? 0;
-    const count = every > 0 ? `${today} of ${every} work sessions today` : `${today} work sessions today`;
+    const sessions = `${today} work ${today === 1 ? "session" : "sessions"}`;
+    const count = every > 0 ? `${sessions} today. A long break comes after every ${every}.` : `${sessions} today`;
+    // The sheet is drawn again each second, so a button that waits for the
+    // server is drawn disabled until the answer comes.
+    const button = (label: string, filled: boolean, request: () => Promise<TimerAnswer>, kind: "start" | "stop"): HTMLElement =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: filled ? "button filled" : "button",
+          disabled: this.pending,
+          "aria-busy": this.pending ? "true" : null,
+          onclick: () => void this.change(request, kind),
+        },
+        label,
+      );
     const buttons: HTMLElement[] = [];
     if (timer === null || remaining === null) {
-      buttons.push(
-        h("button", { type: "button", class: "button filled", onclick: () => void this.change(() => startWork()) }, "Start work"),
-        h("button", { type: "button", class: "button", onclick: () => void this.change(() => startBreak()) }, "Start a break"),
-      );
+      buttons.push(button("Start work", true, () => startWork(), "start"), button("Start a break", false, () => startBreak(), "start"));
     } else if (remaining <= 0) {
       buttons.push(
         timer.phase === "work"
-          ? h("button", { type: "button", class: "button filled", onclick: () => void this.change(() => startBreak()) }, "Start a break")
-          : h("button", { type: "button", class: "button filled", onclick: () => void this.change(() => startWork()) }, "Start work"),
-        h("button", { type: "button", class: "button", onclick: () => void this.change(stopTimer) }, "Stop and log"),
+          ? button("Start a break", true, () => startBreak(), "start")
+          : button("Start work", true, () => startWork(), "start"),
+        button(`Log ${PHASE_NOUNS[timer.phase]} and stop`, false, stopTimer, "stop"),
       );
     } else {
-      buttons.push(
-        h("button", { type: "button", class: "button", onclick: () => void this.change(stopTimer) }, "Stop"),
-      );
+      buttons.push(button("Stop early", false, stopTimer, "stop"));
     }
     replace(
       this.sheetBody,
-      h("p", { class: "label" }, "Vault timer · the terminal and every browser show it"),
+      h("h2", { class: "timer-sheet-title" }, "Pomodoro"),
       timer === null || remaining === null
-        ? h("div", { class: "timer-clock idle" }, h("strong", {}, "no timer"))
+        ? h("div", { class: "timer-clock idle" }, h("strong", {}, "Not running"))
         : h(
             "div",
             { class: `timer-clock ${timer.phase}` },
@@ -199,7 +250,7 @@ export class Timer {
             h(
               "div",
               { class: "timer-clock-text" },
-              h("span", { class: "label" }, PHASE_LABELS[timer.phase]),
+              h("span", { class: "muted" }, PHASE_LABELS[timer.phase]),
               h("strong", { class: "mono" }, clock(remaining)),
               h("span", { class: "muted" }, remaining <= 0 ? "over" : `of ${clock(timer.seconds)}`),
             ),
@@ -207,6 +258,10 @@ export class Timer {
       timer?.task ? h("p", { class: "timer-sheet-task" }, timer.task) : null,
       h("p", { class: "muted" }, count),
       h("div", { class: "button-row centered" }, buttons),
+      remaining !== null && remaining > 0
+        ? h("p", { class: "hint" }, "A phase stopped early is not logged.")
+        : null,
+      timer === null ? h("p", { class: "hint" }, "The terminal and your other devices share this timer.") : null,
     );
   }
 }

@@ -3,7 +3,7 @@
 // terminal, so this module only gives each kind of part its look.
 
 import type { Part, Task } from "./api";
-import { relative } from "./dates";
+import { addDays, relative } from "./dates";
 import { h, icon } from "./dom";
 
 /** The kinds of parts that a row shows as a chip. */
@@ -44,6 +44,23 @@ export function line(task: Task, inRow = true): HTMLElement {
   return h("span", { class: "line" }, parts);
 }
 
+/** A line that shows the words a task line understands, with real dates. */
+export function syntaxHint(today: string): HTMLElement {
+  return h(
+    "p",
+    { class: "hint" },
+    "Add ",
+    h("code", {}, "+project"),
+    ", ",
+    h("code", {}, "@context"),
+    ", ",
+    h("code", {}, `due:${addDays(today, 1)}`),
+    ", or ",
+    h("code", {}, "rec:1w"),
+    " anywhere in the line.",
+  );
+}
+
 /** The recurrence of a task, such as `+1w`, from its `rec:` tag. */
 function recurrence(task: Task): string | undefined {
   return task.tags.find(([key]) => key === "rec")?.[1];
@@ -55,7 +72,7 @@ export interface RowOptions {
   selected: boolean;
   onSelect: () => void;
   /** Marks the task done, or reopens it. */
-  onToggle: () => void;
+  onToggle: (control: HTMLElement) => void;
 }
 
 /** One task in a list, with a checkbox that marks it done or reopens it. */
@@ -75,7 +92,8 @@ export function row(task: Task, options: RowOptions): HTMLElement {
         type: "button",
         class: `check${task.completed ? " checked" : ""}`,
         "aria-label": task.completed ? "Reopen" : "Mark done",
-        onclick: options.onToggle,
+        title: task.completed ? "Reopen" : "Mark done",
+        onclick: (event: Event) => options.onToggle(event.currentTarget as HTMLElement),
       },
       task.completed ? icon("check", 14) : null,
     ),
@@ -83,7 +101,6 @@ export function row(task: Task, options: RowOptions): HTMLElement {
       "button",
       { type: "button", class: "row-main", onclick: options.onSelect, "aria-pressed": String(options.selected) },
       line(task),
-      h("span", { class: "row-meta mono" }, `${task.list}:${task.line}`),
     ),
     h(
       "span",
@@ -96,9 +113,7 @@ export function row(task: Task, options: RowOptions): HTMLElement {
 
 /** The details of a task: its line as it is in the file, its fields, and the actions. */
 export function details(task: Task, today: string, actions: Node | null = null): HTMLElement {
-  const fields: [string, Node | string][] = [
-    ["List", `${task.list}.txt · line ${task.line}`],
-  ];
+  const fields: [string, Node | string][] = [];
   if (task.projects.length > 0) {
     fields.push(["Project", h("span", {}, task.projects.map((name) => h("a", { class: "chip project", href: `#/projects/${encodeURIComponent(name)}` }, `+${name}`)))]);
   }
@@ -133,7 +148,7 @@ export function details(task: Task, today: string, actions: Node | null = null):
     { class: "details" },
     h("h2", { class: "details-title" }, line(task)),
     actions,
-    h("p", { class: "label" }, `Line in ${task.list}.txt`),
+    h("p", { class: "label" }, `${task.list}.txt, line ${task.line}`),
     h("code", { class: "raw" }, task.text),
     h(
       "dl",

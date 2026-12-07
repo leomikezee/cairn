@@ -1,6 +1,10 @@
 // The changes that a person makes to a task: done, reopen, edit the line,
 // move to another list, and delete. Each one calls the API, shows what
 // happened, and draws the view again with the files as they are now.
+//
+// The messages are written here, not taken from the server: the server
+// answers with the short lines of the terminal, and the app knows which
+// action the person took.
 
 import {
   completeTask,
@@ -8,36 +12,74 @@ import {
   editTask,
   moveTask,
   reopenTask,
+  type Changed,
   type ListName,
   type Task,
 } from "./api";
-import { h, icon, replace } from "./dom";
+import { shortDate } from "./dates";
+import { busy, errorText, h, icon, replace } from "./dom";
+import { syntaxHint } from "./tasks";
 import type { Context } from "./views/common";
 
-const LISTS: readonly { name: ListName; label: string }[] = [
-  { name: "inbox", label: "Inbox" },
-  { name: "todo", label: "Todo" },
-  { name: "done", label: "Archive (done)" },
-];
+/** The names of the lists, as the views call them. */
+export const LIST_LABELS: Record<ListName, string> = {
+  inbox: "Inbox",
+  todo: "Todo",
+  done: "Archive",
+};
+
+/** An action that a message offers, such as Undo. */
+export interface MessageAction {
+  label: string;
+  run: () => void;
+}
 
 /**
- * Runs a change, shows its message or its error, and draws the view again.
+ * Runs a change, shows a message or the error, and draws the view again.
  * A refused change, such as one on a line that another program changed,
  * also draws again, so the person sees the files as they are.
  */
-export async function run(ctx: Context, change: () => Promise<{ message: string }>): Promise<void> {
+export async function run(
+  ctx: Context,
+  change: () => Promise<Changed>,
+  message: (result: Changed) => string,
+  undo?: (result: Changed) => MessageAction | null,
+): Promise<void> {
   try {
     const result = await change();
-    ctx.notify(result.message);
+    ctx.notify(message(result), false, undo?.(result) ?? null);
   } catch (error) {
-    ctx.notify(error instanceof Error ? error.message : String(error), true);
+    ctx.notify(errorText(error), true);
   }
   ctx.refresh();
 }
 
-/** Marks a task done, or reopens a completed task. */
-export function toggle(ctx: Context, task: Task): void {
-  void run(ctx, () => (task.completed ? reopenTask(task.ref) : completeTask(task.ref)));
+/** Marks a task done, with Undo in the message, or reopens a completed task. */
+export function toggle(ctx: Context, task: Task, control?: HTMLElement): void {
+  const work = (): Promise<void> =>
+    task.completed
+      ? run(ctx, () => reopenTask(task.ref), (result) => `Reopened in ${LIST_LABELS[result.task?.list ?? "todo"]}`)
+      : run(
+          ctx,
+          () => completeTask(task.ref),
+          (result) =>
+            result.next === null
+              ? "Marked done"
+              : `Marked done. The next one is added${result.next.due === null ? "" : `, due ${shortDate(result.next.due)}`}.`,
+          (result) =>
+            result.task === null
+              ? null
+              : {
+                  label: "Undo",
+                  run: () => {
+                    const done = result.task;
+                    if (done !== null) {
+                      void run(ctx, () => reopenTask(done.ref), () => "Reopened");
+                    }
+                  },
+                },
+        );
+  void (control === undefined ? work() : busy(control, work));
 }
 
 /** The form that edits the whole line of a task. */
@@ -46,11 +88,14 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
     type: "text",
     class: "field",
     value: task.text,
-    "aria-label": "The line of the task",
+    "aria-label": "Task line",
     autocomplete: "off",
     spellcheck: "false",
   });
-  const form = h(
+  const back = (): void => {
+    replace(bar, buttons(ctx, task, bar));
+  };
+  const form: HTMLFormElement = h(
     "form",
     {
       class: "edit-line",
@@ -58,16 +103,25 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
         event.preventDefault();
         const text = input.value.trim();
         if (text === "" || text === task.text) {
-          replace(bar, buttons(ctx, task, bar));
+          back();
           return;
         }
-        void run(ctx, () => editTask(task.ref, text));
+        void busy(form, () => run(ctx, () => editTask(task.ref, text), () => "Saved"));
+      },
+      onkeydown: (event: Event) => {
+        if (event instanceof KeyboardEvent && event.key === "Escape") {
+          event.stopPropagation();
+          back();
+        }
       },
     },
     input,
-    h("div", { class: "button-row" },
+    syntaxHint(ctx.settings.today),
+    h(
+      "div",
+      { class: "button-row" },
+      h("button", { type: "button", class: "button text", onclick: back }, "Cancel"),
       h("button", { type: "submit", class: "button filled" }, "Save"),
-      h("button", { type: "button", class: "button", onclick: () => replace(bar, buttons(ctx, task, bar)) }, "Cancel"),
     ),
   );
   // The field takes the keys at once, with the cursor at the end.
@@ -78,25 +132,57 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
   return form;
 }
 
+/** Asks before a task line is deleted, in place of the buttons. */
+function deleteConfirm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
+  const remove: HTMLButtonElement = h(
+    "button",
+    {
+      type: "button",
+      class: "button danger",
+      onclick: () =>
+        void busy(remove, () =>
+          run(ctx, () => deleteTask(task.ref), () => `Deleted from ${task.list}.txt`),
+        ),
+    },
+    icon("trash", 16),
+    "Delete",
+  );
+  queueMicrotask(() => remove.focus());
+  return h(
+    "div",
+    { class: "confirm", role: "group", "aria-label": "Delete task" },
+    h("p", {}, `Delete this line from ${task.list}.txt? This can't be undone.`),
+    h(
+      "div",
+      { class: "button-row" },
+      h("button", { type: "button", class: "button text", onclick: () => replace(bar, buttons(ctx, task, bar)) }, "Cancel"),
+      remove,
+    ),
+  );
+}
+
 /** The buttons of the actions of a task. */
 function buttons(ctx: Context, task: Task, bar: HTMLElement): (HTMLElement | null)[] {
   const move = h(
     "select",
-    { class: "button", "aria-label": "Move to" },
+    { class: "button", "aria-label": "Move to list" },
     h("option", { value: "", selected: true, disabled: true }, "Move to…"),
-    LISTS.filter((list) => list.name !== task.list).map((list) => h("option", { value: list.name }, list.label)),
+    (Object.keys(LIST_LABELS) as ListName[])
+      .filter((name) => name !== task.list)
+      .map((name) => h("option", { value: name }, LIST_LABELS[name])),
   );
   move.addEventListener("change", () => {
     const list = move.value as ListName;
-    void run(ctx, () => moveTask(task.ref, list));
+    void busy(move, () => run(ctx, () => moveTask(task.ref, list), () => `Moved to ${LIST_LABELS[list]}`));
   });
+  const done: HTMLButtonElement = h(
+    "button",
+    { type: "button", class: "button filled", onclick: () => toggle(ctx, task, done) },
+    icon("check", 16),
+    task.completed ? "Reopen" : "Mark done",
+  );
   return [
-    h(
-      "button",
-      { type: "button", class: "button filled", onclick: () => toggle(ctx, task) },
-      icon("check", 16),
-      task.completed ? "Reopen" : "Mark done",
-    ),
+    done,
     task.completed
       ? null
       : h(
@@ -116,12 +202,9 @@ function buttons(ctx: Context, task: Task, bar: HTMLElement): (HTMLElement | nul
       {
         type: "button",
         class: "icon-button danger",
-        "aria-label": "Delete the task",
-        onclick: () => {
-          if (window.confirm(`Delete this line from ${task.list}.txt?\n\n${task.text}`)) {
-            void run(ctx, () => deleteTask(task.ref));
-          }
-        },
+        "aria-label": "Delete task",
+        title: "Delete task",
+        onclick: () => replace(bar, deleteConfirm(ctx, task, bar)),
       },
       icon("trash", 18),
     ),

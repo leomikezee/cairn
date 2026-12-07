@@ -213,7 +213,7 @@ async fn the_login_page_sets_the_cookie_for_the_right_token() {
     let location = header_of(&response, header::LOCATION);
     assert_eq!(location, "/login?failed");
     let page = text(send(app(Some(TOKEN)), get(&location)).await).await;
-    assert!(page.contains("That token is not right."), "{page}");
+    assert!(page.contains("That token does not match."), "{page}");
     let page = text(send(app(Some(TOKEN)), get(LOGIN_PATH)).await).await;
-    assert!(!page.contains("That token is not right."), "{page}");
+    assert!(!page.contains("That token does not match."), "{page}");
 }
