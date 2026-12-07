@@ -89,7 +89,10 @@ impl IntoResponse for ApiError {
                     }
                     // Another program changed a file after the browser read
                     // it. The browser reads it again.
-                    Error::Changed(_) | Error::LineChanged(_) => StatusCode::CONFLICT,
+                    // A timer runs, maybe started on another device.
+                    Error::Changed(_) | Error::LineChanged(_) | Error::TimerRuns(..) => {
+                        StatusCode::CONFLICT
+                    }
                     Error::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
                     _ => StatusCode::BAD_REQUEST,
                 };

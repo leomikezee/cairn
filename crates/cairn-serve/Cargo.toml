@@ -19,10 +19,14 @@ constant_time_eq = "0.4"
 # The server reads the date in the local time zone, so it needs the default
 # features of jiff. cairn-core itself does not.
 jiff = "1"
+# Watches the vault, so that each browser hears about a change of a file.
+notify = "9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+# Turns the channel of the changes into the stream of Server-Sent Events.
+tokio-stream = { version = "0.1", features = ["sync"] }
 
 [dev-dependencies]
 # The vault folders of the tests.

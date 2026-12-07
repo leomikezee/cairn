@@ -478,6 +478,13 @@ out="$(curl --silent --fail -H 'Content-Type: application/json' \
     -d '{"text":"Captured from the web app"}' "http://127.0.0.1:$port/api/tasks/add")"
 has "serve adds a task" "$out" '"message":"added to inbox"'
 has "the task from the web app is in inbox.txt" "$(cat "$vault/inbox.txt")" "Captured from the web app"
+out="$(curl --silent --fail -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$port/api/timer/start")"
+has "serve starts the timer of the vault" "$out" '"phase":"work"'
+out="$("$cairn" pomo status)"
+has "the timer of the web app shows in cairn pomo" "$out" "work 2"
+out="$(curl --silent --fail -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$port/api/timer/stop")"
+has "serve stops the timer" "$out" '"timer":null'
+absent "$vault/pomodoro.state"
 out="$(curl --silent --fail "http://127.0.0.1:$port/")"
 has "serve serves the page of the app" "$out" '<script type="module" src="/app.js">'
 kill "$server"

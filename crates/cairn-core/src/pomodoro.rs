@@ -379,6 +379,89 @@ pub fn clear_timer<S: Storage + ?Sized>(storage: &mut S) -> Result<()> {
     storage.remove(TIMER_FILE)
 }
 
+/// The phase that [`start`] starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start<'a> {
+    /// A work session, on a task or on nothing. Without `minutes`, the
+    /// session has the length of the settings.
+    Work {
+        task: Option<&'a str>,
+        minutes: Option<u32>,
+    },
+    /// A break. Without `long`, the work sessions of the day in the log
+    /// choose a short break or a long break. Without `minutes`, the break
+    /// has the length of the settings.
+    Break { long: bool, minutes: Option<u32> },
+}
+
+/// What [`start`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// The phase that was over, which went to the log before the new phase
+    /// started.
+    pub logged: Option<Session>,
+    /// The timer that runs now.
+    pub timer: Timer,
+}
+
+/// Starts a phase in the vault, as every front end does it.
+///
+/// A timer that still runs is an error. A phase that is over goes to the
+/// log first, so a break that starts after a work session counts that
+/// session. Every check runs before the first change, so a failed start
+/// leaves the log and the timer as they were. `now` is the time in seconds
+/// after 1970-01-01 00:00 UTC, and `local` is the same moment in the time
+/// zone of the user.
+pub fn start<S: Storage + ?Sized>(
+    storage: &mut S,
+    lengths: &Lengths,
+    start: Start<'_>,
+    now: i64,
+    local: LocalTime,
+) -> Result<Started> {
+    let logged = settle(load_timer(storage)?.as_ref(), now)?;
+    let timer = match start {
+        Start::Work { task, minutes } => Timer::start(
+            Phase::Work,
+            minutes.unwrap_or(lengths.work),
+            now,
+            local,
+            task,
+        )?,
+        Start::Break { long, minutes } => {
+            let mut sessions = read_log(storage)?;
+            sessions.extend(logged.clone());
+            let phase = next_break(lengths, &sessions, local.date(), long);
+            Timer::start(
+                phase,
+                minutes.unwrap_or(lengths.minutes(phase)),
+                now,
+                local,
+                None,
+            )?
+        }
+    };
+    if let Some(session) = &logged {
+        append_session(storage, session)?;
+    }
+    save_timer(storage, &timer)?;
+    Ok(Started { logged, timer })
+}
+
+/// Stops the timer of the vault. A phase that ran to its end goes to the
+/// log. Returns `None` if no timer is stored.
+pub fn stop_timer<S: Storage + ?Sized>(storage: &mut S, now: i64) -> Result<Option<Stopped>> {
+    let Some(timer) = load_timer(storage)? else {
+        return Ok(None);
+    };
+    let stopped = timer.stop(now);
+    if let Stopped::Finished(session) = &stopped {
+        append_session(storage, session)?;
+    }
+    clear_timer(storage)?;
+    Ok(Some(stopped))
+}
+
 /// Reads the sessions of the log, in file order. Skips a line in another
 /// form.
 pub fn read_log<S: Storage + ?Sized>(storage: &S) -> Result<Vec<Session>> {
@@ -643,6 +726,104 @@ mod tests {
         let broken = MemoryStorage::with_files(&[(TIMER_FILE, "phase=sleep\n")]);
         let error = load_timer(&broken).unwrap_err();
         assert!(error.to_string().contains(TIMER_FILE), "{error}");
+    }
+
+    #[test]
+    fn a_start_logs_the_phase_that_is_over_and_stores_the_new_timer() {
+        let mut storage = MemoryStorage::new();
+        let lengths = Lengths::default();
+        let work = Start::Work {
+            task: Some("Order the tiles"),
+            minutes: None,
+        };
+        let started = start(&mut storage, &lengths, work, START, local(10, 30)).unwrap();
+        assert_eq!(started.logged, None);
+        assert_eq!(started.timer, work_timer(Some("Order the tiles")));
+        assert_eq!(load_timer(&storage).unwrap(), Some(started.timer));
+
+        // A second start while the timer runs changes nothing.
+        let running = start(&mut storage, &lengths, work, START + 60, local(10, 31));
+        assert!(matches!(running, Err(Error::TimerRuns(Phase::Work, _))));
+        assert_eq!(storage.read(LOG_FILE).unwrap(), None);
+
+        // A break after the end logs the work, and counts it.
+        let after = START + 25 * MINUTE;
+        let started = start(
+            &mut storage,
+            &lengths,
+            Start::Break {
+                long: false,
+                minutes: None,
+            },
+            after,
+            local(10, 55),
+        )
+        .unwrap();
+        assert_eq!(
+            started.logged.map(|session| session.to_line()),
+            Some("2026-11-27 10:30 25m Order the tiles".to_string())
+        );
+        assert_eq!(started.timer.phase, Phase::ShortBreak);
+        assert_eq!(
+            storage.read(LOG_FILE).unwrap().unwrap(),
+            "2026-11-27 10:30 25m Order the tiles\n"
+        );
+    }
+
+    #[test]
+    fn a_start_that_fails_changes_nothing() {
+        let mut storage = MemoryStorage::new();
+        let lengths = Lengths::default();
+        let work = Start::Work {
+            task: None,
+            minutes: None,
+        };
+        start(&mut storage, &lengths, work, START, local(10, 30)).unwrap();
+        let stored = storage.read(TIMER_FILE).unwrap();
+        // The work is over, but a break of 0 minutes cannot start, so the
+        // work stays the stored timer and is not in the log yet.
+        let zero = Start::Break {
+            long: false,
+            minutes: Some(0),
+        };
+        assert!(
+            start(
+                &mut storage,
+                &lengths,
+                zero,
+                START + 25 * MINUTE,
+                local(10, 55)
+            )
+            .is_err()
+        );
+        assert_eq!(storage.read(TIMER_FILE).unwrap(), stored);
+        assert_eq!(storage.read(LOG_FILE).unwrap(), None);
+    }
+
+    #[test]
+    fn a_stop_logs_only_a_phase_that_ran_to_its_end() {
+        let mut storage = MemoryStorage::new();
+        assert_eq!(stop_timer(&mut storage, START).unwrap(), None);
+
+        save_timer(&mut storage, &work_timer(None)).unwrap();
+        let early = stop_timer(&mut storage, START + 60).unwrap();
+        assert_eq!(early, Some(Stopped::Early(Phase::Work, 60)));
+        assert_eq!(load_timer(&storage).unwrap(), None);
+        assert_eq!(storage.read(LOG_FILE).unwrap(), None);
+
+        save_timer(&mut storage, &work_timer(None)).unwrap();
+        let finished = stop_timer(&mut storage, START + 25 * MINUTE).unwrap();
+        assert!(matches!(finished, Some(Stopped::Finished(_))));
+        assert_eq!(load_timer(&storage).unwrap(), None);
+        assert_eq!(
+            storage.read(LOG_FILE).unwrap().unwrap(),
+            "2026-11-27 10:30 25m\n"
+        );
+    }
+
+    /// The work timer of the tests, started at [`START`].
+    fn work_timer(task: Option<&str>) -> Timer {
+        Timer::start(Phase::Work, 25, START, local(10, 30), task).unwrap()
     }
 
     #[test]

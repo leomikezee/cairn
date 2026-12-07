@@ -410,3 +410,45 @@ export function journalNote(date?: string): Promise<NoteSummary> {
 export function getTemplates(): Promise<string[]> {
   return getJson("/api/templates");
 }
+
+/** The timer of the vault, as the server shows it at the time of the answer. */
+export interface TimerView {
+  phase: Phase;
+  /** The length of the phase in seconds. */
+  seconds: number;
+  /** The seconds that remain at the time of the answer. 0 or less after the end. */
+  remaining: number;
+  /** The start as `YYYY-MM-DD HH:MM`. */
+  started: string;
+  task: string | null;
+}
+
+export interface TimerAnswer {
+  timer: TimerView | null;
+  /** The work sessions of today in the log. */
+  work_today: number;
+  lengths: Lengths;
+  /** The lines for the person about a change. */
+  messages: string[];
+}
+
+export function getTimer(): Promise<TimerAnswer> {
+  return getJson("/api/timer");
+}
+
+/** Starts a work session, on the task of a reference or on nothing. */
+export function startWork(ref?: string, minutes?: number): Promise<TimerAnswer> {
+  return postJson("/api/timer/start", { ref, minutes });
+}
+
+/** Starts a break. Without `long`, the work sessions of today choose its kind. */
+export function startBreak(long = false, minutes?: number): Promise<TimerAnswer> {
+  return postJson("/api/timer/break", { long, minutes });
+}
+
+export function stopTimer(): Promise<TimerAnswer> {
+  return postJson("/api/timer/stop", {});
+}
+
+/** The path of the stream of the live updates. */
+export const EVENTS_PATH = "/api/events";

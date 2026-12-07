@@ -14,6 +14,10 @@ export interface ShellOptions {
   today: string;
   /** Adds a task. Returns true if the task is in the list. */
   capture: (text: string, list: OpenList) => Promise<boolean>;
+  /** The chip of the timer for the top bar. */
+  timerChip: HTMLElement;
+  /** The bar of the timer above the tabs of a phone. */
+  timerStrip: HTMLElement;
 }
 
 /** How long a message stays, in milliseconds. */
@@ -79,6 +83,8 @@ export class Shell {
   private readonly captureSheet: HTMLDialogElement;
   private readonly toasts: HTMLElement;
   private readonly options: ShellOptions;
+  /** The mark that says whether the live updates reach this browser. */
+  private readonly live = h("span", { class: "live", title: "Live updates" });
 
   constructor(root: HTMLElement, status: Status, options: ShellOptions) {
     this.options = options;
@@ -129,6 +135,7 @@ export class Shell {
         h("span", { class: "brand-text" }, h("strong", {}, "Cairn"), h("span", { class: "muted mono" }, status.vault)),
       ),
       this.captureBar(),
+      h("div", { class: "topbar-end" }, options.timerChip, this.live),
     );
     const fab = h(
       "button",
@@ -141,6 +148,7 @@ export class Shell {
       top,
       rail,
       h("main", { class: "content" }, this.main, this.detail),
+      options.timerStrip,
       tabs,
       fab,
       this.more,
@@ -244,10 +252,28 @@ export class Shell {
     );
   }
 
+  /** True while the details pane shows something. */
+  hasDetail(): boolean {
+    return this.frame.classList.contains("has-detail");
+  }
+
   /** Shows content in the details pane, or empties it with `null`. */
   showDetail(content: Node | null): void {
     replace(this.detailBody, content);
     this.frame.classList.toggle("has-detail", content !== null);
+  }
+
+  /**
+   * Shows whether the live updates reach this browser. Without them, the
+   * views still work, but a change from another device shows only after a
+   * reload.
+   */
+  setLive(online: boolean): void {
+    this.live.className = `live${online ? " on" : " off"}`;
+    replace(this.live, online ? "live" : "offline");
+    this.live.title = online
+      ? "Changes from other devices show here at once."
+      : "No connection to cairn serve. Changes from other devices show after a reload.";
   }
 
   /** Shows a short message, or an error, for a few seconds. */

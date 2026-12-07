@@ -13,9 +13,14 @@ mod api;
 mod assets;
 mod auth;
 mod clock;
+mod events;
 mod model;
 mod theme;
+mod timer;
 mod write;
+
+use events::Signal;
+use tokio::sync::broadcast;
 
 #[cfg(test)]
 mod testing;
@@ -91,9 +96,14 @@ pub struct AppState {
     /// A fixed time for the tests. `None` reads the clock at each request,
     /// so the views follow the date while the server runs.
     pub fixed_now: Option<LocalTime>,
+    /// A fixed time in seconds after 1970-01-01 00:00 UTC for the tests of
+    /// the timer. `None` reads the clock.
+    pub fixed_seconds: Option<i64>,
     /// Held while a request changes the vault, so that two changes from
     /// two browsers do not read the same files and write over each other.
     pub writes: Mutex<()>,
+    /// The channel of the live updates. See [`events`].
+    pub events: broadcast::Sender<Signal>,
 }
 
 impl AppState {
@@ -106,13 +116,21 @@ impl AppState {
             theme,
             mode,
             fixed_now: None,
+            fixed_seconds: None,
             writes: Mutex::new(()),
+            events: broadcast::channel(events::CAPACITY).0,
         }
     }
 
     /// Returns the date and the time that a request uses.
     pub fn now(&self) -> Option<LocalTime> {
         self.fixed_now.or_else(clock::now)
+    }
+
+    /// Returns the time in seconds after 1970-01-01 00:00 UTC. The timer
+    /// measures with it.
+    pub fn seconds(&self) -> i64 {
+        self.fixed_seconds.unwrap_or_else(clock::seconds)
     }
 
     /// Returns the date that decides what the views hide.
@@ -140,8 +158,16 @@ pub fn run(options: Options, on_ready: impl FnOnce(SocketAddr)) -> Result<(), Er
             options.theme,
             options.mode,
         ));
+        // The watcher runs until this binding goes out of scope.
+        let _watcher = events::watch(&state.vault, state.events.clone());
+        let closing = state.events.clone();
         axum::serve(listener, router(state))
-            .with_graceful_shutdown(shutdown())
+            .with_graceful_shutdown(async move {
+                shutdown().await;
+                // End the streams of the live updates, which would keep
+                // their connections open for ever.
+                let _ = closing.send(Signal::Closing);
+            })
             .await?;
         Ok::<(), Error>(())
     })
@@ -154,6 +180,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(auth::routes())
         .merge(api::routes())
         .merge(write::routes())
+        .merge(timer::routes())
+        .merge(events::routes())
         .route(STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(state.clone(), auth::check))
         .with_state(state)

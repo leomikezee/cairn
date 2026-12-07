@@ -17,6 +17,8 @@ export interface Context {
   refresh(): void;
   /** Shows a short message, or an error. */
   notify(message: string, error?: boolean): void;
+  /** Starts a work session of the timer of the vault, on a task or on nothing. */
+  startTimer(ref?: string): void;
 }
 
 /**

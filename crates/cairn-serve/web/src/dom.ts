@@ -72,6 +72,7 @@ const ICONS = {
   repeat: "m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3",
   check: "M20 6 9 17l-5-5",
   plus: "M12 5v14M5 12h14",
+  timer: "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 9v4l2 2M10 2h4",
   trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3",
   cairn:

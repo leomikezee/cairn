@@ -78,6 +78,9 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `src/write.rs` | The write API: the changes of the tasks and the new notes |
 | `src/write/tests.rs` | The tests of the write API |
 | `src/testing.rs` | The test vault and the requests that the tests of the API share |
+| `src/timer.rs` | The timer API: the timer of the vault, the start of a phase, and the stop |
+| `src/timer/tests.rs` | The tests of the timer API and of the stream of events |
+| `src/events.rs` | The live updates: the watcher of the vault and the stream of Server-Sent Events |
 | `src/model.rs` | The JSON types of the API. `web/src/api.ts` has a twin of each one. |
 | `src/clock.rs` | The date of the server |
 | `src/theme.rs` | The theme and the mode of the web app, from the config file |
@@ -95,6 +98,7 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/theme.ts` | The theme and the mode of the browser |
 | `web/src/tasks.ts` | A task in a list, and the details of a task |
 | `web/src/actions.ts` | The changes of a task: done, reopen, edit, move, and delete |
+| `web/src/timer.ts` | The timer: the chip of the top bar, the bar of a phone, and the sheet with the clock |
 | `web/src/views/*.ts` | One file for each view: the lists, the agenda, the projects, the notes, and the review |
 | `web/tsconfig.json` | The settings of `tsc`, which checks the types |
 

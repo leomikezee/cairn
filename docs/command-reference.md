@@ -234,6 +234,8 @@ the views hide.
 | `GET /api/notes/note?path=PATH` | A note with its text, its links, its backlinks, its projects, and its tasks |
 | `GET /api/notes/search?q=WORDS` | The notes that contain every word |
 | `GET /api/templates` | The names of the templates in `notes/templates/` |
+| `GET /api/timer` | The timer of the vault with the seconds that remain, the work sessions of today, and the pomodoro lengths |
+| `GET /api/events` | A stream of Server-Sent Events: a `change` event after each change of a file of the vault |
 
 Each task in an answer has `ref`, its reference with the code of its line,
 such as `todo:3:k7q`, and `parts`, the parts of its line. An error is
@@ -253,12 +255,27 @@ the last column does, with the same rules.
 | `POST /api/tasks/archive` | `{}` | `cairn task archive` |
 | `POST /api/notes/new` | `{"title": "...", "folder": "projects", "template": "meeting"}`. The folder and the template are optional. | `cairn note add` |
 | `POST /api/notes/journal` | `{"date": "2026-11-27"}`. The date is today by default. | `cairn note journal` |
+| `POST /api/timer/start` | `{"ref": "todo:3:k7q", "minutes": 25}`. Both are optional. | `cairn pomo start` |
+| `POST /api/timer/break` | `{"long": false, "minutes": 5}`. Both are optional. | `cairn pomo break` |
+| `POST /api/timer/stop` | `{}` | `cairn pomo stop` |
 
 A change of a task answers `{"message": "...", "task": TASK, "next": TASK}`,
 with the task in its list after the change, and the next task of a
 repeating task. If the line of `ref` changed after the browser read it, the
 server changes nothing and answers 409. The server makes one change at a
 time.
+
+A request of the timer answers the timer as `GET /api/timer` does, with
+`messages`, the lines that `cairn pomo` prints. A start while a timer runs
+answers 409. The timer is `pomodoro.state` in the vault, so the web app,
+`cairn pomo`, and `cairn tui` show one timer.
+
+The web app follows `/api/events`. After a change from another program or
+another device, it reads its view again. While you read the details of
+something or type, it reads only the counts and the timer, so nothing moves
+under your hands. The mark beside the timer says `live` while the stream
+works and `offline` when the connection to `cairn serve` is lost.
+
 The server speaks HTTP, not HTTPS. To install the app on a phone, reach the
 server through a VPN or a reverse proxy that adds HTTPS, because a browser
 installs a PWA only from HTTPS or from `localhost`.
@@ -270,7 +287,7 @@ installs a PWA only from HTTPS or from `localhost`.
 | `cairn init [DIR]` | Creates the vault in the folder, writes the settings file of the vault, and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
-| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, j and k move the selection, and a opens the capture. It captures tasks, marks them done, reopens, edits, moves, and deletes them, archives, and creates notes and journal notes. |
+| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, j and k move the selection, and a opens the capture. It captures tasks, marks them done, reopens, edits, moves, and deletes them, archives, and creates notes and journal notes. It runs the pomodoro timer of the vault, and shows a change from another device at once. |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
 `notes/`, `notes/templates/`, and `journal/`. It keeps every file and

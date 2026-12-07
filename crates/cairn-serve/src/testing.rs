@@ -72,8 +72,25 @@ pub async fn send(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    send_at(vault, method, path, body, 0).await
+}
+
+/// The time of the tests in seconds after 1970-01-01 00:00 UTC, for the
+/// timer. Only the differences between times matter.
+pub const SECONDS: i64 = 1_795_775_400;
+
+/// Sends a request as [`send`] does, `later` seconds after the time of the
+/// tests. The date and the time of day stay 2026-11-27 at 10:30.
+pub async fn send_at(
+    vault: &Path,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    later: i64,
+) -> (StatusCode, Value) {
     let mut state = AppState::new(vault.to_path_buf(), None, Theme::default(), Mode::default());
     state.fixed_now = Date::new(2026, 11, 27).and_then(|date| LocalTime::new(date, 10, 30));
+    state.fixed_seconds = Some(SECONDS + later);
     let app = router(Arc::new(state));
     let builder = Request::builder().method(method).uri(path);
     let request = match body {

@@ -1538,6 +1538,157 @@ button.segment {
   margin-left: auto;
 }
 
+/* The timer and the live updates. */
+
+.topbar-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.timer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 340px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--field);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+:root[data-theme="material"] .timer-chip {
+  border: 1px solid var(--text-muted);
+}
+
+.timer-chip.running {
+  color: var(--text);
+}
+
+.timer-chip.running .icon,
+.timer-strip .ring-fill,
+.timer-clock .ring-fill {
+  color: var(--due-fg);
+  stroke: var(--due-fg);
+}
+
+.timer-chip.short-break .icon,
+.timer-chip.long-break .icon,
+.timer-strip.short-break .ring-fill,
+.timer-strip.long-break .ring-fill,
+.timer-clock.short-break .ring-fill,
+.timer-clock.long-break .ring-fill {
+  color: var(--project-fg);
+  stroke: var(--project-fg);
+}
+
+.timer-chip.over {
+  border-color: var(--overdue-fg);
+  color: var(--overdue-fg);
+}
+
+.ring-track {
+  stroke: var(--line);
+}
+
+.timer-task {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.live::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.live.on::before {
+  background: var(--project-fg);
+}
+
+.live.off {
+  color: var(--overdue-fg);
+}
+
+.live.off::before {
+  background: var(--overdue-fg);
+}
+
+.timer-strip {
+  display: none;
+}
+
+.timer-sheet {
+  width: min(420px, 100vw);
+  text-align: center;
+  border-radius: var(--radius-l);
+}
+
+:root[data-theme="material"] .timer-sheet {
+  border-radius: 28px;
+}
+
+.timer-sheet-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.timer-clock {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.timer-clock-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.timer-clock-text strong {
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.timer-clock.idle strong {
+  display: block;
+  padding: 32px 0;
+  font-size: 22px;
+  color: var(--text-muted);
+}
+
+.timer-sheet-task {
+  margin: 0;
+  font-size: 16px;
+}
+
+.button-row.centered {
+  justify-content: center;
+}
+
 /* A medium window: the details open as a sheet at the side. */
 
 @media (max-width: 1100px) {
@@ -1580,6 +1731,49 @@ button.segment {
 
   .fab {
     display: grid;
+  }
+
+  .topbar-end .timer-chip {
+    display: none;
+  }
+
+  .frame {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "top"
+      "content"
+      "strip"
+      "tabs";
+  }
+
+  .timer-strip:not([hidden]) {
+    grid-area: strip;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 12px 8px;
+    padding: 8px 14px;
+    border: 0;
+    border-radius: var(--radius-l);
+    background: var(--text);
+    color: var(--bg);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .timer-strip .ring-track {
+    stroke: rgba(127, 127, 127, 0.4);
+  }
+
+  .timer-strip-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .timer-strip .timer-task {
+    color: inherit;
+    opacity: 0.75;
   }
 
   .toasts {

@@ -79,7 +79,7 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
 }
 
 /** The buttons of the actions of a task. */
-function buttons(ctx: Context, task: Task, bar: HTMLElement): HTMLElement[] {
+function buttons(ctx: Context, task: Task, bar: HTMLElement): (HTMLElement | null)[] {
   const move = h(
     "select",
     { class: "button", "aria-label": "Move to" },
@@ -97,6 +97,14 @@ function buttons(ctx: Context, task: Task, bar: HTMLElement): HTMLElement[] {
       icon("check", 16),
       task.completed ? "Reopen" : "Mark done",
     ),
+    task.completed
+      ? null
+      : h(
+          "button",
+          { type: "button", class: "button", onclick: () => ctx.startTimer(task.ref) },
+          icon("timer", 16),
+          "Start timer",
+        ),
     h(
       "button",
       { type: "button", class: "button", onclick: () => replace(bar, editForm(ctx, task, bar)) },

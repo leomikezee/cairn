@@ -1,8 +1,10 @@
 // The entry point of the web UI. It reads the status and the settings,
-// builds the frame, and draws the view of the address after `#`, such as
-// `#/next` or `#/agenda/month?date=2026-11-01`.
+// builds the frame and the timer, draws the view of the address after `#`,
+// such as `#/next` or `#/agenda/month?date=2026-11-01`, and listens for the
+// live updates of the server.
 
 import {
+  EVENTS_PATH,
   addTask,
   getList,
   getNext,
@@ -15,6 +17,7 @@ import {
 import { failure, h, replace } from "./dom";
 import { DEFAULT_VIEW, Shell, VIEWS, parseRoute } from "./shell";
 import * as look from "./theme";
+import { Timer } from "./timer";
 import { agendaView } from "./views/agenda";
 import type { Context } from "./views/common";
 import { listView } from "./views/lists";
@@ -34,10 +37,25 @@ const ROUTES: Record<string, (ctx: Context) => Promise<void>> = {
   review: reviewView,
 };
 
+/**
+ * How long the app waits after a change of the vault before it reads the
+ * view again. One save writes a few files, and a sync tool can write many,
+ * so the app reads once after they settle.
+ */
+const CHANGE_DELAY_MS = 300;
+
+/** The parts of the running app. */
+interface App {
+  shell: Shell;
+  settings: Settings;
+  timer: Timer;
+}
+
 /** The number of the latest drawing. An older drawing that ends late draws nothing. */
 let drawing = 0;
 
-async function draw(shell: Shell, settings: Settings): Promise<void> {
+async function draw(app: App): Promise<void> {
+  const { shell, settings, timer } = app;
   drawing += 1;
   const mine = drawing;
   const route = parseRoute(window.location.hash);
@@ -51,8 +69,9 @@ async function draw(shell: Shell, settings: Settings): Promise<void> {
     settings,
     route,
     current: () => mine === drawing,
-    refresh: () => void draw(shell, settings),
+    refresh: () => void draw(app),
     notify: (message, error) => shell.notify(message, error),
+    startTimer: (ref) => void timer.startWork(ref),
   };
   try {
     const render = ROUTES[view];
@@ -65,6 +84,7 @@ async function draw(shell: Shell, settings: Settings): Promise<void> {
     }
   }
   void counts(shell);
+  void timer.refresh();
 }
 
 /** Shows the counts of the views, the projects, and the contexts in the rail. */
@@ -99,6 +119,35 @@ function typing(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * Follows the live updates. After a change of the vault, the timer and the
+ * counts are read again. The view is drawn again too, unless the person
+ * reads the details of something or types: then a message says that the
+ * vault changed, so that nothing moves under the hands of the person.
+ */
+function listen(app: App): void {
+  if (!("EventSource" in window)) {
+    return;
+  }
+  let pending: number | undefined;
+  const source = new EventSource(EVENTS_PATH);
+  source.addEventListener("open", () => app.shell.setLive(true));
+  source.addEventListener("error", () => app.shell.setLive(false));
+  source.addEventListener("change", () => {
+    window.clearTimeout(pending);
+    pending = window.setTimeout(() => {
+      void app.timer.refresh();
+      const busy =
+        typing(document.activeElement) || app.shell.hasDetail() || document.querySelector("dialog[open]") !== null;
+      if (busy) {
+        void counts(app.shell);
+      } else {
+        void draw(app);
+      }
+    }, CHANGE_DELAY_MS);
+  });
+}
+
 /** Moves the selection of the rows of the view by one, as j and k do in the terminal. */
 function moveSelection(shell: Shell, step: number): void {
   const rows = [...shell.main.querySelectorAll<HTMLElement>(".row-main")];
@@ -112,7 +161,7 @@ function moveSelection(shell: Shell, step: number): void {
   target?.scrollIntoView({ block: "nearest" });
 }
 
-/** The keys of the terminal that the web app knows: 1 to 6 for the views, j and k, and Esc. */
+/** The keys of the terminal that the web app knows: 1 to 6, j and k, a, and Esc. */
 function keys(shell: Shell): void {
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) {
@@ -145,26 +194,35 @@ async function start(): Promise<void> {
   try {
     const [status, settings] = await Promise.all([getStatus(), getSettings()]);
     look.start(status.theme, status.mode);
-    // The frame calls this function for a capture, after it exists.
-    let shell: Shell | null = null;
+    // The timer and the capture call the app, which exists after the frame.
+    let app: App | null = null;
+    const notify = (message: string, error?: boolean): void => app?.shell.notify(message, error);
+    const timer = new Timer(notify);
     const capture = async (text: string, list: OpenList): Promise<boolean> => {
       try {
         const changed = await addTask(text, list);
-        shell?.notify(changed.message);
-        if (shell !== null) {
-          void draw(shell, settings);
+        notify(changed.message);
+        if (app !== null) {
+          void draw(app);
         }
         return true;
       } catch (error) {
-        shell?.notify(error instanceof Error ? error.message : String(error), true);
+        notify(error instanceof Error ? error.message : String(error), true);
         return false;
       }
     };
-    const frame = new Shell(root, status, { today: settings.today, capture });
-    shell = frame;
-    keys(frame);
-    window.addEventListener("hashchange", () => void draw(frame, settings));
-    await draw(frame, settings);
+    const shell = new Shell(root, status, {
+      today: settings.today,
+      capture,
+      timerChip: timer.chip,
+      timerStrip: timer.strip,
+    });
+    const running: App = { shell, settings, timer };
+    app = running;
+    keys(shell);
+    listen(running);
+    window.addEventListener("hashchange", () => void draw(running));
+    await draw(running);
   } catch (error) {
     replace(root, h("div", { class: "page" }, h("h1", {}, "Cairn"), failure(error)));
   }
