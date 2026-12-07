@@ -84,9 +84,6 @@ async function networkFirst(request: Request): Promise<Response> {
   }
 }
 
-// This file is a module, so that `self` above names the service worker.
-export {};
-
 /** A press on a notification of the timer opens the app. */
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -97,3 +94,6 @@ self.addEventListener("notificationclick", (event) => {
     }),
   );
 });
+
+// This file is a module, so that `self` above names the service worker.
+export {};

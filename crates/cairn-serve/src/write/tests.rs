@@ -3,7 +3,7 @@ use std::path::Path;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::testing::{FILES, file, get, post, vault};
+use crate::testing::{FILES, PAINT, file, get, post, vault};
 
 /// Returns the reference of the task with this text in a list.
 async fn ref_of(vault: &Path, list: &str, text: &str) -> String {
@@ -65,6 +65,48 @@ async fn a_capture_goes_to_the_end_of_the_inbox_with_the_date_of_today() {
         "{}",
         file(dir.path(), "todo.txt")
     );
+}
+
+#[tokio::test]
+async fn a_task_says_how_it_repeats() {
+    let dir = vault();
+    let (_, changed) = post(
+        dir.path(),
+        "/api/tasks/add",
+        json!({ "text": "Water the plants due:2026-12-01 rec:+1w" }),
+    )
+    .await;
+    assert_eq!(
+        changed["task"]["recurrence"],
+        json!({ "interval": "1w", "text": "every 1w, from the due date" })
+    );
+    let (_, changed) = post(
+        dir.path(),
+        "/api/tasks/add",
+        json!({ "text": "Clean the filter rec:3m" }),
+    )
+    .await;
+    assert_eq!(
+        changed["task"]["recurrence"],
+        json!({ "interval": "3m", "text": "every 3m, from completion" })
+    );
+}
+
+#[tokio::test]
+async fn a_list_that_does_not_exist_is_not_found() {
+    let dir = vault();
+    let (status, error) = post(
+        dir.path(),
+        "/api/tasks/add",
+        json!({ "text": "Buy tiles", "list": "kitchen" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        error["error"].as_str().unwrap().contains("+kitchen"),
+        "{error}"
+    );
+    assert_eq!(file(dir.path(), "inbox.txt"), original("inbox.txt"));
 }
 
 #[tokio::test]
@@ -368,35 +410,33 @@ async fn reorder_stays_in_one_list() {
     assert_eq!(file(dir.path(), "todo.txt"), original("todo.txt"));
 }
 
-const PAINT_NOTE: &str = "notes/202611271040-paint.md";
-
 #[tokio::test]
 async fn a_note_is_saved_only_over_the_text_that_the_browser_read() {
     let dir = vault();
-    let (_, note) = get(dir.path(), &format!("/api/notes/note?path={PAINT_NOTE}")).await;
+    let (_, note) = get(dir.path(), &format!("/api/notes/note?path={PAINT}")).await;
     let base = note["text"].as_str().unwrap().to_string();
-    assert_eq!(base, original(PAINT_NOTE));
+    assert_eq!(base, original(PAINT));
 
     let text = "# Paint plan\n\nTwo coats. Back to [[Tiles]].\n";
     let (status, saved) = post(
         dir.path(),
         "/api/notes/save",
-        json!({ "path": PAINT_NOTE, "base": base, "text": text }),
+        json!({ "path": PAINT, "base": base, "text": text }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["title"], "Paint plan");
-    assert_eq!(file(dir.path(), PAINT_NOTE), text);
+    assert_eq!(file(dir.path(), PAINT), text);
 
     // The old text is not the text of the file any more.
     let (status, _) = post(
         dir.path(),
         "/api/notes/save",
-        json!({ "path": PAINT_NOTE, "base": base, "text": "lost" }),
+        json!({ "path": PAINT, "base": base, "text": "lost" }),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(file(dir.path(), PAINT_NOTE), text);
+    assert_eq!(file(dir.path(), PAINT), text);
 }
 
 #[tokio::test]
@@ -426,20 +466,20 @@ async fn delete_removes_a_note_that_did_not_change() {
     let (status, _) = post(
         dir.path(),
         "/api/notes/delete",
-        json!({ "path": PAINT_NOTE, "base": "an older text" }),
+        json!({ "path": PAINT, "base": "an older text" }),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(dir.path().join(PAINT_NOTE).exists());
+    assert!(dir.path().join(PAINT).exists());
 
     let (status, changed) = post(
         dir.path(),
         "/api/notes/delete",
-        json!({ "path": PAINT_NOTE, "base": original(PAINT_NOTE) }),
+        json!({ "path": PAINT, "base": original(PAINT) }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{changed}");
-    assert!(!dir.path().join(PAINT_NOTE).exists());
+    assert!(!dir.path().join(PAINT).exists());
 }
 
 #[tokio::test]
@@ -504,6 +544,12 @@ async fn a_template_is_created_read_saved_and_deleted() {
 
     let (_, read) = get(dir.path(), "/api/templates/template?name=work/standup").await;
     assert_eq!(read["text"], base);
+    // The list has the file of each template beside its name.
+    let (_, files) = get(dir.path(), "/api/templates/files").await;
+    assert_eq!(
+        files,
+        json!([{ "name": "work/standup", "path": "notes/templates/work/standup.md" }])
+    );
 
     let text = "# {{title}}\n\n## Yesterday\n\n## Today\n";
     let (status, saved) = post(

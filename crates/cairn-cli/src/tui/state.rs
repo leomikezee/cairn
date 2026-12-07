@@ -13,12 +13,13 @@
 
 use cairn_core::browse::{self, Item};
 use cairn_core::calendar::Period;
-use cairn_core::pomodoro::{self, Session, read_log};
+use cairn_core::pomodoro::{Session, read_log};
 use cairn_core::query::has_every_word;
 use cairn_core::storage::SEPARATOR;
 use cairn_core::task::{CONTEXT_PREFIX, PROJECT_PREFIX};
 use cairn_core::{
-    Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Section, Show, Storage, Task, Vault,
+    Date, Entry, Filter, ListKind, Note, NoteIndex, Rules, Section, Show, Storage, Task, TaskRef,
+    Vault,
 };
 use ratatui::text::Line;
 use tui_input::Input;
@@ -33,7 +34,7 @@ mod rows;
 
 pub use self::rows::{Row, RowKind};
 use self::rows::{
-    clamp_row, heading, indented, note_text, prefixed, relative_day, task_rows, title,
+    clamp_row, heading, indented, labeled, note_text, prefixed, relative_day, task_rows, title,
 };
 use super::theme::Theme;
 
@@ -94,8 +95,13 @@ impl Prompt {
 pub enum Mode {
     /// The keys move the selection and start the actions.
     Normal,
-    /// The keys go to the input line.
-    Input { prompt: Prompt, input: Input },
+    /// The keys go to the input line. `template` is the template chosen in
+    /// [`Mode::PickTemplate`], for [`Prompt::NewNoteFromTemplate`].
+    Input {
+        prompt: Prompt,
+        input: Input,
+        template: Option<String>,
+    },
     /// The interface waits for a yes or a no before it deletes a task.
     ConfirmDelete(ListKind, usize),
     /// The interface waits for the list that a task moves to.
@@ -179,6 +185,30 @@ pub enum Bar {
     List,
     /// The scrollbar of the preview of a note.
     Preview,
+}
+
+/// The thing that the mouse drags while a button is down on it. The mouse
+/// drags one thing at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drag {
+    /// A line between two panes.
+    Divider(Divider),
+    /// A scrollbar.
+    Bar(Bar),
+    /// A task, to another place of its list: the row where the drag
+    /// started, and the row under the mouse.
+    Row { from: usize, over: usize },
+}
+
+/// What the last drawing of the screen measured. The state needs it to
+/// stop a scroll at the last row, and the numbers depend on the size of the
+/// terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewport {
+    /// The number of rows that the preview of a note can scroll down.
+    pub preview_limit: usize,
+    /// The number of rows that the help screen can scroll down.
+    pub help_limit: usize,
 }
 
 /// The places of the lines between the panes, in thousandths of the width
@@ -308,10 +338,14 @@ pub struct App {
     /// The selected row of each tab, so a tab keeps its place.
     selected: [usize; Tab::ALL.len()],
     rows: Vec<Row>,
+    /// The rows of the details pane, for the selected row of the list or
+    /// for the selected day of a grid. [`App::refresh`] and
+    /// [`App::select_list`] build them, as they change with the list.
+    detail_rows: Vec<Row>,
+    /// The rows of the first column of the Notes tab: the folder above the
+    /// shown folder. [`App::refresh`] builds them.
+    parent_rows: Vec<Row>,
     mode: Mode,
-    /// The template chosen in [`Mode::PickTemplate`], waiting for a note
-    /// title in [`Prompt::NewNoteFromTemplate`].
-    pending_template: Option<String>,
     /// The words that the rows must match. An empty value shows every row.
     filter: String,
     /// The folder that the Notes tab shows, as a path from the vault folder.
@@ -351,14 +385,8 @@ pub struct App {
     list_scroll: Option<usize>,
     /// The places of the lines between the panes.
     splits: Splits,
-    /// The line that the mouse drags, while a button is down on it.
-    drag: Option<Divider>,
-    /// The scrollbar that the mouse drags, while a button is down on it.
-    bar_drag: Option<Bar>,
-    /// The task that the mouse drags to another place of its list, while a
-    /// button is down on it: the row where the drag started, and the row
-    /// under the mouse.
-    row_drag: Option<(usize, usize)>,
+    /// The thing that the mouse drags, while a button is down on it.
+    drag: Option<Drag>,
     /// A message for the status line, about the last action.
     pub message: String,
     /// The text of the last error. The message is an error while it is
@@ -392,8 +420,9 @@ impl App {
             tab: Tab::Next,
             selected: [0; Tab::ALL.len()],
             rows: Vec::new(),
+            detail_rows: Vec::new(),
+            parent_rows: Vec::new(),
             mode: Mode::Normal,
-            pending_template: None,
             filter: String::new(),
             folder: browse::HOME.to_string(),
             view: AgendaView::Schedule,
@@ -412,8 +441,6 @@ impl App {
             list_scroll: None,
             splits: Splits::default(),
             drag: None,
-            bar_drag: None,
-            row_drag: None,
             message: String::new(),
             error: String::new(),
             help: false,
@@ -453,12 +480,15 @@ impl App {
             .min(self.help_limit);
     }
 
-    /// Sets the number of rows that the help screen can scroll down. The
-    /// screen sets it for each drawing, because it depends on the size of
-    /// the terminal.
-    pub fn set_help_limit(&mut self, limit: usize) {
-        self.help_limit = limit;
-        self.help_scroll = self.help_scroll.min(limit);
+    /// Takes what the drawing of the screen measured: how far the preview
+    /// of a note and the help screen can scroll down. The event loop sets
+    /// it after each drawing, because it depends on the size of the
+    /// terminal. A scroll that is past its limit goes back to the limit.
+    pub fn set_viewport(&mut self, viewport: Viewport) {
+        self.preview_limit = viewport.preview_limit;
+        self.preview_scroll = self.preview_scroll.min(viewport.preview_limit);
+        self.help_limit = viewport.help_limit;
+        self.help_scroll = self.help_scroll.min(viewport.help_limit);
     }
 
     /// Shows an error in the status line. An error looks different from
@@ -477,7 +507,10 @@ impl App {
     /// Returns the label for an open input prompt.
     pub fn prompt_label(&self, prompt: Prompt) -> String {
         if prompt == Prompt::NewNoteFromTemplate
-            && let Some(template) = &self.pending_template
+            && let Mode::Input {
+                template: Some(template),
+                ..
+            } = &self.mode
         {
             return format!("new note ({template})");
         }
@@ -559,6 +592,9 @@ impl App {
         }
         if changed {
             self.refresh_after_reload(kept, RELOADED_AFTER_CHANGE);
+        } else if lists {
+            // The details of a day show the pomodoro sessions.
+            self.detail_rows = self.build_detail_rows();
         }
         Ok(())
     }
@@ -639,7 +675,9 @@ impl App {
     /// again, and the status line says so. Otherwise it says `message`.
     fn refresh_after_reload(&mut self, kept: KeptSelection, message: &str) {
         // A drag holds positions of rows too. They are not right any more.
-        self.row_drag = None;
+        if matches!(self.drag, Some(Drag::Row { .. })) {
+            self.drag = None;
+        }
         self.refresh();
         let mut lost = false;
         if let Some(kept) = &kept.list {
@@ -653,8 +691,7 @@ impl App {
             }
         }
         if let Some(kept) = &kept.detail {
-            let rows = self.detail_rows();
-            match self.find_kept(&rows, kept) {
+            match self.find_kept(&self.detail_rows, kept) {
                 Some(position) => self.detail_selected = position,
                 None => lost |= kept.is_target(),
             }
@@ -704,17 +741,11 @@ impl App {
             return None;
         }
         match self.focus {
-            Focus::Parent => self.parent_rows().into_iter().nth(self.parent_cursor()),
+            Focus::Parent => self.parent_rows.get(self.parent_cursor()).cloned(),
             Focus::List => self.list_row().cloned(),
             // The preview has no rows.
             Focus::Preview => None,
-            // Build the rows of the details once. `detail_selected` would
-            // build them a second time.
-            Focus::Detail => {
-                let rows = self.detail_rows();
-                let index = clamp_row(self.detail_selected, rows.len());
-                rows.into_iter().nth(index)
-            }
+            Focus::Detail => self.detail_rows.get(self.detail_selected()).cloned(),
         }
     }
 
@@ -757,19 +788,22 @@ impl App {
         if self.focus == Focus::Preview && self.preview_note().is_none() {
             self.focus = Focus::List;
         }
-        if self.focus == Focus::Parent && self.parent_rows().is_empty() {
+        if self.focus == Focus::Parent && self.parent_rows.is_empty() {
             self.focus = Focus::List;
         }
         if self.focus != Focus::Detail {
             return;
         }
-        let rows = self.detail_rows();
-        let selectable = |index: &usize| rows.get(*index).is_some_and(|row| !row.kind.is_text());
-        let from = clamp_row(self.detail_selected, rows.len());
-        let found = (0..=from)
-            .rev()
-            .find(selectable)
-            .or_else(|| (from..rows.len()).find(selectable));
+        let found = {
+            let rows = &self.detail_rows;
+            let selectable =
+                |index: &usize| rows.get(*index).is_some_and(|row| !row.kind.is_text());
+            let from = clamp_row(self.detail_selected, rows.len());
+            (0..=from)
+                .rev()
+                .find(selectable)
+                .or_else(|| (from..rows.len()).find(selectable))
+        };
         match found {
             Some(index) => self.detail_selected = index,
             None => {
@@ -794,7 +828,7 @@ impl App {
         if self.can_focus_detail() {
             panes.push(Focus::Detail);
         }
-        if !self.parent_rows().is_empty() {
+        if !self.parent_rows.is_empty() {
             panes.push(Focus::Parent);
         }
         panes
@@ -842,13 +876,6 @@ impl App {
     /// tab; the list; and the preview of a note above the details. To the
     /// right of the list, the preview comes before the details.
     pub fn side_pane(&self, step: isize) -> Option<Focus> {
-        self.side_pane_in(&self.panes(), step)
-    }
-
-    /// Returns the pane at the left or at the right among `panes`, the
-    /// result of [`App::panes`]. A caller that needs both sides builds the
-    /// panes once, because each build builds the rows of the details.
-    pub fn side_pane_in(&self, panes: &[Focus], step: isize) -> Option<Focus> {
         let column = |pane: Focus| -> usize {
             match pane {
                 Focus::Parent => 0,
@@ -857,7 +884,9 @@ impl App {
             }
         };
         let target = column(self.focus).checked_add_signed(step)?;
-        panes.iter().copied().find(|pane| column(*pane) == target)
+        self.panes()
+            .into_iter()
+            .find(|pane| column(*pane) == target)
     }
 
     /// Gives the focus to the pane at the left or at the right, see
@@ -872,7 +901,7 @@ impl App {
     /// Returns the position of the selected row of the first column of the
     /// Notes tab.
     pub fn parent_cursor(&self) -> usize {
-        clamp_row(self.parent_cursor, self.parent_rows().len())
+        clamp_row(self.parent_cursor, self.parent_rows.len())
     }
 
     /// Opens the selected row of the first column of the Notes tab: a
@@ -883,13 +912,7 @@ impl App {
             return;
         };
         match row.kind {
-            RowKind::Folder(path) => {
-                self.focus = Focus::List;
-                self.folder = path;
-                self.selected[self.tab.index()] = 0;
-                self.message.clear();
-                self.refresh();
-            }
+            RowKind::Folder(path) => self.open_folder(path),
             RowKind::Note(_) => {
                 // The first column shows the folder above, so that folder
                 // exists.
@@ -910,20 +933,9 @@ impl App {
     /// Scrolls the preview of a note to a line. The preview stops at its
     /// last line. A drag of its scrollbar uses it.
     pub fn scroll_preview_to(&mut self, line: usize) {
-        let lines = match &self.external_preview {
-            // The lines that another program printed.
-            Some(lines) => lines.len(),
-            // The header, one empty line, and the text.
-            None => {
-                let header = self.preview_header().map_or(0, |lines| lines.len());
-                let body = self.preview_body().map_or(0, |text| text.lines().count());
-                header + 1 + body
-            }
-        };
-        let last = lines.saturating_sub(1);
         // The screen knows how many rows do not fit in the pane, and the
         // preview does not scroll past them.
-        self.preview_scroll = line.min(last).min(self.preview_limit);
+        self.preview_scroll = line.min(self.preview_limit);
     }
 
     /// Scrolls the preview of a note by a number of lines, down or up. The
@@ -948,14 +960,6 @@ impl App {
     /// down, as the last drawing of the screen set it.
     pub fn preview_limit(&self) -> usize {
         self.preview_limit
-    }
-
-    /// Sets the number of rows that the preview of a note can scroll down.
-    /// The screen sets it for each drawing, because it depends on the size
-    /// of the pane.
-    pub fn set_preview_limit(&mut self, limit: usize) {
-        self.preview_limit = limit;
-        self.preview_scroll = self.preview_scroll.min(limit);
     }
 
     /// Returns the first row that the list shows after the mouse wheel
@@ -985,7 +989,7 @@ impl App {
 
     /// Returns the position of the selected row of the details pane.
     pub fn detail_selected(&self) -> usize {
-        clamp_row(self.detail_selected, self.detail_rows().len())
+        clamp_row(self.detail_selected, self.detail_rows.len())
     }
 
     /// Does the action of the Enter key:
@@ -1044,10 +1048,7 @@ impl App {
                 self.focus = Focus::List;
                 self.filter.clear();
                 self.set_tab(Tab::Projects);
-                let wanted = RowKind::Project(name);
-                if let Some(position) = self.rows.iter().position(|row| row.kind == wanted) {
-                    self.select_list(position);
-                }
+                self.select_kind(&RowKind::Project(name));
             }
             RowKind::Task(..) | RowKind::Heading | RowKind::Indented | RowKind::Title => {}
         }
@@ -1060,8 +1061,67 @@ impl App {
         self.filter.clear();
         self.folder = folder;
         self.set_tab(Tab::Notes);
+        self.select_kind(wanted);
+    }
+
+    /// Selects the row of the list that shows a thing, if the list has it.
+    pub(super) fn select_kind(&mut self, wanted: &RowKind) {
         if let Some(position) = self.rows.iter().position(|row| row.kind == *wanted) {
             self.select_list(position);
+        }
+    }
+
+    /// Handles a click on a row of a pane: the first click selects the row
+    /// and gives the pane the focus, and a click on the selected row of
+    /// the pane that has the focus opens it.
+    ///
+    /// - In the details pane, the pane takes the focus only if it has a
+    ///   row to select.
+    /// - In the list, a second click opens a folder, and the press can be
+    ///   the start of a drag that moves a task.
+    pub fn click(&mut self, pane: Focus, index: usize) {
+        match pane {
+            Focus::Detail => {
+                if self.focus == Focus::Detail && index == self.detail_selected() {
+                    self.enter();
+                } else {
+                    self.set_focus(Focus::Detail);
+                    if self.focus == Focus::Detail {
+                        self.select(index);
+                    }
+                }
+            }
+            Focus::Parent => {
+                if self.focus == Focus::Parent && index == self.parent_cursor() {
+                    self.enter();
+                } else {
+                    self.set_focus(Focus::Parent);
+                    self.select(index);
+                }
+            }
+            Focus::List => {
+                self.set_focus(Focus::List);
+                if index == self.selected() {
+                    self.open_selected();
+                } else {
+                    self.select(index);
+                }
+                self.start_row_drag(index);
+            }
+            // The preview has no rows. A click gives it the focus.
+            Focus::Preview => self.set_focus(Focus::Preview),
+        }
+    }
+
+    /// Handles a click on a day of a grid of days: the first click selects
+    /// the day, and a click on the selected day opens the view with more
+    /// detail. The grid has the focus after the click.
+    pub fn click_day(&mut self, clicked: Date) {
+        self.set_focus(Focus::List);
+        if self.grid_day() == Some(clicked) {
+            self.zoom_in();
+        } else {
+            self.select_day(clicked);
         }
     }
 
@@ -1074,12 +1134,12 @@ impl App {
         }
     }
 
-    /// Returns the text of the selected task for the pomodoro timer, as
-    /// [`pomodoro::task_text`] makes it for every front end.
-    pub fn current_task_text(&self) -> Option<String> {
+    /// Returns the selected task for the pomodoro timer. `cairn-core` makes
+    /// the text of the timer from it, the same text for every front end.
+    pub fn current_task_line(&self) -> Option<Task> {
         let (kind, index) = self.current_task()?;
-        let task = self.vault.list(kind).file().get(index)?;
-        Some(pomodoro::task_text(task))
+        let entry = self.vault.entry(TaskRef::new(kind, index))?;
+        Some(entry.task.clone())
     }
 
     /// Returns the text of a task without its markers, for the question
@@ -1116,11 +1176,11 @@ impl App {
     pub fn select(&mut self, index: usize) {
         self.selection_lost = false;
         match self.focus {
-            Focus::Parent => self.parent_cursor = clamp_row(index, self.parent_rows().len()),
+            Focus::Parent => self.parent_cursor = clamp_row(index, self.parent_rows.len()),
             Focus::List => self.select_list(index),
             Focus::Preview => self.scroll_preview_to(index),
             Focus::Detail => {
-                self.detail_selected = clamp_row(index, self.detail_rows().len());
+                self.detail_selected = clamp_row(index, self.detail_rows.len());
                 self.settle_detail();
             }
         }
@@ -1131,6 +1191,7 @@ impl App {
     fn select_list(&mut self, index: usize) {
         self.selection_lost = false;
         self.selected[self.tab.index()] = clamp_row(index, self.rows.len());
+        self.detail_rows = self.build_detail_rows();
         self.detail_selected = 0;
         self.preview_scroll = 0;
         // The list follows the selection again.
@@ -1158,7 +1219,7 @@ impl App {
             return;
         }
         // In the details pane, the selection steps over the titles.
-        let rows = self.detail_rows();
+        let rows = &self.detail_rows;
         let step = delta.signum();
         let mut left = delta.unsigned_abs();
         let mut index = self.detail_selected();
@@ -1218,13 +1279,21 @@ impl App {
     /// the text. The drawing uses the rows, which have styles.
     #[cfg(test)]
     pub fn detail(&self) -> Vec<String> {
-        self.detail_rows().into_iter().map(|row| row.text).collect()
+        self.detail_rows
+            .iter()
+            .map(|row| row.text.clone())
+            .collect()
     }
 
     /// Returns the rows of the details pane for the selected row of the
     /// list. A row is a title, or a task, a note, a folder, or a project
     /// that a person can select and work on.
-    pub fn detail_rows(&self) -> Vec<Row> {
+    pub fn detail_rows(&self) -> &[Row] {
+        &self.detail_rows
+    }
+
+    /// Builds the rows of the details pane, see [`App::detail_rows`].
+    fn build_detail_rows(&self) -> Vec<Row> {
         // A grid has no selected row. Its details pane shows the selected
         // day.
         if let Some(day) = self.grid_day() {
@@ -1257,6 +1326,7 @@ impl App {
             text: note_text(note),
             // Every note comes from the note index, so it has a position.
             kind: position.map_or(RowKind::Heading, RowKind::Note),
+            lead: 0,
         }
     }
 
@@ -1282,16 +1352,10 @@ impl App {
                 // A reload can remove the folder. Show the nearest folder
                 // above it that is still on disk or still has notes, or the
                 // home folder. An empty folder on disk stays.
-                while !self.folders.contains(&self.folder)
-                    && browse::items(self.notes.notes(), &self.folder).is_empty()
-                {
-                    match browse::parent(&self.folder) {
-                        Some(above) => self.folder = above.to_string(),
-                        None if self.folder != browse::HOME => {
-                            self.folder = browse::HOME.to_string();
-                        }
-                        None => break,
-                    }
+                let nearest =
+                    browse::nearest_existing(self.notes.notes(), &self.folders, &self.folder);
+                if nearest != self.folder {
+                    self.folder = nearest.to_string();
                 }
                 self.folder_rows(&self.folder)
             }
@@ -1308,6 +1372,8 @@ impl App {
         // pane stays near its place, so that an action on it does not move
         // the selection to the top.
         self.selected[self.tab.index()] = clamp_row(self.selected(), self.rows.len());
+        self.detail_rows = self.build_detail_rows();
+        self.parent_rows = self.build_parent_rows();
         self.settle_detail();
     }
 
@@ -1345,6 +1411,7 @@ impl App {
             rows.push(indented(Row {
                 text: format!("{PROJECT_PREFIX}{name}"),
                 kind: RowKind::Project((*name).to_string()),
+                lead: 0,
             }));
         }
         rows.extend(section_rows(&review.done));
@@ -1358,38 +1425,41 @@ impl App {
             .map(|summary| Row {
                 text: format!("{PROJECT_PREFIX}{summary}"),
                 kind: RowKind::Project(summary.name.to_string()),
+                lead: 0,
             })
             .collect()
     }
 
     fn task_detail(&self, kind: ListKind, index: usize, task: &Task) -> Vec<Row> {
-        let field = |label: &str, value: String| format!("{label:<9} {value}");
+        // A line of text with a label before it.
+        let field = |label: &str, value: String| labeled(label, &value, RowKind::Heading);
         let mut rows = vec![
             heading(task.body().trim().to_string()),
             heading(String::new()),
-            heading(field("list", task_ref(kind, index))),
+            field("list", task_ref(kind, index)),
         ];
         if let Some(priority) = task.priority() {
-            rows.push(heading(field("priority", priority.to_string())));
+            rows.push(field("priority", priority.to_string()));
         }
         // A project is a row that a person can select, to go to the
         // project.
         for name in task.projects() {
-            rows.push(Row {
-                text: field("project", format!("{PROJECT_PREFIX}{name}")),
-                kind: RowKind::Project(name.to_string()),
-            });
+            rows.push(labeled(
+                "project",
+                &format!("{PROJECT_PREFIX}{name}"),
+                RowKind::Project(name.to_string()),
+            ));
         }
         let contexts = prefixed(&task.contexts(), CONTEXT_PREFIX);
         if !contexts.is_empty() {
-            rows.push(heading(field("contexts", contexts)));
+            rows.push(field("contexts", contexts));
         }
         if let Some(due) = task.due() {
             let days = relative_day(self.today.days_until(due));
-            rows.push(heading(field("due", format!("{due} ({days})"))));
+            rows.push(field("due", format!("{due} ({days})")));
         }
         if let Some(created) = task.creation_date() {
-            rows.push(heading(field("created", created.to_string())));
+            rows.push(field("created", created.to_string()));
         }
         let tags: Vec<String> = task
             .tags()
@@ -1397,15 +1467,12 @@ impl App {
             .map(|(key, value)| format!("{key}:{value}"))
             .collect();
         if !tags.is_empty() {
-            rows.push(heading(field("tags", tags.join(" "))));
+            rows.push(field("tags", tags.join(" ")));
         }
         // The note of the task is a row too, to go to the note.
         if let Some(note) = task.note_id().and_then(|id| self.notes.resolve(id)) {
             let row = self.note_row(note);
-            rows.push(Row {
-                text: field("note", row.text),
-                kind: row.kind,
-            });
+            rows.push(labeled("note", &row.text, row.kind));
         }
         rows
     }
@@ -1418,12 +1485,10 @@ impl App {
             heading(String::new()),
         ];
         for entry in self.vault.open_in_project(name) {
+            let lead = format!("{}  ", task_ref(entry.list, entry.index));
             rows.push(Row {
-                text: format!(
-                    "{}  {}",
-                    task_ref(entry.list, entry.index),
-                    entry.task.body().trim()
-                ),
+                lead: lead.len(),
+                text: format!("{lead}{}", entry.task.body().trim()),
                 kind: RowKind::Task(entry.list, entry.index),
             });
         }
@@ -1440,7 +1505,7 @@ impl App {
 
     /// Returns true if the details pane has a row that a person can select.
     pub fn can_focus_detail(&self) -> bool {
-        self.detail_rows().iter().any(|row| !row.kind.is_text())
+        self.detail_rows.iter().any(|row| !row.kind.is_text())
     }
 }
 

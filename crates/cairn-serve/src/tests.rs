@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 
 use axum::Router;
 use axum::body::Body;
@@ -9,19 +8,20 @@ use axum::response::Response;
 use tower::ServiceExt;
 
 use super::*;
-use crate::assets::{INDEX_PATH, MANIFEST_PATH, SCRIPT_PATH, STYLE_PATH, WORKER_PATH};
+use crate::assets::{ICON_PATHS, INDEX_PATH, MANIFEST_PATH, SCRIPT_PATH, STYLE_PATH, WORKER_PATH};
 use crate::auth::{LOGIN_PATH, LOGOUT_PATH, TOKEN_COOKIE};
 
 /// The token of the tests that need one.
 const TOKEN: &str = "s3cret-token";
 
 fn app(token: Option<&str>) -> Router {
-    router(Arc::new(AppState::new(
-        PathBuf::from("/home/you/vault"),
-        token.map(str::to_string),
-        Theme::Material,
-        Mode::Dark,
-    )))
+    let options = Options {
+        token: token.map(str::to_string),
+        theme: Theme::Material,
+        mode: Mode::Dark,
+        ..crate::testing::options(Path::new("/home/you/vault"))
+    };
+    crate::testing::app(options, 0)
 }
 
 fn get(path: &str) -> Request<Body> {
@@ -86,7 +86,7 @@ async fn the_app_serves_its_page_its_script_and_its_styles() {
         (STYLE_PATH, "text/css; charset=utf-8"),
         (MANIFEST_PATH, "application/manifest+json"),
         (WORKER_PATH, "text/javascript; charset=utf-8"),
-        ("/icons/icon-512.png", "image/png"),
+        (ICON_PATHS[2], "image/png"),
     ] {
         let response = send(app(None), get(path)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -131,6 +131,7 @@ fn an_address_that_other_computers_reach_needs_a_token() {
         token: token.map(str::to_string),
         theme: Theme::default(),
         mode: Mode::default(),
+        clock: || None,
     };
     assert!(options("127.0.0.1:4127", None).check().is_ok());
     assert!(options("[::1]:4127", None).check().is_ok());
@@ -166,7 +167,7 @@ async fn with_a_token_a_request_without_it_is_refused() {
         STYLE_PATH,
         MANIFEST_PATH,
         WORKER_PATH,
-        "/icons/icon-256.png",
+        ICON_PATHS[1],
     ] {
         let response = send(app(Some(TOKEN)), get(path)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");

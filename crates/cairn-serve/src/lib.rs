@@ -12,20 +12,14 @@
 mod api;
 mod assets;
 mod auth;
-mod clock;
 mod events;
 mod model;
 mod theme;
 mod timer;
 mod write;
 
-use events::Signal;
-use tokio::sync::broadcast;
-
 #[cfg(test)]
 mod testing;
-
-pub use theme::{Mode, Theme};
 
 use std::io;
 use std::net::SocketAddr;
@@ -35,15 +29,18 @@ use std::sync::{Arc, Mutex};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router, middleware};
-use cairn_core::Date;
-use cairn_core::date::LocalTime;
+use cairn_core::Clock;
 use serde::Serialize;
+use tokio::sync::broadcast;
+
+use crate::events::Signal;
+pub use crate::theme::{Mode, Theme};
 
 /// The path of the API that reports the server and the vault.
-pub const STATUS_PATH: &str = "/api/status";
+const STATUS_PATH: &str = "/api/status";
 /// The start of the path of every API request. A request under it that
 /// fails the token check gets a status code, not the login page.
-pub const API_PREFIX: &str = "/api/";
+const API_PREFIX: &str = "/api/";
 
 /// What the server needs to run.
 #[derive(Debug, Clone)]
@@ -59,6 +56,11 @@ pub struct Options {
     pub theme: Theme,
     /// The mode of a browser that has not chosen one.
     pub mode: Mode,
+    /// Reads the clock in the local time zone. This crate does not read
+    /// the clock, as `cairn-core` does not, so the command that starts the
+    /// server passes its reader. `None` is a date that Cairn does not
+    /// support.
+    pub clock: fn() -> Option<Clock>,
 }
 
 impl Options {
@@ -86,56 +88,41 @@ pub enum Error {
     Io(#[from] io::Error),
 }
 
-/// The state that every request shares.
-#[derive(Debug)]
-pub struct AppState {
-    pub vault: PathBuf,
-    pub token: Option<String>,
-    pub theme: Theme,
-    pub mode: Mode,
-    /// A fixed time for the tests. `None` reads the clock at each request,
-    /// so the views follow the date while the server runs.
-    pub fixed_now: Option<LocalTime>,
-    /// A fixed time in seconds after 1970-01-01 00:00 UTC for the tests of
-    /// the timer. `None` reads the clock.
-    pub fixed_seconds: Option<i64>,
+/// The state that every request shares. The modules of this crate read its
+/// fields, and nothing outside the crate sees it.
+pub(crate) struct AppState {
+    vault: PathBuf,
+    token: Option<String>,
+    theme: Theme,
+    mode: Mode,
+    /// Reads the clock. Each request reads it one time, so the views follow
+    /// the date while the server runs. The tests pass a fixed time.
+    clock: Box<dyn Fn() -> Option<Clock> + Send + Sync>,
     /// Held while a request changes the vault, so that two changes from
     /// two browsers do not read the same files and write over each other.
-    pub writes: Mutex<()>,
+    writes: Mutex<()>,
     /// The channel of the live updates. See [`events`].
-    pub events: broadcast::Sender<Signal>,
+    events: broadcast::Sender<Signal>,
 }
 
 impl AppState {
-    /// Returns the state of a server for a vault, with a token, a theme,
-    /// and a mode.
-    pub fn new(vault: PathBuf, token: Option<String>, theme: Theme, mode: Mode) -> AppState {
+    /// Returns the state of a server with these options.
+    fn new(options: Options) -> AppState {
         AppState {
-            vault,
-            token,
-            theme,
-            mode,
-            fixed_now: None,
-            fixed_seconds: None,
+            vault: options.vault,
+            token: options.token,
+            theme: options.theme,
+            mode: options.mode,
+            clock: Box::new(options.clock),
             writes: Mutex::new(()),
             events: broadcast::channel(events::CAPACITY).0,
         }
     }
 
-    /// Returns the date and the time that a request uses.
-    pub fn now(&self) -> Option<LocalTime> {
-        self.fixed_now.or_else(clock::now)
-    }
-
-    /// Returns the time in seconds after 1970-01-01 00:00 UTC. The timer
-    /// measures with it.
-    pub fn seconds(&self) -> i64 {
-        self.fixed_seconds.unwrap_or_else(clock::seconds)
-    }
-
-    /// Returns the date that decides what the views hide.
-    pub fn today(&self) -> Option<Date> {
-        self.now().map(LocalTime::date)
+    /// Reads the clock for one request. Returns `None` if the clock has a
+    /// date that Cairn does not support.
+    fn clock(&self) -> Option<Clock> {
+        (self.clock)()
     }
 }
 
@@ -152,12 +139,7 @@ pub fn run(options: Options, on_ready: impl FnOnce(SocketAddr)) -> Result<(), Er
             .await
             .map_err(|error| Error::Listen(options.listen, error))?;
         on_ready(listener.local_addr()?);
-        let state = Arc::new(AppState::new(
-            options.vault,
-            options.token,
-            options.theme,
-            options.mode,
-        ));
+        let state = Arc::new(AppState::new(options));
         // The watcher runs until this binding goes out of scope.
         let _watcher = events::watch(&state.vault, state.events.clone());
         let closing = state.events.clone();
@@ -174,7 +156,7 @@ pub fn run(options: Options, on_ready: impl FnOnce(SocketAddr)) -> Result<(), Er
 }
 
 /// Returns the routes of the app, with the token check in front of them.
-pub fn router(state: Arc<AppState>) -> Router {
+pub(crate) fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .merge(assets::routes())
         .merge(auth::routes())

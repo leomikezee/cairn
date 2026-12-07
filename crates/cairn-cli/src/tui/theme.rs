@@ -8,7 +8,7 @@
 use cairn_core::pomodoro::Phase;
 use cairn_core::task::PROJECT_PREFIX;
 use cairn_core::task::word_kind;
-use cairn_core::{Date, PartKind, Task, TaskRef};
+use cairn_core::{Date, PartKind, Task};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
@@ -16,44 +16,93 @@ use serde::{Deserialize, Serialize};
 use super::calendar::DayItem;
 use super::state::{Row, RowKind};
 
-/// The colors of the interface, one for each purpose. The colors of a line
-/// of a task are all different, so that each one means one thing there.
-/// Without a preset, and in the presets with enough colors, no two
-/// purposes share a color at all. A [`Preset`] gives every color, and the
-/// `[tui.theme]` table of the config file can change each one, see
-/// [`ThemeSettings`].
-///
-/// The things that have no color of their own use bold, dim, underlined,
-/// or reversed text. Examples are today in a grid of days and the title of
-/// a group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Palette {
+/// Defines [`Palette`] and [`ThemeSettings`] from one list of the purposes,
+/// so that a color cannot be in one of them and not in the other. The name
+/// of a purpose is the name of its field and of its setting.
+macro_rules! palette {
+    ($($(#[$doc:meta])* $name:ident,)*) => {
+        /// The colors of the interface, one for each purpose. The colors of
+        /// a line of a task are all different, so that each one means one
+        /// thing there. Without a preset, and in the presets with enough
+        /// colors, no two purposes share a color at all. A [`Preset`] gives
+        /// every color, and the `[tui.theme]` table of the config file can
+        /// change each one, see [`ThemeSettings`].
+        ///
+        /// The things that have no color of their own use bold, dim,
+        /// underlined, or reversed text. Examples are today in a grid of
+        /// days and the title of a group.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct Palette {
+            $($(#[$doc])* pub $name: Color,)*
+        }
+
+        /// The `[tui.theme]` table of the config file: a preset, and a
+        /// color for each purpose that the person changes. A color that the
+        /// table sets wins over the color of the preset. Without a preset,
+        /// the colors are the 16 colors of the terminal. The name of a
+        /// field is the name of its setting, and the serde feature of
+        /// ratatui reads and writes each color.
+        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct ThemeSettings {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub preset: Option<Preset>,
+            $(
+                #[serde(skip_serializing_if = "Option::is_none")]
+                pub $name: Option<Color>,
+            )*
+        }
+
+        impl ThemeSettings {
+            /// Returns the colors of the preset, with the colors that the
+            /// table sets in their places.
+            pub fn palette(&self) -> Palette {
+                let base = self.preset.map_or(TERMINAL, Preset::palette);
+                Palette {
+                    $($name: self.$name.unwrap_or(base.$name),)*
+                }
+            }
+        }
+
+        impl Palette {
+            /// Returns each color with the name of its setting, in the
+            /// order of the config file. The tests use it to compare the
+            /// colors.
+            #[cfg(test)]
+            pub fn colors(&self) -> Vec<(&'static str, Color)> {
+                vec![$((stringify!($name), self.$name),)*]
+            }
+        }
+    };
+}
+
+palette! {
     /// A `+project` word.
-    pub project: Color,
+    project,
     /// An `@context` word.
-    pub context: Color,
+    context,
     /// A note and a folder.
-    pub note: Color,
+    note,
     /// The priority `A`.
-    pub priority_a: Color,
+    priority_a,
     /// The priority `B`.
-    pub priority_b: Color,
+    priority_b,
     /// The priority `C`.
-    pub priority_c: Color,
+    priority_c,
     /// A due date before today.
-    pub overdue: Color,
+    overdue,
     /// A due date of today.
-    pub due_today: Color,
+    due_today,
     /// The border of the pane that has the focus.
-    pub border: Color,
+    border,
     /// A key in the bottom rows.
-    pub key: Color,
+    key,
     /// The timer in a work session.
-    pub timer_work: Color,
+    timer_work,
     /// The timer in a break.
-    pub timer_break: Color,
+    timer_break,
     /// The name of a weekday in a grid of days.
-    pub weekday: Color,
+    weekday,
 }
 
 /// The colors without a preset. They are the 16 colors of the terminal, so
@@ -366,89 +415,7 @@ impl Preset {
     }
 }
 
-/// The `[tui.theme]` table of the config file: a preset, and a color for
-/// each purpose that the person changes. A color that the table sets wins
-/// over the color of the preset. Without a preset, the colors are the 16
-/// colors of the terminal. The name of a field is the name of its setting,
-/// and the serde feature of ratatui reads and writes each color.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ThemeSettings {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preset: Option<Preset>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub context: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority_a: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority_b: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority_c: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub overdue: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub due_today: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub border: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timer_work: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timer_break: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub weekday: Option<Color>,
-}
-
-impl ThemeSettings {
-    /// Returns the colors of the preset, with the colors that the table
-    /// sets in their places.
-    pub fn palette(&self) -> Palette {
-        let base = self.preset.map_or(TERMINAL, Preset::palette);
-        Palette {
-            project: self.project.unwrap_or(base.project),
-            context: self.context.unwrap_or(base.context),
-            note: self.note.unwrap_or(base.note),
-            priority_a: self.priority_a.unwrap_or(base.priority_a),
-            priority_b: self.priority_b.unwrap_or(base.priority_b),
-            priority_c: self.priority_c.unwrap_or(base.priority_c),
-            overdue: self.overdue.unwrap_or(base.overdue),
-            due_today: self.due_today.unwrap_or(base.due_today),
-            border: self.border.unwrap_or(base.border),
-            key: self.key.unwrap_or(base.key),
-            timer_work: self.timer_work.unwrap_or(base.timer_work),
-            timer_break: self.timer_break.unwrap_or(base.timer_break),
-            weekday: self.weekday.unwrap_or(base.weekday),
-        }
-    }
-}
-
 impl Palette {
-    /// Returns each color with the name of its setting, in the order of
-    /// the config file. The tests use it to compare the colors.
-    #[cfg(test)]
-    pub fn colors(&self) -> [(&'static str, Color); 13] {
-        [
-            ("project", self.project),
-            ("context", self.context),
-            ("note", self.note),
-            ("priority_a", self.priority_a),
-            ("priority_b", self.priority_b),
-            ("priority_c", self.priority_c),
-            ("overdue", self.overdue),
-            ("due_today", self.due_today),
-            ("border", self.border),
-            ("key", self.key),
-            ("timer_work", self.timer_work),
-            ("timer_break", self.timer_break),
-            ("weekday", self.weekday),
-        ]
-    }
-
     /// Returns the names of two settings that have the same color, if
     /// there are two. The tests use it to check that the default colors
     /// are all different. A person can share a color in the config file.
@@ -597,10 +564,23 @@ impl Theme {
     /// Returns the line of a row with the styles for its kind. The list of
     /// a tab and every details pane use this function, so a task, a
     /// project, a context, and a tag look the same in every place.
+    ///
+    /// The row says where its lead ends: the indent and the reference of a
+    /// task, such as `todo:12`, or the label of a line of the details, such
+    /// as `contexts`. The lead is dim.
     pub fn row(self, row: &Row, today: Date) -> Line<'static> {
         let text = row.text.clone();
+        let (lead, rest) = row
+            .text
+            .split_at_checked(row.lead)
+            .unwrap_or(("", row.text.as_str()));
+        let after_lead = |line: Line<'static>| {
+            let mut spans = styled_words(lead, |_, _| Theme::dim()).spans;
+            spans.extend(line.spans);
+            Line::from(spans)
+        };
         match &row.kind {
-            RowKind::Task(..) => self.task(&row.text, today),
+            RowKind::Task(..) => after_lead(self.task(rest, today)),
             RowKind::Project(_) => self.project(&row.text),
             RowKind::Note(_) => Line::styled(text, self.paint(self.palette.note)),
             RowKind::Folder(_) => Line::styled(
@@ -612,7 +592,7 @@ impl Theme {
             // important than a task, so it is dim. It can have the text of
             // a task, so its projects and contexts keep their colors.
             RowKind::Indented => self.faded(&row.text),
-            RowKind::Heading => self.text(&row.text, today),
+            RowKind::Heading => after_lead(self.text(rest, today)),
         }
     }
 
@@ -639,26 +619,13 @@ impl Theme {
     /// `@context`, and a `key:value` tag look as they do in a task. The
     /// format decides which words are tags, so a time such as 10:30 and a
     /// link are plain.
-    ///
-    /// A line of the details of a task starts with a label, such as
-    /// `contexts` or `tags`, and two or more spaces. The label is dim.
     pub fn text(self, text: &str, today: Date) -> Line<'static> {
-        let label = text
-            .split_once(SPACE)
-            .is_some_and(|(first, rest)| !first.is_empty() && rest.starts_with(SPACE));
-        styled_words(text, |position, word| {
-            if position == 0 && label {
-                Theme::dim()
-            } else {
-                self.part(word_kind(word), today)
-            }
-        })
+        styled_words(text, |_, word| self.part(word_kind(word), today))
     }
 
-    /// Returns the line of a row of a task with a style for each part. The
-    /// row can start with spaces and the reference, such as `todo:12`,
-    /// which is dim. [`Task::parts`] of `cairn-core` says what each part of
-    /// the rest is, as it does for every front end:
+    /// Returns the line of a task with a style for each part.
+    /// [`Task::parts`] of `cairn-core` says what each part is, as it does
+    /// for every front end:
     ///
     /// - The priority has a color for `A`, `B`, and `C`, and is bold.
     /// - A `+project` and an `@context` each have a color.
@@ -667,9 +634,8 @@ impl Theme {
     /// - A completed task is dim. Its projects and its contexts keep their
     ///   colors.
     pub fn task(self, text: &str, today: Date) -> Line<'static> {
-        let start = task_line_start(text);
-        let mut spans = styled_words(&text[..start], |_, _| Theme::dim()).spans;
-        let task = Task::parse(&text[start..]);
+        let mut spans = Vec::new();
+        let task = Task::parse(text);
         let completed = task.is_completed();
         for part in task.parts() {
             let style = if completed {
@@ -729,20 +695,6 @@ impl Theme {
     }
 }
 
-/// Returns the position in the text of a task row where the line of the
-/// task starts: after the spaces at the start and after the reference, such
-/// as `todo:12`, if the row has one.
-fn task_line_start(text: &str) -> usize {
-    let after_indent = text.trim_start_matches(SPACE);
-    let indent = text.len() - after_indent.len();
-    match after_indent.split_once(SPACE) {
-        Some((first, rest)) if first.parse::<TaskRef>().is_ok() => {
-            text.len() - rest.trim_start_matches(SPACE).len()
-        }
-        _ => indent,
-    }
-}
-
 /// Returns a line with a style for each word of a text. `style` gets the
 /// position of a word and the word. One space separates two words, and the
 /// line keeps every space of the text, so that the columns of a row stay
@@ -794,11 +746,26 @@ mod tests {
             .collect()
     }
 
+    /// Returns the line of a row of a task. `lead` is the indent and the
+    /// reference before the line of the task.
+    fn task_row(theme: Theme, lead: &str, task: &str) -> Line<'static> {
+        let row = Row {
+            text: format!("{lead}{task}"),
+            kind: RowKind::Task(cairn_core::ListKind::Todo, 0),
+            lead: lead.len(),
+        };
+        theme.row(&row, today())
+    }
+
     #[test]
     fn each_part_of_a_task_line_has_its_style() {
         let text =
             "todo:3  (A) Call Bob +kitchen @phone due:2026-11-20 t:2026-12-01 see:https://a.b";
-        let line = Theme::default().task(text, today());
+        let line = task_row(
+            Theme::default(),
+            "todo:3  ",
+            "(A) Call Bob +kitchen @phone due:2026-11-20 t:2026-12-01 see:https://a.b",
+        );
         // The text of the line does not change.
         assert_eq!(line.to_string(), text);
         let bold = Modifier::BOLD;
@@ -861,9 +828,10 @@ mod tests {
 
     #[test]
     fn a_completed_task_is_dim() {
-        let line = Theme::default().task(
-            "  todo:1  x 2026-11-27 Call Bob +kitchen @phone due:2026-11-20",
-            today(),
+        let line = task_row(
+            Theme::default(),
+            "  todo:1  ",
+            "x 2026-11-27 Call Bob +kitchen @phone due:2026-11-20",
         );
         for (word, color, modifier) in words(&line) {
             // The project and the context keep their colors. The due
@@ -898,8 +866,11 @@ mod tests {
 
     #[test]
     fn without_colors_the_styles_keep_bold_and_dim() {
-        let line = Theme::new(false, Palette::default())
-            .task("todo:3  (A) Call +kitchen due:2026-11-20", today());
+        let line = task_row(
+            Theme::new(false, Palette::default()),
+            "todo:3  ",
+            "(A) Call +kitchen due:2026-11-20",
+        );
         let found = words(&line);
         assert!(found.iter().all(|(_, color, _)| color.is_none()));
         assert_eq!(found[0].2, Modifier::DIM);
@@ -1073,12 +1044,44 @@ mod tests {
     }
 
     #[test]
+    fn reads_each_preset_by_its_name() {
+        let read = |name: &str| toml::from_str::<ThemeSettings>(&format!("preset = {name:?}"));
+        for (name, preset) in [
+            ("catppuccin-latte", Preset::CatppuccinLatte),
+            ("catppuccin-frappe", Preset::CatppuccinFrappe),
+            ("catppuccin-macchiato", Preset::CatppuccinMacchiato),
+            ("catppuccin-mocha", Preset::CatppuccinMocha),
+            ("solarized-dark", Preset::SolarizedDark),
+            ("solarized-light", Preset::SolarizedLight),
+            ("gruvbox-dark", Preset::GruvboxDark),
+            ("gruvbox-light", Preset::GruvboxLight),
+            ("nord", Preset::Nord),
+            ("dracula", Preset::Dracula),
+        ] {
+            let settings = read(name).unwrap();
+            assert_eq!(settings.preset, Some(preset), "{name}");
+            assert_eq!(settings.palette(), preset.palette(), "{name}");
+        }
+        // A preset that does not exist is an error, and it names the
+        // presets.
+        let error = read("solarized").unwrap_err().to_string();
+        assert!(
+            error.contains("solarized-dark") && error.contains("dracula"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn rows_and_day_lines_have_the_style_of_their_kind() {
         let theme = Theme::default();
-        let row = |text: &str, kind: RowKind| Row {
+        // A row whose first `lead` bytes are its indent and its reference,
+        // or its label.
+        let led = |lead: usize, text: &str, kind: RowKind| Row {
             text: text.to_string(),
             kind,
+            lead,
         };
+        let row = |text: &str, kind: RowKind| led(0, text, kind);
         let line = |row: &Row| theme.row(row, today());
         // Only the name of a project has the color of a project.
         let project = line(&row(
@@ -1109,7 +1112,8 @@ mod tests {
         );
         // A task has the same styles in a list and in a details pane, also
         // below a title, where it starts with spaces.
-        let task = line(&row(
+        let task = line(&led(
+            "  todo:1  ".len(),
             "  todo:1  (D) Call +kitchen @phone t:2026-12-01",
             RowKind::Task(cairn_core::ListKind::Todo, 0),
         ));
@@ -1135,7 +1139,11 @@ mod tests {
         );
         // A line of the details of a task has a dim label, and its words
         // have the styles of a task.
-        let contexts = line(&row("contexts  @phone @home", RowKind::Heading));
+        let contexts = line(&led(
+            "contexts  ".len(),
+            "contexts  @phone @home",
+            RowKind::Heading,
+        ));
         assert_eq!(
             words(&contexts),
             vec![
@@ -1152,7 +1160,11 @@ mod tests {
                 ),
             ]
         );
-        let tags = line(&row("tags      due:2026-11-20 rec:1w", RowKind::Heading));
+        let tags = line(&led(
+            "tags      ".len(),
+            "tags      due:2026-11-20 rec:1w",
+            RowKind::Heading,
+        ));
         assert_eq!(words(&tags)[1].1, Some(TERMINAL.overdue));
         assert_eq!(words(&tags)[2].2, Modifier::DIM);
         // The text of a task has no label, so its first word is not dim.

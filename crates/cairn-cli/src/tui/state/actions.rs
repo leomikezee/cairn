@@ -3,6 +3,7 @@
 
 use cairn_core::Position;
 use cairn_core::date::LocalTime;
+use cairn_core::vault::archived_message;
 
 use super::*;
 
@@ -10,6 +11,12 @@ impl App {
     /// Opens the input line for a question. The questions about a task need
     /// a selected task.
     pub fn ask(&mut self, prompt: Prompt) {
+        self.ask_with(prompt, None);
+    }
+
+    /// Opens the input line for a question. `template` is the template of
+    /// a new note, for [`Prompt::NewNoteFromTemplate`].
+    pub(super) fn ask_with(&mut self, prompt: Prompt, template: Option<String>) {
         let text = match prompt {
             Prompt::Add
             | Prompt::NewNote
@@ -26,13 +33,11 @@ impl App {
                 task.map(ToString::to_string).unwrap_or_default()
             }
         };
-        if prompt != Prompt::NewNoteFromTemplate {
-            self.pending_template = None;
-        }
         self.message.clear();
         self.mode = Mode::Input {
             prompt,
             input: Input::new(text),
+            template,
         };
     }
 
@@ -47,7 +52,6 @@ impl App {
     /// Closes the input line or the question without an action.
     pub fn cancel(&mut self) {
         self.mode = Mode::Normal;
-        self.pending_template = None;
         self.message.clear();
     }
 
@@ -67,10 +71,14 @@ impl App {
         storage: &mut S,
         at: LocalTime,
     ) -> CliResult<Option<String>> {
-        let Mode::Input { prompt, input } = std::mem::replace(&mut self.mode, Mode::Normal) else {
+        let Mode::Input {
+            prompt,
+            input,
+            template,
+        } = std::mem::replace(&mut self.mode, Mode::Normal)
+        else {
             return Ok(None);
         };
-        let template = self.pending_template.take();
         let text = input.value().trim().to_string();
         if prompt == Prompt::Filter {
             self.filter = text;
@@ -94,11 +102,11 @@ impl App {
                     return Ok(None);
                 };
                 self.change(storage, |vault| {
-                    vault.replace(kind, index, &text)?;
+                    vault.replace(TaskRef::new(kind, index), &text)?;
                     Ok(format!("edited {}", task_ref(kind, index)))
                 })?;
             }
-            // A plain new note has no template, because `ask` forgets it.
+            // Only a note from the template picker has a template.
             Prompt::NewNote | Prompt::NewNoteFromTemplate => {
                 let path = self.create_note(storage, &text, template.as_deref(), at)?;
                 return Ok(Some(path));
@@ -157,7 +165,7 @@ impl App {
         };
         let today = self.today;
         self.change(storage, |vault| {
-            vault.complete(kind, index, today)?;
+            vault.complete(TaskRef::new(kind, index), today)?;
             Ok(format!("completed {}", task_ref(kind, index)))
         })?;
         Ok(())
@@ -170,7 +178,7 @@ impl App {
             return Ok(());
         };
         self.change(storage, |vault| {
-            let reopened = vault.uncomplete(kind, index)?;
+            let reopened = vault.uncomplete(TaskRef::new(kind, index))?;
             Ok(format!("reopened {reopened}"))
         })?;
         Ok(())
@@ -189,7 +197,7 @@ impl App {
             return Ok(());
         };
         self.change(storage, |vault| {
-            let removed = vault.remove(kind, index)?;
+            let removed = vault.remove(TaskRef::new(kind, index))?;
             Ok(format!("deleted  {}", removed.body().trim()))
         })?;
         Ok(())
@@ -206,13 +214,13 @@ impl App {
         let Some((kind, index)) = self.task_or_say() else {
             return Ok(());
         };
-        // The details pane and these tabs do not show the tasks in the
+        // The details pane and the other tabs do not show the tasks in the
         // order of the file, so a move by one row has no clear meaning.
         if self.focus == Focus::Detail {
             self.message = "move a task in the Inbox tab or the Next tab".to_string();
             return Ok(());
         }
-        if matches!(self.tab, Tab::Agenda | Tab::Review) {
+        if !self.in_file_order() {
             self.message = "this tab is not in the order of the file".to_string();
             return Ok(());
         }
@@ -241,19 +249,12 @@ impl App {
     /// Returns the number of completed tasks in the inbox and in the todo
     /// list. The archive key moves these tasks.
     pub fn unarchived(&self) -> usize {
-        [ListKind::Inbox, ListKind::Todo]
-            .into_iter()
-            .flat_map(|kind| self.vault.list(kind).file().tasks())
-            .filter(|task| task.is_completed())
-            .count()
+        self.vault.unarchived().len()
     }
 
     /// Moves every completed task to the archive and writes the change.
     pub fn archive<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
-        self.change(storage, |vault| {
-            let count = vault.archive();
-            Ok(format!("archived {count} completed tasks"))
-        })?;
+        self.change(storage, |vault| Ok(archived_message(vault.archive())))?;
         Ok(())
     }
 
@@ -307,7 +308,8 @@ impl App {
         // A move to the archive completes the task on this date.
         let today = self.today;
         self.change(storage, |vault| {
-            let moved = vault.move_to(kind, index, to, Position::Bottom, today)?;
+            let task = TaskRef::new(kind, index);
+            let moved = vault.move_to(task, to, Position::Bottom, today)?;
             Ok(format!("moved to {}", task_ref(to, moved.index)))
         })?;
         Ok(())
@@ -351,14 +353,6 @@ impl App {
                 self.show_error(error.to_string());
                 Ok(false)
             }
-        }
-    }
-
-    /// Selects the row of a task, if the tab shows the task.
-    pub(super) fn select_task(&mut self, kind: ListKind, index: usize) {
-        let wanted = RowKind::Task(kind, index);
-        if let Some(position) = self.rows.iter().position(|row| row.kind == wanted) {
-            self.select_list(position);
         }
     }
 }

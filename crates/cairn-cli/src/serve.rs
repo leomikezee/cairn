@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 
-use crate::app::{CliError, CliResult, Ctx};
+use crate::app::{CliError, CliResult, Ctx, read_clock};
 use crate::config::TOKEN_VARIABLE;
 
 /// Serves the web app for the vault of `ctx` until the person stops the
@@ -11,10 +11,7 @@ use crate::config::TOKEN_VARIABLE;
 pub fn run(ctx: &mut Ctx<'_>, listen: Option<SocketAddr>) -> CliResult<()> {
     let options = cairn_serve::Options {
         vault: ctx.storage.root().to_path_buf(),
-        listen: match listen {
-            Some(listen) => listen,
-            None => ctx.config.listen()?,
-        },
+        listen: listen.unwrap_or(ctx.config.serve.listen),
         // The environment is read here and not in main.rs, because only
         // this command needs the token.
         token: ctx
@@ -22,6 +19,9 @@ pub fn run(ctx: &mut Ctx<'_>, listen: Option<SocketAddr>) -> CliResult<()> {
             .token(std::env::var(TOKEN_VARIABLE).ok().as_deref()),
         theme: ctx.config.serve.theme,
         mode: ctx.config.serve.mode,
+        // The server reads the clock at each request, as the full-screen
+        // interface does at each tick.
+        clock: read_clock,
     };
     let vault = options.vault.display().to_string();
     let out = &mut *ctx.out;

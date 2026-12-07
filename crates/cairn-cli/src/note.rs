@@ -19,7 +19,6 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             no_edit,
             title,
         } => {
-            let id = index.free_id(ctx.clock.local)?;
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
             let new_note = NewNote {
                 title: &join_words(&title),
@@ -27,16 +26,12 @@ pub fn run(command: NoteCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 tags: &tags,
                 folder: dir.as_deref().unwrap_or_default(),
             };
-            let note = match template.as_deref() {
-                Some(name) => index.create_from_template(
-                    &mut ctx.storage,
-                    &id,
-                    &new_note,
-                    name,
-                    ctx.clock.local,
-                )?,
-                None => index.create(&mut ctx.storage, &id, &new_note)?,
-            };
+            let note = index.add(
+                &mut ctx.storage,
+                &new_note,
+                template.as_deref(),
+                ctx.clock.local,
+            )?;
             writeln!(ctx.out, "{}", note.path)?;
             if !no_edit {
                 editor::open(ctx, &note.path)?;

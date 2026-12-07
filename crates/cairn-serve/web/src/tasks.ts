@@ -4,7 +4,8 @@
 
 import type { Part, Task } from "./api";
 import { addDays, relative } from "./dates";
-import { h, icon } from "./dom";
+import { button, h, icon } from "./dom";
+import { LIST_LABELS } from "./labels";
 
 /** The kinds of parts that a row shows as a chip. */
 const CHIPS: Partial<Record<Part["kind"], string>> = {
@@ -61,18 +62,12 @@ export function syntaxHint(today: string): HTMLElement {
   );
 }
 
-/** The recurrence of a task, such as `+1w`, from its `rec:` tag. */
-function recurrence(task: Task): string | undefined {
-  return task.tags.find(([key]) => key === "rec")?.[1];
-}
-
 export interface RowOptions {
   /** The date of the server, for the distance to the due date. */
   today: string;
-  selected: boolean;
   onSelect: () => void;
-  /** Marks the task done, or reopens it. */
-  onToggle: (control: HTMLElement) => void;
+  /** Marks the task done, or reopens it. The checkbox waits for it. */
+  onToggle: () => Promise<void>;
   /** Edits the line in the row, on a double click. */
   onEdit: () => void;
   /** True if the row can be dragged to another place in its list. */
@@ -81,27 +76,24 @@ export interface RowOptions {
 
 /** One task in a list, with a checkbox that marks it done or reopens it. */
 export function row(task: Task, options: RowOptions): HTMLElement {
-  const rec = recurrence(task);
+  const rec = task.recurrence;
   const due = task.due;
-  const overdue = due !== null && !task.completed && due < options.today;
+  const check = button(null, {
+    class: `check${task.completed ? " checked" : ""}`,
+    name: task.completed ? "Reopen" : "Mark done",
+    press: options.onToggle,
+  });
+  if (task.completed) {
+    check.appendChild(icon("check", 14));
+  }
   return h(
     "li",
     {
-      class: `row task${options.selected ? " selected" : ""}${task.completed ? " completed" : ""}${options.draggable ? " draggable" : ""}`,
+      class: `row task${task.completed ? " completed" : ""}${options.draggable ? " draggable" : ""}`,
       "data-ref": task.ref,
       draggable: options.draggable ? "true" : null,
     },
-    h(
-      "button",
-      {
-        type: "button",
-        class: `check${task.completed ? " checked" : ""}`,
-        "aria-label": task.completed ? "Reopen" : "Mark done",
-        title: task.completed ? "Reopen" : "Mark done",
-        onclick: (event: Event) => options.onToggle(event.currentTarget as HTMLElement),
-      },
-      task.completed ? icon("check", 14) : null,
-    ),
+    check,
     h(
       "button",
       {
@@ -110,15 +102,15 @@ export function row(task: Task, options: RowOptions): HTMLElement {
         title: "Double-click to edit",
         onclick: options.onSelect,
         ondblclick: options.onEdit,
-        "aria-pressed": String(options.selected),
+        "aria-pressed": "false",
       },
       line(task),
     ),
     h(
       "span",
       { class: "row-side" },
-      rec === undefined ? null : h("span", { class: "rec muted" }, icon("repeat", 14), rec.replace("+", "")),
-      due === null ? null : h("span", { class: `pill ${overdue ? "overdue" : "due"}` }, relative(due, options.today)),
+      rec === null ? null : h("span", { class: "rec muted" }, icon("repeat", 14), rec.interval),
+      due === null ? null : h("span", { class: `pill ${task.overdue ? "overdue" : "due"}` }, relative(due, options.today)),
       options.draggable ? h("span", { class: "grip", title: "Drag to reorder", "aria-hidden": "true" }, icon("grip", 16)) : null,
     ),
   );
@@ -139,9 +131,8 @@ export function details(task: Task, today: string, actions: Node | null = null):
   if (task.due !== null) {
     fields.push(["Due", `${task.due} · ${relative(task.due, today)}`]);
   }
-  const rec = recurrence(task);
-  if (rec !== undefined) {
-    fields.push(["Repeats", rec.startsWith("+") ? `every ${rec.slice(1)}, from the due date` : `every ${rec}, from completion`]);
+  if (task.recurrence !== null) {
+    fields.push(["Repeats", task.recurrence.text]);
   }
   if (task.created !== null) {
     fields.push(["Created", `${task.created} · ${relative(task.created, today)}`]);
@@ -161,7 +152,7 @@ export function details(task: Task, today: string, actions: Node | null = null):
     { class: "details" },
     h("h2", { class: "details-title" }, line(task)),
     actions,
-    h("p", { class: "label" }, `${task.list}.txt, line ${task.line}`),
+    h("p", { class: "label" }, `${LIST_LABELS[task.list]}, line ${task.line}`),
     h("code", { class: "raw" }, task.text),
     h(
       "dl",

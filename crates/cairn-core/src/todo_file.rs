@@ -17,6 +17,15 @@ pub const CRLF: &str = "\r\n";
 pub(crate) const CR: char = '\r';
 /// The character that ends a line.
 const LINE_FEED: char = '\n';
+/// The characters that end a line. A task, a title, and the task of a timer
+/// never contain them.
+pub(crate) const LINE_BREAKS: [char; 2] = [LINE_FEED, CR];
+
+/// Returns true if a text has no line break, so that it fits on one line of
+/// a file.
+pub(crate) fn is_one_line(text: &str) -> bool {
+    !text.contains(LINE_BREAKS)
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TodoFile {
@@ -35,11 +44,6 @@ pub struct TodoFile {
 }
 
 impl TodoFile {
-    /// Creates an empty file. New lines in the file end in `\n`.
-    pub fn new() -> TodoFile {
-        TodoFile::default()
-    }
-
     pub fn parse(text: &str) -> TodoFile {
         let lines: Vec<&str> = text.split_inclusive(LINE_FEED).collect();
         // New lines get `\r\n` only when every line ending is `\r\n`.
@@ -124,6 +128,22 @@ impl TodoFile {
         } else {
             None
         }
+    }
+
+    /// Removes every completed task and returns the tasks in file order.
+    /// The other lines keep their order and their line endings.
+    pub fn take_completed(&mut self) -> Vec<Task> {
+        let mut taken = Vec::new();
+        let mut index = 0;
+        while index < self.tasks.len() {
+            if self.tasks[index].is_completed() {
+                self.crlf.remove(index);
+                taken.push(self.tasks.remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        taken
     }
 
     /// Moves the line at index `from` to index `to`. If either index is out
@@ -266,5 +286,25 @@ mod tests {
         );
         assert_eq!(file.remove(9), None);
         assert_eq!(file.to_string(), "end\nb\nc\ntop\n");
+    }
+
+    #[test]
+    fn taking_the_completed_tasks_keeps_the_other_lines_and_their_endings() {
+        let mut file = TodoFile::parse("x one\r\ntwo\n\nx 2026-11-27 three\nfour\r\n");
+        let taken: Vec<String> = file
+            .take_completed()
+            .iter()
+            .map(|task| task.to_string())
+            .collect();
+        assert_eq!(taken, vec!["x one", "x 2026-11-27 three"]);
+        assert_eq!(file.to_string(), "two\n\nfour\r\n");
+        assert!(file.take_completed().is_empty());
+    }
+
+    #[test]
+    fn a_text_with_a_line_break_is_not_one_line() {
+        assert!(is_one_line("Call Bob"));
+        assert!(!is_one_line("one\ntwo"));
+        assert!(!is_one_line("one\r"));
     }
 }

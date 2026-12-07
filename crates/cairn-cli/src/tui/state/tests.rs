@@ -679,7 +679,11 @@ fn the_notes_tab_walks_through_the_folders() {
     assert_eq!(texts(&app), vec!["kitchen/  (1)", "plan  Plan"]);
     // The first column shows the folder above, with this folder
     // selected.
-    let above: Vec<String> = app.parent_rows().into_iter().map(|row| row.text).collect();
+    let above: Vec<String> = app
+        .parent_rows()
+        .iter()
+        .map(|row| row.text.clone())
+        .collect();
     assert_eq!(above, vec!["projects/  (2)", "202611271030  Tiles"]);
     assert_eq!(app.parent_selected(), Some(0));
     assert!(app.has_folder_above());
@@ -1338,12 +1342,13 @@ fn a_drag_moves_a_task_to_another_row_of_its_list() {
 #[test]
 fn the_timer_gets_the_body_of_the_selected_task() {
     let mut app = app();
+    let body = |app: &App| app.current_task_line().map(|task| task.body().to_string());
     assert_eq!(
-        app.current_task_text().as_deref(),
+        body(&app).as_deref(),
         Some("Call Bob @phone due:2026-11-28")
     );
     app.set_tab(Tab::Projects);
-    assert_eq!(app.current_task_text(), None);
+    assert_eq!(body(&app), None);
 }
 
 #[test]

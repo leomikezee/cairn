@@ -1,6 +1,9 @@
 //! The task filter. Every front end shows the same lists, so the rules that
 //! decide which tasks match `@home +kitchen` are in this module.
 
+use std::str::FromStr;
+
+use crate::error::Error;
 use crate::task::Word;
 use crate::vault::{Entry, ListKind};
 
@@ -11,6 +14,37 @@ pub enum Show {
     Open,
     Completed,
     All,
+}
+
+/// The word of each value of [`Show`], in the order of the values.
+const SHOW_NAMES: [(Show, &str); 3] = [
+    (Show::Open, "open"),
+    (Show::Completed, "completed"),
+    (Show::All, "all"),
+];
+
+impl Show {
+    /// Returns the word that a person or a program writes for the value:
+    /// `open`, `completed`, or `all`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Show::Open => SHOW_NAMES[0].1,
+            Show::Completed => SHOW_NAMES[1].1,
+            Show::All => SHOW_NAMES[2].1,
+        }
+    }
+}
+
+impl FromStr for Show {
+    type Err = Error;
+
+    /// Parses `open`, `completed`, or `all`.
+    fn from_str(name: &str) -> Result<Show, Error> {
+        let found = SHOW_NAMES.iter().find(|(_, word)| *word == name);
+        found
+            .map(|(show, _)| *show)
+            .ok_or_else(|| Error::BadShow(name.to_string()))
+    }
 }
 
 /// The conditions that a task must meet. A task matches when it meets every
@@ -184,5 +218,18 @@ mod tests {
             ..Filter::default()
         };
         assert_eq!(found(&all).len(), 8);
+    }
+
+    #[test]
+    fn a_word_says_which_tasks_to_show() {
+        for (show, name) in SHOW_NAMES {
+            assert_eq!(show.name(), name);
+            assert_eq!(name.parse(), Ok(show));
+        }
+        let error = "every".parse::<Show>().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "show is \"every\". Write open, completed, or all."
+        );
     }
 }

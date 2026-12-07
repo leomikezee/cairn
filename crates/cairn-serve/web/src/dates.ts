@@ -29,7 +29,7 @@ function fromDayNumber(days: number): string {
 }
 
 /** Returns the number of days from `from` to `to`. */
-export function daysBetween(from: string, to: string): number {
+function daysBetween(from: string, to: string): number {
   return dayNumber(to) - dayNumber(from);
 }
 
@@ -43,7 +43,7 @@ export function weekStart(date: string): string {
 }
 
 /** Returns the position of the day in its week, with Monday 0. */
-export function weekdayIndex(date: string): number {
+function weekdayIndex(date: string): number {
   // 1970-01-01 was a Thursday, position 3.
   return (((dayNumber(date) + 3) % 7) + 7) % 7;
 }

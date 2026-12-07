@@ -3,15 +3,11 @@
 // projects.
 
 import { getList, getNext, type ListName, type Task } from "../api";
-import { empty, h, icon, replace } from "../dom";
+import { button, empty, h, replace } from "../dom";
+import { LIST_LABELS } from "../labels";
 import { type Context, heading, taskList } from "./common";
 
-const TITLES: Record<ListName | "next", string> = {
-  inbox: "Inbox",
-  next: "Next actions",
-  todo: "Todo",
-  done: "Archive",
-};
+const TITLES: Record<ListName | "next", string> = { ...LIST_LABELS, next: "Next actions" };
 
 /** A filter chip: all tasks, a context such as `@work`, or a project such as `+cairn`. */
 interface Chip {
@@ -51,12 +47,14 @@ function emptyState(ctx: Context, source: ListName | "next"): HTMLElement {
     case "inbox":
       return empty(
         "The inbox is empty.",
-        h("button", { type: "button", class: "button", onclick: () => ctx.shell.openCapture() }, icon("plus", 16), "Capture a task"),
+        button("Capture a task", { icon: "plus", press: () => ctx.shell.openCapture() }),
       );
     case "next":
-      return empty("No next actions. Open tasks in todo.txt show here.");
+      return empty(`No next actions. Open tasks in ${LIST_LABELS.todo} show here.`);
     case "todo":
-      return empty("todo.txt has no tasks. Move a task here from the inbox when you know what to do with it.");
+      return empty(
+        `${LIST_LABELS.todo} has no tasks. Move a task here from ${LIST_LABELS.inbox} when you know what to do with it.`,
+      );
     case "done":
       return empty("The archive is empty. Tasks you mark done move here.");
   }
@@ -111,7 +109,12 @@ export async function listView(ctx: Context, source: ListName | "next"): Promise
 
   replace(
     ctx.shell.main,
-    heading(TITLES[source], all.length, h("span", { class: "muted file" }, source === "next" ? "todo.txt, file order" : `${source}.txt`)),
+    // The title names a list already. The next actions say which list they come from.
+    heading(
+      TITLES[source],
+      all.length,
+      source === "next" ? h("span", { class: "muted file" }, `From ${LIST_LABELS.todo}, in its order`) : null,
+    ),
     source === "next" ? chipBar : null,
     body,
   );

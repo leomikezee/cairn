@@ -10,12 +10,13 @@ use std::thread;
 use std::time::Duration;
 
 use cairn_core::pomodoro::{
-    self, Phase, Session, Start, Stopped, Timer, format_clock, load_timer, read_log,
+    self, NO_TIMER, Phase, Session, Start, format_clock, load_timer, read_log,
 };
-use cairn_core::{CheckedRef, Storage, Vault};
+use cairn_core::{Storage, Task, Vault};
 
-use crate::app::{CliResult, Clock, Ctx, fail, run_command};
+use crate::app::{CliResult, Ctx, fail, read_clock};
 use crate::cli::PomoCommand;
+use crate::command::run_command;
 use crate::config::ON_FINISH_SETTING;
 
 /// The longest sleep of `cairn pomo wait` before it reads the clock and the
@@ -23,17 +24,17 @@ use crate::config::ON_FINISH_SETTING;
 const WAIT_STEP: Duration = Duration::from_secs(5);
 /// The character that makes a terminal ring its bell.
 const BELL: char = '\u{7}';
-/// The line that the commands show when no timer is stored.
-const NO_TIMER: &str = "no timer runs";
 
 pub fn run(command: PomoCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let lines = match command {
-        PomoCommand::Start { task, minutes } => {
-            let task = task
-                .map(|reference| task_text(ctx, reference))
-                .transpose()?;
-            start_work(ctx, task.as_deref(), minutes)?
-        }
+        PomoCommand::Start { task, minutes } => match task {
+            Some(reference) => {
+                let vault = Vault::load(&ctx.storage)?;
+                let (_, task) = vault.task(&reference)?;
+                start_work(ctx, Some(task), minutes)?
+            }
+            None => start_work(ctx, None, minutes)?,
+        },
         PomoCommand::Break { long, minutes } => start_break(ctx, long, minutes)?,
         PomoCommand::Status { short } => status(ctx, short)?,
         PomoCommand::Stop => stop(ctx)?,
@@ -47,22 +48,23 @@ pub fn run(command: PomoCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     Ok(())
 }
 
-/// Starts a work session, on a task or on nothing. Without `minutes`, the
-/// session has the length from the settings. Returns the lines that tell
-/// the person what happened. The functions that change the timer return
-/// their lines and do not print, because the full-screen interface shows
-/// the lines in its status line.
+/// Starts a work session, on a task or on nothing. The timer gets the text
+/// of the task without the priority and the dates at the start of its line.
+/// Without `minutes`, the session has the length from the settings.
+///
+/// This function, [`start_break`], and [`stop`] return the lines that tell
+/// the person what happened and do not print them, because the full-screen
+/// interface shows the lines in its status line.
 pub fn start_work(
     ctx: &mut Ctx<'_>,
-    task: Option<&str>,
+    task: Option<&Task>,
     minutes: Option<u32>,
 ) -> CliResult<Vec<String>> {
     start(ctx, Start::Work { task, minutes })
 }
 
 /// Starts a break. Without `long`, the number of work sessions of today
-/// selects a short break or a long break. Returns the lines that tell the
-/// person what happened.
+/// selects a short break or a long break.
 pub fn start_break(ctx: &mut Ctx<'_>, long: bool, minutes: Option<u32>) -> CliResult<Vec<String>> {
     start(ctx, Start::Break { long, minutes })
 }
@@ -79,9 +81,7 @@ fn start(ctx: &mut Ctx<'_>, phase: Start<'_>) -> CliResult<Vec<String>> {
         ctx.clock.now,
         ctx.clock.local,
     )?;
-    let mut lines: Vec<String> = started.logged.iter().map(logged).collect();
-    lines.push(describe(&started.timer, ctx.clock.now));
-    Ok(lines)
+    Ok(started.lines(ctx.clock.now))
 }
 
 /// Returns one line about the timer for the status line of the full-screen
@@ -90,41 +90,7 @@ fn start(ctx: &mut Ctx<'_>, phase: Start<'_>) -> CliResult<Vec<String>> {
 /// runs or the stored timer cannot be read.
 pub fn summary<S: Storage + ?Sized>(storage: &S, now: i64) -> Option<(Phase, String)> {
     let timer = load_timer(storage).ok()??;
-    Some((timer.phase, describe(&timer, now)))
-}
-
-/// Returns the line for a session that went to the log. A break goes to the
-/// log too, so the log shows the whole time of the pomodoro cycle.
-fn logged(session: &Session) -> String {
-    format!("logged  {}", session.to_line())
-}
-
-/// Returns the text of a task for the timer: the body, without the
-/// priority and the dates at the start of the line.
-fn task_text(ctx: &Ctx<'_>, reference: CheckedRef) -> CliResult<String> {
-    let vault = Vault::load(&ctx.storage)?;
-    let (_, task) = vault.task(&reference)?;
-    Ok(pomodoro::task_text(task))
-}
-
-/// Returns one line that shows the phase, the time, and the task.
-fn describe(timer: &Timer, now: i64) -> String {
-    let remaining = timer.remaining(now);
-    let mut line = if remaining > 0 {
-        format!("{} {}", timer.phase.name(), format_clock(remaining))
-    } else {
-        format!("{}, {} ago", over(timer), format_clock(remaining))
-    };
-    if let Some(task) = &timer.task {
-        line.push_str("  ");
-        line.push_str(task);
-    }
-    line
-}
-
-/// Returns the text that says that the phase of a timer is over.
-fn over(timer: &Timer) -> String {
-    format!("{} is over", timer.phase.name())
+    Some((timer.phase, timer.describe(now)))
 }
 
 fn status(ctx: &Ctx<'_>, short: bool) -> CliResult<Vec<String>> {
@@ -137,27 +103,18 @@ fn status(ctx: &Ctx<'_>, short: bool) -> CliResult<Vec<String>> {
             if remaining > 0 {
                 vec![format_clock(remaining)]
             } else {
-                vec![over(&timer)]
+                vec![timer.over()]
             }
         }
-        (Some(timer), false) => vec![describe(&timer, ctx.clock.now)],
+        (Some(timer), false) => vec![timer.describe(ctx.clock.now)],
     };
     Ok(lines)
 }
 
-/// Stops the timer. A phase that is over goes to the log. Returns the lines
-/// that tell the person what happened.
+/// Stops the timer. A phase that is over goes to the log.
 pub fn stop(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
-    let line = match pomodoro::stop_timer(&mut ctx.storage, ctx.clock.now)? {
-        None => NO_TIMER.to_string(),
-        Some(Stopped::Finished(session)) => logged(&session),
-        Some(Stopped::Early(phase, elapsed)) => format!(
-            "stopped the {} timer after {}. The log does not get a session.",
-            phase.name(),
-            format_clock(elapsed)
-        ),
-    };
-    Ok(vec![line])
+    let stopped = pomodoro::stop_timer(&mut ctx.storage, ctx.clock.now)?;
+    Ok(vec![pomodoro::stop_message(stopped.as_ref())])
 }
 
 /// Sleeps until the end of the timer, then rings the bell of the terminal
@@ -179,7 +136,7 @@ fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
             break;
         }
         thread::sleep(Duration::from_secs(remaining.unsigned_abs()).min(WAIT_STEP));
-        if let Some(clock) = Clock::read() {
+        if let Some(clock) = read_clock() {
             ctx.clock = clock;
         }
         match load_timer(&ctx.storage)? {
@@ -191,8 +148,8 @@ fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
         }
     }
     let message = match &timer.task {
-        Some(task) => format!("{}: {task}", over(&timer)),
-        None => over(&timer),
+        Some(task) => format!("{}: {task}", timer.over()),
+        None => timer.over(),
     };
     writeln!(ctx.out, "{BELL}{message}")?;
     if let Some(command) = ctx.config.on_finish() {
@@ -442,7 +399,7 @@ mod tests {
         cairn(first, &["pomo", "start", "--minutes", "50"]).unwrap();
         assert_eq!(
             file(first, "pomodoro.state"),
-            "phase=work\nstarted_at=1795775400\nseconds=3000\nstarted_local=2026-11-27 10:30\n"
+            "phase = \"work\"\nstarted_at = 1795775400\nseconds = 3000\nstarted_local = \"2026-11-27 10:30\"\n"
         );
         // Another vault has its own timer.
         assert_eq!(
@@ -480,11 +437,19 @@ mod tests {
     fn a_broken_timer_file_is_an_error_that_names_the_file() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        std::fs::write(dir.join("pomodoro.state"), "phase=nap\n").unwrap();
-        let error = cairn(dir, &["pomo", "status"]).unwrap_err();
-        assert!(error.to_string().contains("pomodoro.state"), "{error}");
-        // The file stays as it is, so the person can repair it.
-        assert_eq!(file(dir, "pomodoro.state"), "phase=nap\n");
+        // A phase that Cairn does not have, and a file in the form before
+        // the file was TOML.
+        for broken in ["phase = \"nap\"\n", "phase=work\nstarted_at=1\n"] {
+            std::fs::write(dir.join("pomodoro.state"), broken).unwrap();
+            let error = cairn(dir, &["pomo", "status"]).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "pomodoro.state does not hold a valid timer"
+            );
+            assert!(cairn(dir, &["pomo", "start"]).is_err());
+            // The file stays as it is, so the person can repair it.
+            assert_eq!(file(dir, "pomodoro.state"), broken);
+        }
     }
 
     #[test]

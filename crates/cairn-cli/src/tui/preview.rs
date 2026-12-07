@@ -18,7 +18,8 @@ use ansi_to_tui::IntoText;
 use lru::LruCache;
 use ratatui::text::Line;
 
-use crate::app::{CliResult, command_line};
+use crate::app::CliResult;
+use crate::command::command_line;
 
 /// The text in the command that stands for the path of the note.
 const PATH_PLACEHOLDER: &str = "{path}";
@@ -36,8 +37,9 @@ const RUN_LIMIT: Duration = Duration::from_secs(3);
 const WAIT_STEP: Duration = Duration::from_millis(5);
 /// The most bytes of one output of the preview program that the interface
 /// keeps. A note preview is far smaller, so the limit only stops a program
-/// that prints without end from filling the memory.
-const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
+/// that prints without end from filling the memory. With the limit of
+/// entries of the cache, it is also the limit of the memory of the cache.
+const MAX_OUTPUT: u64 = 512 * 1024;
 
 /// The program and the arguments of one run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,9 +210,6 @@ fn run(
 
 /// The most previews that the cache keeps. Each one is a note at one width.
 const CACHE_ENTRIES: usize = 64;
-/// The most bytes of text that the cache keeps, over all its previews. The
-/// newest preview stays even if it alone is larger.
-const CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 /// What one preview was made from: the note, its text, and the width of
 /// the pane. The text is kept as a hash, so that the cache does not hold a
@@ -241,27 +240,6 @@ impl Key {
     }
 }
 
-/// The lines of one preview, with their size in bytes for the limit of the
-/// cache.
-struct Entry {
-    lines: Vec<Line<'static>>,
-    bytes: usize,
-}
-
-impl Entry {
-    fn new(key: &Key, lines: Vec<Line<'static>>) -> Entry {
-        let text: usize = lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .map(|span| span.content.len())
-            .sum();
-        Entry {
-            bytes: text + key.path.len(),
-            lines,
-        }
-    }
-}
-
 /// A run of the program in another thread.
 struct Job {
     key: Key,
@@ -278,16 +256,14 @@ struct Job {
 /// over meanwhile never gets a run.
 ///
 /// The cache keeps the previews of the last notes, so that a person who
-/// goes back to a note sees it at once. It has a limit of entries and of
-/// bytes, so that it does not grow without end.
+/// goes back to a note sees it at once. It has a limit of entries, and each
+/// entry has at most [`MAX_OUTPUT`] bytes of text, so that it does not grow
+/// without end.
 pub struct Previewer {
     /// The command from the config file. `None` for the built-in preview.
     command: Option<String>,
-    cache: LruCache<Key, Entry>,
-    /// The bytes of all the entries of the cache.
-    bytes: usize,
-    /// The most bytes that the cache keeps.
-    budget: usize,
+    /// The lines of each recent preview.
+    cache: LruCache<Key, Vec<Line<'static>>>,
     /// The run that has not ended yet.
     job: Option<Job>,
     /// The longest time that one run of the program can take.
@@ -296,18 +272,16 @@ pub struct Previewer {
 
 impl Previewer {
     pub fn new(command: Option<String>) -> Previewer {
-        Previewer::with_cache(command, CACHE_ENTRIES, CACHE_BYTES)
+        Previewer::with_cache(command, CACHE_ENTRIES)
     }
 
-    /// Returns a previewer with a cache of at most `entries` previews and
-    /// `budget` bytes. The tests use small limits.
-    fn with_cache(command: Option<String>, entries: usize, budget: usize) -> Previewer {
+    /// Returns a previewer with a cache of at most `entries` previews. The
+    /// tests use a small limit.
+    fn with_cache(command: Option<String>, entries: usize) -> Previewer {
         let entries = NonZeroUsize::new(entries).unwrap_or(NonZeroUsize::MIN);
         Previewer {
             command,
             cache: LruCache::new(entries),
-            bytes: 0,
-            budget,
             job: None,
             limit: RUN_LIMIT,
         }
@@ -320,7 +294,6 @@ impl Previewer {
         if self.command != command {
             self.command = command;
             self.cache.clear();
-            self.bytes = 0;
             self.job = None;
         }
     }
@@ -344,29 +317,12 @@ impl Previewer {
                 self.job = None;
                 true
             }
+            // The cache drops its oldest preview when it is full.
             Ok(lines) => {
                 if let Some(job) = self.job.take() {
-                    self.store(job.key, lines);
+                    self.cache.put(job.key, lines);
                 }
                 true
-            }
-        }
-    }
-
-    /// Puts a preview in the cache, and removes the oldest previews while
-    /// the cache is over its limit of bytes.
-    fn store(&mut self, key: Key, lines: Vec<Line<'static>>) {
-        let entry = Entry::new(&key, lines);
-        self.bytes += entry.bytes;
-        // `push` returns the entry that the new one replaced, or the oldest
-        // entry if the cache was full.
-        if let Some((_, old)) = self.cache.push(key, entry) {
-            self.bytes -= old.bytes;
-        }
-        while self.bytes > self.budget && self.cache.len() > 1 {
-            match self.cache.pop_lru() {
-                Some((_, old)) => self.bytes -= old.bytes,
-                None => break,
             }
         }
     }
@@ -392,8 +348,8 @@ impl Previewer {
     ) -> Option<Vec<Line<'static>>> {
         let command = self.command.clone()?;
         let key = Key::new(path, text, width);
-        if let Some(entry) = self.cache.get(&key) {
-            return Some(entry.lines.clone());
+        if let Some(lines) = self.cache.get(&key) {
+            return Some(lines.clone());
         }
         if self.job.is_none() {
             self.start(command, root.join(path), text.to_string(), key.clone());
@@ -401,7 +357,7 @@ impl Previewer {
         self.cache
             .iter()
             .find(|(cached, _)| cached.same_note(&key))
-            .map(|(_, entry)| entry.lines.clone())
+            .map(|(_, lines)| lines.clone())
     }
 
     /// Starts a run of the program in another thread.
@@ -589,7 +545,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_cache_has_a_limit_of_entries_and_of_bytes() {
+    fn the_cache_has_a_limit_of_entries() {
         let vault = tempfile::tempdir().unwrap();
         for name in ["a.md", "b.md", "c.md"] {
             std::fs::write(vault.path().join(name), "0123456789\n").unwrap();
@@ -605,22 +561,13 @@ mod tests {
         };
 
         // Two entries: the third note pushes out the oldest one.
-        let mut previewer = Previewer::with_cache(Some("cat".to_string()), 2, CACHE_BYTES);
+        let mut previewer = Previewer::with_cache(Some("cat".to_string()), 2);
         for path in ["a.md", "b.md", "c.md"] {
             settled(&mut previewer, root, path, note, 40);
         }
         assert!(cached(&mut previewer, "c.md"));
         assert!(cached(&mut previewer, "b.md"));
         assert!(!cached(&mut previewer, "a.md"));
-
-        // Room for the bytes of one preview: each new note pushes out the
-        // last one. The newest preview always stays.
-        let mut previewer = Previewer::with_cache(Some("cat".to_string()), 64, 15);
-        settled(&mut previewer, root, "a.md", note, 40);
-        settled(&mut previewer, root, "b.md", note, 40);
-        assert!(cached(&mut previewer, "b.md"));
-        assert!(!cached(&mut previewer, "a.md"));
-        assert!(previewer.bytes <= 15);
     }
 
     #[cfg(unix)]

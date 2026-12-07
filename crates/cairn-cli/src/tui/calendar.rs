@@ -104,7 +104,7 @@ impl Grid {
     /// which shows the day pillar of each day, and a Gregorian month gets
     /// the small Gregorian grid.
     pub fn for_month(month: &Month, width: u16, height: u16) -> Grid {
-        let compact = if month.is_ganzhi() {
+        let compact = if month.ganzhi {
             Grid::COMPACT_GANZHI
         } else {
             Grid::COMPACT

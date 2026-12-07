@@ -6,20 +6,17 @@ import {
   getAgenda,
   getDay,
   getMonth,
+  getWeek,
   getYear,
   journalNote,
   type Day,
   type DayCounts,
   type Month,
 } from "../api";
-import { WEEKDAYS, addDays, dayOfMonth, longDate, relative, shortDate, weekStart } from "../dates";
-import { busy, empty, errorText, h, icon, replace } from "../dom";
+import { WEEKDAYS, addDays, dayOfMonth, longDate, relative, shortDate } from "../dates";
+import { busy, button, capitalized, empty, errorText, h, icon, replace } from "../dom";
+import { PHASE_LABELS } from "../labels";
 import { type Context, group, taskList } from "./common";
-
-/** Returns a text with a capital first letter, such as `In 4 days`. */
-function capitalized(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
 
 const MODES = [
   { name: "schedule", label: "Schedule" },
@@ -44,11 +41,10 @@ const STEPS: Record<AgendaMode, string> = {
   year: "year",
 };
 
-const PHASES: Record<string, string> = {
-  work: "Work",
-  "short-break": "Short break",
-  "long-break": "Long break",
-};
+/** Returns the address of a note in the notes view, which shows the folder of the note. */
+function noteHref(path: string): string {
+  return `#/notes?note=${encodeURIComponent(path)}`;
+}
 
 function href(mode: AgendaMode, date?: string): string {
   return date === undefined ? `#/agenda/${mode}` : `#/agenda/${mode}?date=${date}`;
@@ -86,7 +82,7 @@ function header(mode: AgendaMode, date: string, title: string, back: string | nu
 }
 
 /** The things of one day: the tasks due and done, the journal note, and the pomodoros. */
-export function dayPanel(ctx: Context, day: Day): HTMLElement {
+function dayPanel(ctx: Context, day: Day): HTMLElement {
   const today = ctx.settings.today;
   return h(
     "div",
@@ -111,30 +107,23 @@ export function dayPanel(ctx: Context, day: Day): HTMLElement {
           "div",
           { class: "journal-missing" },
           h("p", { class: "muted" }, "No journal note for this day."),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "button",
-              onclick: (event: Event) =>
-                void busy(event.currentTarget as HTMLElement, async () => {
-                  try {
-                    const note = await journalNote(day.date);
-                    window.location.hash = `#/notes?path=journal&note=${encodeURIComponent(note.path)}`;
-                  } catch (error) {
-                    ctx.notify(errorText(error), true);
-                  }
-                }),
+          button("Create journal note", {
+            press: async () => {
+              try {
+                const note = await journalNote(day.date);
+                window.location.hash = noteHref(note.path);
+              } catch (error) {
+                ctx.notify(errorText(error), true);
+              }
             },
-            "Create journal note",
-          ),
+          }),
         )
       : group(
           "Journal",
           h(
             "a",
-            { class: "note-link", href: `#/notes?path=journal&note=${encodeURIComponent(day.journal.path)}` },
-            day.journal.label === "" ? day.journal.title : day.journal.label,
+            { class: "note-link", href: noteHref(day.journal.path) },
+            day.journal.label,
           ),
         ),
     day.sessions.length === 0
@@ -150,7 +139,7 @@ export function dayPanel(ctx: Context, day: Day): HTMLElement {
                 {},
                 h("span", { class: "mono muted" }, `${session.start.slice(11)} ${session.minutes}m`),
                 " ",
-                session.phase === "work" && session.task ? session.task : PHASES[session.phase] ?? session.phase,
+                session.phase === "work" && session.task ? session.task : PHASE_LABELS[session.phase],
               ),
             ),
           ),
@@ -170,7 +159,7 @@ async function schedule(ctx: Context): Promise<void> {
   const today = ctx.settings.today;
   const groups = new Map<string, typeof due>();
   for (const item of due) {
-    const key = item.date < today ? "overdue" : item.date;
+    const key = item.task.overdue ? "overdue" : item.date;
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   replace(
@@ -200,22 +189,23 @@ async function dayView(ctx: Context, date: string): Promise<void> {
 }
 
 async function weekView(ctx: Context, date: string): Promise<void> {
-  const monday = weekStart(date);
-  const days = await Promise.all([0, 1, 2, 3, 4, 5, 6].map((offset) => getDay(addDays(monday, offset))));
+  const days = await getWeek(date);
   if (!ctx.current()) {
     return;
   }
   const today = ctx.settings.today;
+  // The server decides where a week starts. A step is seven days from its first day.
+  const first = days[0]?.date ?? date;
   replace(
     ctx.shell.main,
-    header("week", date, `Week of ${shortDate(monday)}`, addDays(monday, -7), addDays(monday, 7)),
+    header("week", date, `Week of ${shortDate(first)}`, addDays(first, -7), addDays(first, 7)),
     days.map((day) =>
       group(
         `${shortDate(day.date)}${day.date === today ? ", today" : ""}`,
         day.due.length === 0 && day.done.length === 0 ? h("p", { class: "muted" }, "Nothing due") : null,
         day.due.length === 0 ? null : taskList(ctx, day.due),
         day.done.length === 0 ? null : taskList(ctx, day.done),
-        day.journal === null ? null : h("p", { class: "journal-line" }, `# ${day.journal.label || day.journal.title}`),
+        day.journal === null ? null : h("p", { class: "journal-line" }, `# ${day.journal.label}`),
       ),
     ),
   );
@@ -237,7 +227,7 @@ function marks(counts: DayCounts | undefined): HTMLElement[] {
     items.push(h("span", { class: "mark project" }, `+${name}`));
   }
   if (counts.journal !== null) {
-    items.push(h("span", { class: "mark journal" }, `# ${counts.journal.label || counts.journal.title}`));
+    items.push(h("span", { class: "mark journal" }, `# ${counts.journal.label}`));
   }
   return items;
 }

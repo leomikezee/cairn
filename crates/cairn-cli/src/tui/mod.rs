@@ -47,14 +47,14 @@ use ratatui::{DefaultTerminal, Terminal};
 use tui_input::InputRequest;
 use tui_input::backend::crossterm::EventHandler;
 
-use crate::app::{CliResult, Clock, Ctx};
+use crate::app::{CliResult, Ctx, read_clock};
 use crate::pomo;
 
 use self::keys::{Action, HelpAction};
 use self::preview::Previewer;
 use self::signals::EndSignals;
-use self::state::{App, Bar, Focus, Mode};
-use self::view::{Areas, BarPress};
+use self::state::{App, Bar, Drag, Mode};
+use self::view::{Areas, BarPress, Hit};
 use self::watch::Watch;
 
 /// The longest wait for an event. After it, the interface checks the
@@ -69,22 +69,6 @@ const PREVIEW_WAIT: Duration = Duration::from_millis(50);
 const MAX_BATCH: usize = 256;
 /// The number of rows that one step of the mouse wheel moves the selection.
 const WHEEL_ROWS: isize = 3;
-/// The message when a person asks for the editor and no editor is set.
-const NO_EDITOR: &str = "set $VISUAL or $EDITOR to edit a note";
-/// The message when a person asks to edit the config file and no editor is set.
-const NO_EDITOR_CONFIG: &str = "set $VISUAL or $EDITOR to edit the config file";
-/// The message when a person asks to edit the settings file of the vault
-/// and no editor is set.
-const NO_EDITOR_SETTINGS: &str = "set $VISUAL or $EDITOR to edit the vault settings";
-/// True if the terminal supports the keyboard enhancement flags of kitty.
-/// With them the terminal reports Esc apart from the start of an escape
-/// code, and a chord such as Ctrl+I apart from Tab. The first read checks
-/// the terminal, after raw mode is on.
-static ENHANCED_KEYS: OnceLock<bool> = OnceLock::new();
-
-fn enhanced_keys() -> bool {
-    *ENHANCED_KEYS.get_or_init(|| supports_keyboard_enhancement().unwrap_or(false))
-}
 /// The text between two lines of a timer command in the status line.
 const LINE_SEPARATOR: &str = "  ";
 /// How long a message that is not an error stays in the status line.
@@ -99,6 +83,25 @@ const ESCAPE_DOES_NOT_QUIT: &str = "nothing to go back from. q quits.";
 const MAIN_THREAD: &str = "main";
 /// The message for a paste while no input line is open.
 const PASTE_NEEDS_INPUT: &str = "paste into the input line, for example after a or /";
+/// True if the terminal supports the keyboard enhancement flags of kitty.
+/// With them the terminal reports Esc apart from the start of an escape
+/// code, and a chord such as Ctrl+I apart from Tab. The first read checks
+/// the terminal, after raw mode is on.
+static ENHANCED_KEYS: OnceLock<bool> = OnceLock::new();
+
+fn enhanced_keys() -> bool {
+    *ENHANCED_KEYS.get_or_init(|| supports_keyboard_enhancement().unwrap_or(false))
+}
+
+/// Returns true if an editor is set. Without one, the status line says how
+/// to set it. `what` is the thing that the person asked to edit, such as
+/// `a note`.
+fn has_editor(app: &mut App, ctx: &Ctx<'_>, what: &str) -> bool {
+    if ctx.editor.is_none() {
+        app.show_error(format!("set $VISUAL or $EDITOR to edit {what}"));
+    }
+    ctx.editor.is_some()
+}
 
 /// Runs the interface until the person quits.
 pub fn run(ctx: &mut Ctx<'_>) -> CliResult<()> {
@@ -234,7 +237,7 @@ fn event_loop(
         }
         // The interface stays open, so it reads the clock at each tick.
         // The date can change, and the timer needs the current time.
-        if let Some(clock) = Clock::read() {
+        if let Some(clock) = read_clock() {
             ctx.clock = clock;
             if app.today() != clock.today() {
                 app.set_today(clock.today());
@@ -268,8 +271,7 @@ fn event_loop(
         // the focus.
         app.set_narrow(view::narrow(screen));
         if dirty {
-            // The preview of a note scrolls only as far as its last row,
-            // and that depends on the size of its pane.
+            // The program for the preview needs the width of its pane.
             let areas = Areas::for_app(screen, app);
             // If the config file names a program for the preview of a
             // note, the preview is what the program prints for the
@@ -283,12 +285,15 @@ fn event_loop(
                 _ => None,
             };
             app.set_external_preview(external);
-            app.set_preview_limit(view::preview_overflow(app, &areas));
-            // The help screen scrolls only as far as its last row, and
-            // that depends on the size of the screen.
-            app.set_help_limit(view::help_overflow(app, screen));
             let shown = timer.as_ref().map(|(phase, text)| (*phase, text.as_str()));
-            terminal.draw(|frame| view::draw(frame, app, &mut list_state, shown))?;
+            // The preview of a note and the help screen scroll only as far
+            // as their last rows, and that depends on the size of the
+            // screen. The drawing measures it.
+            let mut viewport = None;
+            terminal.draw(|frame| viewport = view::draw(frame, app, &mut list_state, shown))?;
+            if let Some(viewport) = viewport {
+                app.set_viewport(viewport);
+            }
             dirty = false;
         }
         // Wait for an event. After a TICK without one, the loop checks
@@ -496,8 +501,7 @@ fn edit_note<F>(
 where
     F: FnOnce(&mut App, &mut Ctx<'_>) -> CliResult<Option<String>>,
 {
-    if ctx.editor.is_none() {
-        app.show_error(NO_EDITOR.to_string());
+    if !has_editor(app, ctx, "a note") {
         return Ok(());
     }
     let Some(path) = path(app, ctx)? else {
@@ -522,8 +526,7 @@ fn open_note_in_editor(
 /// exits. If the file is not valid, keeps the previous config and shows
 /// the error in the status line.
 fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal) -> CliResult<()> {
-    if ctx.editor.is_none() {
-        app.show_error(NO_EDITOR_CONFIG.to_string());
+    if !has_editor(app, ctx, "the config file") {
         return Ok(());
     }
     let Some(path) = ctx.config_path.clone() else {
@@ -559,8 +562,7 @@ fn edit_settings(
     ctx: &mut Ctx<'_>,
     terminal: &mut DefaultTerminal,
 ) -> CliResult<()> {
-    if ctx.editor.is_none() {
-        app.show_error(NO_EDITOR_SETTINGS.to_string());
+    if !has_editor(app, ctx, "the vault settings") {
         return Ok(());
     }
     hand_over(ctx, terminal, |ctx| crate::editor::open(ctx, SETTINGS_FILE))??;
@@ -633,8 +635,8 @@ fn apply(
         Action::MoveTo(list) => app.move_to_list(&mut ctx.storage, list)?,
         Action::Archive => app.archive(&mut ctx.storage)?,
         Action::StartWork => {
-            let task = app.current_task_text();
-            let result = pomo::start_work(ctx, task.as_deref(), None);
+            let task = app.current_task_line();
+            let result = pomo::start_work(ctx, task.as_ref(), None);
             show_timer_result(app, result);
         }
         Action::StartBreak => {
@@ -743,112 +745,55 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
         // A drag of the line between two panes moves the line. The drag
         // goes on until the button goes up, also when the mouse leaves the
         // line.
-        MouseEventKind::Drag(MouseButton::Left) => {
+        MouseEventKind::Drag(MouseButton::Left) => match app.drag() {
             // A drag of a scrollbar scrolls the pane to the place of the
             // mouse, also when the mouse leaves the scrollbar.
-            if let Some(bar) = app.bar_drag() {
+            Some(Drag::Bar(bar)) => {
                 let place = areas.bar_place(bar, mouse.row, bar_last(bar, areas, app));
                 scroll_bar_to(bar, place, areas, app);
-            } else if let Some(divider) = app.drag() {
-                app.move_divider(divider, areas.place_of(mouse.column));
-            } else if let Some(index) =
-                areas.row_at(mouse.column, mouse.row, offset, app.rows().len())
-            {
-                // A drag of a task goes to the row under the mouse. The
-                // task moves when the button goes up.
-                app.drag_row_to(index);
             }
-        }
-        MouseEventKind::Up(MouseButton::Left) => {
-            app.set_drag(None);
-            app.set_bar_drag(None);
-        }
+            Some(Drag::Divider(divider)) => {
+                app.move_divider(divider, areas.place_of(mouse.column));
+            }
+            // A drag of a task goes to the row under the mouse. The task
+            // moves when the button goes up.
+            Some(Drag::Row { .. }) => {
+                let rows = app.rows().len();
+                if let Some(index) = areas.row_at(mouse.column, mouse.row, offset, rows) {
+                    app.drag_row_to(index);
+                }
+            }
+            None => {}
+        },
+        MouseEventKind::Up(MouseButton::Left) => app.set_drag(None),
+        // The layout says what is at the place of the mouse, and the state
+        // says what a click on a row or on a day does.
         MouseEventKind::Down(MouseButton::Left) => {
-            let (column, row) = (mouse.column, mouse.row);
-            let detail_rows = app.detail_rows().len();
-            // The day of a grid of days under the mouse, with the selected
-            // day. A click on another place of the grid, such as its border
-            // or the space next to the days, is a click on the pane.
-            let clicked_day = app
-                .grid_day()
-                .zip(app.agenda_view())
-                .and_then(|(day, view)| {
-                    areas
-                        .day_at(column, row, view, day, app.ganzhi())
-                        .map(|clicked| (clicked, day))
-                });
-            if let Some(tab) = areas.tab_at(column, row) {
-                app.set_tab(tab);
-            } else if let Some(bar) = areas.bar_at(column, row, app) {
+            match areas.hit(mouse.column, mouse.row, offset, app) {
+                Some(Hit::Tab(tab)) => app.set_tab(tab),
                 // A press on an arrow of a scrollbar scrolls one row. A
                 // press on its track scrolls the pane to that place, and a
                 // drag of the scrollbar starts. The focus stays where it
                 // is, as it does for the wheel.
-                match areas.bar_press(bar, row, bar_last(bar, areas, app)) {
-                    BarPress::Up => scroll_bar_by(bar, -1, areas, offset, app),
-                    BarPress::Down => scroll_bar_by(bar, 1, areas, offset, app),
-                    BarPress::To(place) => {
-                        app.set_bar_drag(Some(bar));
-                        scroll_bar_to(bar, place, areas, app);
+                Some(Hit::Bar(bar)) => {
+                    match areas.bar_press(bar, mouse.row, bar_last(bar, areas, app)) {
+                        BarPress::Up => scroll_bar_by(bar, -1, areas, offset, app),
+                        BarPress::Down => scroll_bar_by(bar, 1, areas, offset, app),
+                        BarPress::To(place) => {
+                            app.set_drag(Some(Drag::Bar(bar)));
+                            scroll_bar_to(bar, place, areas, app);
+                        }
                     }
                 }
-            } else if let Some(divider) = areas.divider_at(column, row) {
-                app.set_drag(Some(divider));
-            } else if let Some(view) = areas.view_at(column, row) {
-                app.set_view(view);
-            } else if areas.in_preview(column, row) {
-                app.set_focus(Focus::Preview);
-            } else if let Some(index) = areas.detail_row_at(column, row, app, detail_rows) {
-                // A click on a row of the details pane selects it, and a
-                // second click on it goes to its note, folder, or project.
-                if app.focus() == Focus::Detail && index == app.detail_selected() {
-                    app.enter();
-                } else {
-                    app.set_focus(Focus::Detail);
-                    // The pane does not take the focus if it has no row to
-                    // select.
-                    if app.focus() == Focus::Detail {
-                        app.select(index);
-                    }
-                }
-            } else if let Some((clicked, day)) = clicked_day {
-                // A click on a day of a grid selects the day, and a second
-                // click on it opens the view with more detail. The grid
-                // has the focus after the click.
-                app.set_focus(Focus::List);
-                if clicked == day {
-                    app.zoom_in();
-                } else {
-                    app.select_day(clicked);
-                }
-            } else if let Some(index) =
-                areas.parent_row_at(column, row, app, app.parent_rows().len())
-            {
-                // A click on a row of the first column selects it, and a
-                // second click on it opens it.
-                if app.focus() == Focus::Parent && index == app.parent_cursor() {
-                    app.enter();
-                } else {
-                    app.set_focus(Focus::Parent);
-                    app.select(index);
-                }
-            } else if let Some(index) = areas.row_at(column, row, offset, app.rows().len()) {
-                app.set_focus(Focus::List);
-                // A second click on a folder opens it.
-                if index == app.selected() {
-                    app.open_selected();
-                } else {
-                    app.select(index);
-                }
-                // The press can be the start of a drag that moves the task.
-                app.start_row_drag(index);
-            } else if let Some(pane) = areas.pane_at(column, row) {
+                Some(Hit::Divider(divider)) => app.set_drag(Some(Drag::Divider(divider))),
+                Some(Hit::View(view)) => app.set_view(view),
+                Some(Hit::Row(pane, index)) => app.click(pane, index),
+                Some(Hit::Day(day)) => app.click_day(day),
                 // A click on the border of a pane, or on a place of it
                 // without a row, only gives the pane the focus. A pane that
                 // cannot have the focus leaves the focus where it is.
-                if app.panes().contains(&pane) {
-                    app.set_focus(pane);
-                }
+                Some(Hit::Pane(pane)) if app.panes().contains(&pane) => app.set_focus(pane),
+                Some(Hit::Pane(_)) | None => {}
             }
         }
         MouseEventKind::ScrollDown => on_wheel(1, mouse, areas, offset, app),
@@ -914,7 +859,7 @@ fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &
 #[cfg(test)]
 mod tests {
     use super::state::testing::{app_with, today};
-    use super::state::{AgendaView, Tab};
+    use super::state::{AgendaView, Focus, Tab, Viewport};
     use super::*;
     use cairn_core::Date;
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
@@ -940,6 +885,15 @@ mod tests {
             long.push_str(&format!("\nline {number}\n"));
         }
         long
+    }
+
+    /// Sets how far the preview of a note scrolls, as the event loop does
+    /// after each drawing of the screen.
+    fn set_preview_limit(app: &mut App, limit: usize) {
+        app.set_viewport(Viewport {
+            preview_limit: limit,
+            help_limit: 0,
+        });
     }
 
     fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
@@ -1243,7 +1197,7 @@ mod tests {
         // The drawing of the screen sets the limit, as the event loop does.
         let limit = view::preview_overflow(&app, &areas);
         assert!(limit > 0);
-        app.set_preview_limit(limit);
+        set_preview_limit(&mut app, limit);
         let frame = areas.preview_frame.expect("a note has a preview");
         let column = frame.x + frame.width - 1;
         let (top, bottom) = (frame.y + 1, frame.y + frame.height - 2);
@@ -1292,19 +1246,17 @@ mod tests {
         assert_eq!(app.preview_scroll(), 0);
 
         // A click on the preview gives it the focus. The keys then scroll
-        // it. Without a screen, it stops at the last line of the note: 1
-        // line of the header, 1 empty line, and 81 lines of text.
+        // it.
         let click = MouseEventKind::Down(MouseButton::Left);
         on_mouse(mouse(click, column, row), &areas, 0, &mut app);
         assert_eq!(app.focus(), Focus::Preview);
         app.move_by(2);
         assert_eq!(app.preview_scroll(), 2);
-        app.select_last();
-        assert_eq!(app.preview_scroll(), 82);
         // The screen sets how far the preview scrolls. The limit is the
         // number of rows that do not fit in the pane.
         let limit = view::preview_overflow(&app, &areas);
-        app.set_preview_limit(limit);
+        set_preview_limit(&mut app, limit);
+        app.select_last();
         assert_eq!(app.preview_scroll(), limit);
         app.select_first();
         assert_eq!(app.preview_scroll(), 0);
@@ -1316,7 +1268,7 @@ mod tests {
         app.move_by(1);
         let areas = Areas::for_app(screen, &app);
         assert_eq!(view::preview_overflow(&app, &areas), 0);
-        app.set_preview_limit(view::preview_overflow(&app, &areas));
+        set_preview_limit(&mut app, 0);
         on_mouse(mouse(down, column, row), &areas, 0, &mut app);
         assert_eq!(app.preview_scroll(), 0);
     }

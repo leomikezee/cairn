@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use cairn_core::storage::SEPARATOR;
 
-use crate::app::{CliError, CliResult, Ctx, run_command};
+use crate::app::{CliError, CliResult, Ctx};
+use crate::command::run_command;
 
 /// The text in a word of `line_arg` that becomes the line number.
 pub const LINE_PLACEHOLDER: &str = "{line}";
@@ -47,8 +48,8 @@ pub fn line_arg_words(line_arg: &str) -> CliResult<Vec<String>> {
 }
 
 /// Opens a file of the vault in the editor and waits for the editor to
-/// exit. Prints a hint if no editor is set. The full-screen interface calls
-/// this function too, after it gives the terminal to the editor.
+/// exit. The full-screen interface calls this function too, after it gives
+/// the terminal to the editor.
 pub fn open(ctx: &mut Ctx<'_>, path: &str) -> CliResult<()> {
     let file = vault_file(ctx, path);
     open_file(ctx, &file)
@@ -64,7 +65,6 @@ pub fn open_at(ctx: &mut Ctx<'_>, path: &str, line: usize) -> CliResult<()> {
 }
 
 /// Opens any file path in the editor and waits for the editor to exit.
-/// Prints a hint if no editor is set.
 pub fn open_file(ctx: &mut Ctx<'_>, file: &Path) -> CliResult<()> {
     run_editor(ctx, vec![file.as_os_str().to_os_string()])
 }

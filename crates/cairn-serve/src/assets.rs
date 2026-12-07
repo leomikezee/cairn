@@ -5,6 +5,7 @@
 //! The manifest, the icons, and the service worker make the app a PWA that
 //! a computer or a phone can install.
 
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Arc, LazyLock};
 
 use axum::Router;
@@ -29,8 +30,12 @@ pub const MANIFEST_PATH: &str = "/manifest.webmanifest";
 /// The path of the service worker. Its scope is the folder of its path, so
 /// it must be at the root to serve the whole app.
 pub const WORKER_PATH: &str = "/sw.js";
-/// The start of the path of each icon.
-pub const ICONS_PREFIX: &str = "/icons/";
+/// The paths of the icons, as the manifest names them.
+pub const ICON_PATHS: [&str; 3] = [
+    "/icons/icon-128.png",
+    "/icons/icon-256.png",
+    "/icons/icon-512.png",
+];
 
 const INDEX: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/app.js"));
@@ -41,6 +46,8 @@ const WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/sw.js"));
 const ICON_128: &[u8] = include_bytes!("../../../icons/icon_128.png");
 const ICON_256: &[u8] = include_bytes!("../../../icons/icon_256.png");
 const ICON_512: &[u8] = include_bytes!("../../../icons/icon_512.png");
+/// The icons in the order of [`ICON_PATHS`].
+const ICONS: [&[u8]; 3] = [ICON_128, ICON_256, ICON_512];
 
 /// The text in the service worker that the version of the files replaces.
 const VERSION_SLOT: &str = "__CAIRN_VERSION__";
@@ -62,12 +69,13 @@ static VERSIONED_WORKER: LazyLock<String> = LazyLock::new(|| {
     WORKER.replace(VERSION_SLOT, &version)
 });
 
-/// Returns a hash of the files of the app, FNV-1a with 64 bits. It only has
-/// to change when a file changes, so a simple hash is enough.
+/// Returns a hash of the files of the app. It only has to change when a
+/// file changes, and to stay the same while one binary runs and runs again.
+/// The hasher of the standard library does both, because a new one always
+/// starts with the same keys. Another version of Rust can give another
+/// hash, and then the browsers load the files one more time.
 fn files_hash() -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0100_0000_01b3;
-    let mut hash = OFFSET;
+    let mut hasher = DefaultHasher::new();
     for file in [
         INDEX.as_bytes(),
         SCRIPT.as_bytes(),
@@ -76,16 +84,17 @@ fn files_hash() -> u64 {
         MANIFEST.as_bytes(),
         ICON_512,
     ] {
-        for byte in file {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(PRIME);
-        }
+        hasher.write(file);
     }
-    hash
+    hasher.finish()
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new()
+    let icons = ICON_PATHS.into_iter().zip(ICONS);
+    let routes = icons.fold(Router::new(), |routes, (path, icon)| {
+        routes.route(path, get(move || async move { file(PNG, icon) }))
+    });
+    routes
         .route(INDEX_PATH, get(|| async { file(HTML, INDEX) }))
         .route(SCRIPT_PATH, get(|| async { file(JAVASCRIPT, SCRIPT) }))
         .route(EDITOR_PATH, get(|| async { file(JAVASCRIPT, EDITOR) }))
@@ -98,9 +107,6 @@ pub fn routes() -> Router<Arc<AppState>> {
             WORKER_PATH,
             get(|| async { file(JAVASCRIPT, VERSIONED_WORKER.as_str()) }),
         )
-        .route("/icons/icon-128.png", get(|| async { file(PNG, ICON_128) }))
-        .route("/icons/icon-256.png", get(|| async { file(PNG, ICON_256) }))
-        .route("/icons/icon-512.png", get(|| async { file(PNG, ICON_512) }))
 }
 
 /// Returns true for a file that a browser may load without the token: the
@@ -108,10 +114,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 /// them holds data of the vault. A browser loads the manifest and the icons
 /// without its cookie.
 pub fn is_open(path: &str) -> bool {
-    path == STYLE_PATH
-        || path == MANIFEST_PATH
-        || path == WORKER_PATH
-        || path.starts_with(ICONS_PREFIX)
+    path == STYLE_PATH || path == MANIFEST_PATH || path == WORKER_PATH || ICON_PATHS.contains(&path)
 }
 
 /// Returns an embedded file with its type.

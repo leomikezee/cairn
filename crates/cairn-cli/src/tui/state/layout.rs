@@ -10,29 +10,21 @@ impl App {
         self.splits
     }
 
-    /// Returns the line that the mouse drags.
-    pub fn drag(&self) -> Option<Divider> {
+    /// Returns the thing that the mouse drags.
+    pub fn drag(&self) -> Option<Drag> {
         self.drag
     }
 
-    /// Starts or ends the drag of a line between two panes.
-    pub fn set_drag(&mut self, divider: Option<Divider>) {
-        self.drag = divider;
+    /// Starts the drag of a line between two panes or of a scrollbar, or
+    /// ends the drag when the mouse button goes up.
+    pub fn set_drag(&mut self, drag: Option<Drag>) {
+        self.drag = drag;
     }
 
-    /// Returns the scrollbar that the mouse drags.
-    pub fn bar_drag(&self) -> Option<Bar> {
-        self.bar_drag
-    }
-
-    /// Starts or ends the drag of a scrollbar.
-    pub fn set_bar_drag(&mut self, bar: Option<Bar>) {
-        self.bar_drag = bar;
-    }
-
-    /// Returns true if the tasks of the list are in the order of their
-    /// file, so that a person can move a task to another row.
-    pub(super) fn in_file_order(&self) -> bool {
+    /// Returns true if the list has the focus and its tasks are in the
+    /// order of their file, so that a person can move a task to another
+    /// row. Only the Inbox tab and the Next tab are in that order.
+    pub fn in_file_order(&self) -> bool {
         self.focus == Focus::List && matches!(self.tab, Tab::Inbox | Tab::Next)
     }
 
@@ -49,33 +41,44 @@ impl App {
     /// down on it. A drag starts only in a tab that shows the tasks in the
     /// order of their file.
     pub fn start_row_drag(&mut self, index: usize) {
-        self.row_drag =
-            (self.in_file_order() && self.list_of_row(index).is_some()).then_some((index, index));
+        if self.in_file_order() && self.list_of_row(index).is_some() {
+            self.drag = Some(Drag::Row {
+                from: index,
+                over: index,
+            });
+        } else if self.row_drag().is_some() {
+            self.drag = None;
+        }
     }
 
     /// Moves the drag of a task to the row under the mouse. A task moves
     /// only in its own list, so a row of another list is not a place for
     /// it.
     pub fn drag_row_to(&mut self, index: usize) {
-        let Some((from, _)) = self.row_drag else {
+        let Some((from, _)) = self.row_drag() else {
             return;
         };
         if self.list_of_row(from).is_some() && self.list_of_row(from) == self.list_of_row(index) {
-            self.row_drag = Some((from, index));
+            self.drag = Some(Drag::Row { from, over: index });
         }
     }
 
     /// Returns the drag of a task: the row where it started, and the row
     /// under the mouse.
     pub fn row_drag(&self) -> Option<(usize, usize)> {
-        self.row_drag
+        match self.drag {
+            Some(Drag::Row { from, over }) => Some((from, over)),
+            _ => None,
+        }
     }
 
     /// Ends the drag of a task, when the mouse button goes up. Returns the
     /// row where the drag started and the row where it ended, if the task
     /// goes to another row.
     pub fn end_row_drag(&mut self) -> Option<(usize, usize)> {
-        self.row_drag.take().filter(|(from, to)| from != to)
+        let ended = self.row_drag()?;
+        self.drag = None;
+        Some(ended).filter(|(from, to)| from != to)
     }
 
     /// Moves the task of one row to the place of another row of the same
@@ -108,11 +111,11 @@ impl App {
         other: usize,
     ) -> CliResult<()> {
         let moved = self.change(storage, |vault| {
-            vault.reorder(kind, index, other)?;
+            vault.reorder(TaskRef::new(kind, index), other)?;
             Ok(format!("moved to {}", task_ref(kind, other)))
         })?;
         if moved {
-            self.select_task(kind, other);
+            self.select_kind(&RowKind::Task(kind, other));
         }
         Ok(())
     }

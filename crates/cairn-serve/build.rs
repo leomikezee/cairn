@@ -12,8 +12,6 @@ use std::process::Command;
 
 /// The folder of the web UI. A change in it builds the bundles again.
 const WEB_DIR: &str = "web";
-/// The icons of the app, outside the crate. A change of one builds again.
-const ICONS_DIR: &str = "../../icons";
 /// Each entry point of the TypeScript, the name of its bundle in the output
 /// folder of the build, and the form of the bundle. The page loads the app
 /// as a module. A service worker is a classic script in every browser, so
@@ -39,27 +37,29 @@ const ESBUILD: &str = "esbuild";
 const TARGET: &str = "es2022";
 
 fn main() {
+    // The server embeds the icons with `include_bytes!`, so the compiler
+    // follows them. This script does not read them.
     println!("cargo::rerun-if-changed={WEB_DIR}");
-    println!("cargo::rerun-if-changed={ICONS_DIR}");
     println!("cargo::rerun-if-env-changed={ESBUILD_VARIABLE}");
 
     let out_dir =
         PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR for a build script"));
-    let esbuild = env::var_os(ESBUILD_VARIABLE).unwrap_or_else(|| OsString::from(ESBUILD));
-    for (entry, bundle, format) in BUNDLES {
-        bundle_one(&esbuild, entry, &out_dir.join(bundle), format);
-    }
-}
-
-/// Bundles one entry point into one file.
-fn bundle_one(esbuild: &OsString, entry: &str, bundle: &Path, format: &str) {
-    let mut outfile = OsString::from("--outfile=");
-    outfile.push(bundle);
     let vendor = PathBuf::from(
         env::var_os("CARGO_MANIFEST_DIR")
             .expect("cargo sets CARGO_MANIFEST_DIR for a build script"),
     )
     .join(VENDOR_DIR);
+    let esbuild = env::var_os(ESBUILD_VARIABLE).unwrap_or_else(|| OsString::from(ESBUILD));
+    for (entry, bundle, format) in BUNDLES {
+        bundle_one(&esbuild, &vendor, entry, &out_dir.join(bundle), format);
+    }
+}
+
+/// Bundles one entry point into one file. `vendor` is the folder of the
+/// packages that the repository keeps.
+fn bundle_one(esbuild: &OsString, vendor: &Path, entry: &str, bundle: &Path, format: &str) {
+    let mut outfile = OsString::from("--outfile=");
+    outfile.push(bundle);
     let status = Command::new(esbuild)
         .env("NODE_PATH", vendor)
         .arg(entry)

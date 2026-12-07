@@ -1,24 +1,26 @@
 //! The pomodoro timer and the log of work sessions.
 //!
 //! A [`Timer`] belongs to the vault. It records when a phase started and how
-//! long the phase is. [`save_timer`] stores it in `pomodoro.state` in the
-//! vault root, so every device and every front end that opens the vault
-//! shows the same timer. A command reads the stored timer and compares it
-//! with the current time, so no process needs to run while the timer runs.
+//! long the phase is. [`start`] stores it in `pomodoro.state` in the vault
+//! root, so every device and every front end that opens the vault shows the
+//! same timer. A command reads the stored timer and compares it with the
+//! current time, so no process needs to run while the timer runs.
 //!
 //! A [`Session`] is one finished phase: a work session or a break. The
 //! sessions are lines of `pomodoro.txt` in the vault, so they sync with the
 //! rest of the vault.
 //!
 //! This module does not read the clock. The caller passes the current time.
+//! It also has the lines that tell a person what a start or a stop did, so
+//! that every front end says the same thing.
 
 use serde::{Deserialize, Serialize};
 
-use crate::date::{Date, LocalTime, TIME_SEPARATOR};
+use crate::date::{DATE_TIME_SEPARATOR, Date, LocalTime, TIME_SEPARATOR};
 use crate::error::{Error, Result};
 use crate::storage::Storage;
 use crate::task::Task;
-use crate::todo_file::{CR, CRLF, LF};
+use crate::todo_file::{CR, CRLF, LF, is_one_line};
 
 /// The file in the vault root that holds the log of work sessions.
 pub const LOG_FILE: &str = "pomodoro.txt";
@@ -34,21 +36,33 @@ const MINUTES_SUFFIX: char = 'm';
 /// The text before the name of a break in a line of the log, as in
 /// `phase:short-break`.
 const PHASE_PREFIX: &str = "phase:";
-/// The character between the parts of a line of the log, and between the
-/// date and the time of a stored timer.
+/// The character between the parts of a line of the log.
 const PART_SEPARATOR: char = ' ';
 /// The number of parts before the text in a line of the log: the date, the
 /// time, and the length.
 const HEAD_PARTS: usize = 3;
-/// The character between the key and the value of a line of a stored timer.
-const STATE_SEPARATOR: char = '=';
 
-/// The keys of the lines of a stored timer.
-const KEY_PHASE: &str = "phase";
-const KEY_STARTED_AT: &str = "started_at";
-const KEY_SECONDS: &str = "seconds";
-const KEY_STARTED_LOCAL: &str = "started_local";
-const KEY_TASK: &str = "task";
+/// The file of a stored timer, which is TOML. The names of the fields are
+/// the keys of the file, and the order of the fields is the order of its
+/// lines. `specs/vault-format.md` specifies the file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredTimer {
+    /// The name of the phase, as [`Phase::name`] gives it.
+    phase: String,
+    started_at: i64,
+    seconds: i64,
+    /// The start as `YYYY-MM-DD HH:MM`. It is a text and not a TOML date,
+    /// so that it is the same text as in the log.
+    started_local: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
+}
+
+/// The line that a front end shows when no timer is stored.
+pub const NO_TIMER: &str = "no timer runs";
+/// The text between the time and the task in the line of a timer.
+const TASK_INDENT: &str = "  ";
 
 /// One part of the pomodoro cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,12 +143,6 @@ impl Lengths {
     }
 }
 
-/// Returns a time as `YYYY-MM-DD HH:MM`. The log shows the start of a
-/// session in this form.
-fn local_text(local: LocalTime) -> String {
-    format!("{}{PART_SEPARATOR}{}", local.date(), local.time())
-}
-
 /// Parses `YYYY-MM-DD` and `HH:MM`.
 fn parse_local(date: &str, time: &str) -> Option<LocalTime> {
     LocalTime::parse_time(Date::parse(date)?, time)
@@ -172,7 +180,7 @@ impl Timer {
             ));
         }
         let task = match task.map(str::trim) {
-            Some(text) if text.contains('\n') || text.contains('\r') => {
+            Some(text) if !is_one_line(text) => {
                 return Err(Error::Invalid(
                     "the task of a timer must be a single line".into(),
                 ));
@@ -212,7 +220,7 @@ impl Timer {
 
     /// Returns what a stop at the time `now` does. The caller logs a
     /// finished session and removes the stored timer.
-    pub fn stop(&self, now: i64) -> Stopped {
+    fn stop(&self, now: i64) -> Stopped {
         if self.is_finished(now) {
             Stopped::Finished(self.session())
         } else {
@@ -231,63 +239,102 @@ impl Timer {
         }
     }
 
-    /// Returns the text that a front end stores for the timer. The text has
-    /// one `key=value` line for each field.
-    pub fn to_text(&self) -> String {
-        let mut text = String::new();
-        let mut line = |key: &str, value: &str| {
-            text.push_str(key);
-            text.push(STATE_SEPARATOR);
-            text.push_str(value);
-            text.push('\n');
-        };
-        line(KEY_PHASE, self.phase.name());
-        line(KEY_STARTED_AT, &self.started_at.to_string());
-        line(KEY_SECONDS, &self.seconds.to_string());
-        line(KEY_STARTED_LOCAL, &local_text(self.started_local));
-        if let Some(task) = &self.task {
-            line(KEY_TASK, task);
-        }
-        text
+    /// Returns the text that says that the phase is over, such as
+    /// `work is over`.
+    pub fn over(&self) -> String {
+        format!("{} is over", self.phase.name())
     }
 
-    /// Parses the text of [`Timer::to_text`].
+    /// Returns one line that shows the phase, the time, and the task at
+    /// the time `now`, such as `work 18:42  Order the tiles`. After the end
+    /// of the phase, the line says how long ago the phase ended.
+    pub fn describe(&self, now: i64) -> String {
+        let remaining = self.remaining(now);
+        let mut line = if remaining > 0 {
+            format!("{} {}", self.phase.name(), format_clock(remaining))
+        } else {
+            format!("{}, {} ago", self.over(), format_clock(remaining))
+        };
+        if let Some(task) = &self.task {
+            line.push_str(TASK_INDENT);
+            line.push_str(task);
+        }
+        line
+    }
+
+    /// Returns the text of the file that stores the timer: TOML with one
+    /// line for each field.
+    pub fn to_text(&self) -> Result<String> {
+        let stored = StoredTimer {
+            phase: self.phase.name().to_string(),
+            started_at: self.started_at,
+            seconds: self.seconds,
+            started_local: self.started_local.to_string(),
+            task: self.task.clone(),
+        };
+        toml::to_string(&stored)
+            .map_err(|error| Error::Invalid(format!("cannot write {TIMER_FILE}: {error}")))
+    }
+
+    /// Parses the text of [`Timer::to_text`]. A text that is not TOML, a
+    /// key that the file does not have, and a value that no timer has are
+    /// all the same error: the file does not hold a valid timer.
     pub fn parse(text: &str) -> Result<Timer> {
-        let value = |key: &str| stored_value(text, key);
         let broken = || Error::Invalid(format!("{TIMER_FILE} does not hold a valid timer"));
-        let phase = value(KEY_PHASE).and_then(Phase::parse).ok_or_else(broken)?;
-        let started_at: i64 = value(KEY_STARTED_AT)
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(broken)?;
-        let seconds: i64 = value(KEY_SECONDS)
-            .and_then(|value| value.parse().ok())
-            .filter(|seconds| *seconds > 0)
-            .ok_or_else(broken)?;
-        let started_local = value(KEY_STARTED_LOCAL)
-            .and_then(|value| value.split_once(PART_SEPARATOR))
+        let stored: StoredTimer = toml::from_str(text).map_err(|_| broken())?;
+        let phase = Phase::parse(&stored.phase).ok_or_else(broken)?;
+        if stored.seconds <= 0 {
+            return Err(broken());
+        }
+        let started_local = stored
+            .started_local
+            .split_once(DATE_TIME_SEPARATOR)
             .and_then(|(date, time)| parse_local(date, time))
             .ok_or_else(broken)?;
-        let task = value(KEY_TASK)
+        let task = stored
+            .task
+            .as_deref()
             .map(str::trim)
             .filter(|task| !task.is_empty())
             .map(str::to_string);
         Ok(Timer {
             phase,
-            started_at,
-            seconds,
+            started_at: stored.started_at,
+            seconds: stored.seconds,
             started_local,
             task,
         })
     }
 }
 
-/// Returns the value of the first `key=value` line of a stored timer that
-/// has this key.
-fn stored_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines()
-        .filter_map(|line| line.split_once(STATE_SEPARATOR))
-        .find(|(k, _)| *k == key)
-        .map(|(_, value)| value)
+/// What a stop of the timer does with the phase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    /// The phase ran to its end, and its session goes to the log.
+    Finished(Session),
+    /// The person stopped the phase before its end. The log does not get
+    /// it. The values are the phase and the seconds that passed.
+    Early(Phase, i64),
+}
+
+impl Stopped {
+    /// Returns the line that tells a person what the stop did.
+    pub fn message(&self) -> String {
+        match self {
+            Stopped::Finished(session) => session.logged(),
+            Stopped::Early(phase, elapsed) => format!(
+                "stopped the {} timer after {}. The log does not get a session.",
+                phase.name(),
+                format_clock(*elapsed)
+            ),
+        }
+    }
+}
+
+/// Returns the line that tells a person what [`stop_timer`] did. Without a
+/// stored timer, the line is [`NO_TIMER`].
+pub fn stop_message(stopped: Option<&Stopped>) -> String {
+    stopped.map_or_else(|| NO_TIMER.to_string(), Stopped::message)
 }
 
 /// One finished phase. A session is one line of the log. A work session has
@@ -314,8 +361,7 @@ impl Session {
     pub fn to_line(&self) -> String {
         let head = format!(
             "{}{PART_SEPARATOR}{}{MINUTES_SUFFIX}",
-            local_text(self.start),
-            self.minutes
+            self.start, self.minutes
         );
         if self.phase.is_break() {
             format!("{head}{PART_SEPARATOR}{PHASE_PREFIX}{}", self.phase.name())
@@ -326,12 +372,19 @@ impl Session {
         }
     }
 
+    /// Returns the line that tells a person that the session went to the
+    /// log. A break goes to the log too, so the log shows the whole time of
+    /// the pomodoro cycle.
+    pub fn logged(&self) -> String {
+        format!("logged  {}", self.to_line())
+    }
+
     /// Parses a line of the log. Returns `None` for a line in another form.
     ///
     /// The reader is lenient where a person can type a line by hand: the
     /// spaces around the text do not matter, and the length is any number
     /// that `u32` reads, such as `025`.
-    pub fn parse(line: &str) -> Option<Session> {
+    fn parse(line: &str) -> Option<Session> {
         let mut parts = line.trim_end().splitn(HEAD_PARTS + 1, PART_SEPARATOR);
         let start = parse_local(parts.next()?, parts.next()?)?;
         let minutes: u32 = parts.next()?.strip_suffix(MINUTES_SUFFIX)?.parse().ok()?;
@@ -370,22 +423,24 @@ pub fn load_timer<S: Storage + ?Sized>(storage: &S) -> Result<Option<Timer>> {
 
 /// Stores a timer in the vault. It replaces a timer that the vault stores.
 /// The write is complete or absent, so a reader never sees half a timer.
-pub fn save_timer<S: Storage + ?Sized>(storage: &mut S, timer: &Timer) -> Result<()> {
-    storage.write(TIMER_FILE, &timer.to_text())
+fn save_timer<S: Storage + ?Sized>(storage: &mut S, timer: &Timer) -> Result<()> {
+    storage.write(TIMER_FILE, &timer.to_text()?)
 }
 
 /// Removes the timer that the vault stores. Succeeds if no timer is stored.
-pub fn clear_timer<S: Storage + ?Sized>(storage: &mut S) -> Result<()> {
+fn clear_timer<S: Storage + ?Sized>(storage: &mut S) -> Result<()> {
     storage.remove(TIMER_FILE)
 }
 
 /// The phase that [`start`] starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start<'a> {
-    /// A work session, on a task or on nothing. Without `minutes`, the
-    /// session has the length of the settings.
+    /// A work session, on a task or on nothing. The timer and the log get
+    /// the body of the task, without the priority and the dates at the
+    /// start of its line. Without `minutes`, the session has the length of
+    /// the settings.
     Work {
-        task: Option<&'a str>,
+        task: Option<&'a Task>,
         minutes: Option<u32>,
     },
     /// A break. Without `long`, the work sessions of the day in the log
@@ -402,6 +457,36 @@ pub struct Started {
     pub logged: Option<Session>,
     /// The timer that runs now.
     pub timer: Timer,
+}
+
+impl Started {
+    /// Returns the lines that tell a person what the start did: the line
+    /// about the session that went to the log, if there is one, and the
+    /// line of the new timer at the time `now`.
+    pub fn lines(&self, now: i64) -> Vec<String> {
+        let mut lines: Vec<String> = self.logged.iter().map(Session::logged).collect();
+        lines.push(self.timer.describe(now));
+        lines
+    }
+}
+
+/// Returns the session that goes to the log before a new phase starts.
+///
+/// - Without a stored timer, nothing goes to the log.
+/// - A timer that still runs blocks a new phase, so the call returns
+///   [`Error::TimerRuns`].
+/// - A phase that ran to its end goes to the log, so a person who starts
+///   the next phase without a stop does not lose the session.
+///
+/// The caller removes the stored timer after it logged the session.
+fn settle(stored: Option<&Timer>, now: i64) -> Result<Option<Session>> {
+    match stored {
+        None => Ok(None),
+        Some(timer) if !timer.is_finished(now) => {
+            Err(Error::TimerRuns(timer.phase, timer.remaining(now)))
+        }
+        Some(timer) => Ok(Some(timer.session())),
+    }
 }
 
 /// Starts a phase in the vault, as every front end does it.
@@ -421,17 +506,26 @@ pub fn start<S: Storage + ?Sized>(
 ) -> Result<Started> {
     let logged = settle(load_timer(storage)?.as_ref(), now)?;
     let timer = match start {
-        Start::Work { task, minutes } => Timer::start(
-            Phase::Work,
-            minutes.unwrap_or(lengths.work),
-            now,
-            local,
-            task,
-        )?,
+        Start::Work { task, minutes } => {
+            let text = task.map(task_text);
+            Timer::start(
+                Phase::Work,
+                minutes.unwrap_or(lengths.work),
+                now,
+                local,
+                text.as_deref(),
+            )?
+        }
         Start::Break { long, minutes } => {
+            // The work sessions of the day in the log choose the break, and
+            // the session that this call logs is one of them.
             let mut sessions = read_log(storage)?;
             sessions.extend(logged.clone());
-            let phase = next_break(lengths, &sessions, local.date(), long);
+            let phase = if long {
+                Phase::LongBreak
+            } else {
+                lengths.next_break(sessions_on(&sessions, local.date()))
+            };
             Timer::start(
                 phase,
                 minutes.unwrap_or(lengths.minutes(phase)),
@@ -473,7 +567,7 @@ pub fn read_log<S: Storage + ?Sized>(storage: &S) -> Result<Vec<Session>> {
 /// already has, including a line in another form. The new line gets the
 /// line ending of the first line of the log, so a log with CRLF line
 /// endings keeps them.
-pub fn append_session<S: Storage + ?Sized>(storage: &mut S, session: &Session) -> Result<()> {
+fn append_session<S: Storage + ?Sized>(storage: &mut S, session: &Session) -> Result<()> {
     let mut text = storage.read(LOG_FILE)?.unwrap_or_default();
     let ending = match text.find(LF) {
         Some(end) if text[..end].ends_with(CR) => CRLF,
@@ -524,49 +618,9 @@ pub fn sessions_on(sessions: &[Session], date: Date) -> usize {
         .count()
 }
 
-/// Returns the session that goes to the log before a new phase starts.
-///
-/// - Without a stored timer, nothing goes to the log.
-/// - A timer that still runs blocks a new phase, so the call returns
-///   [`Error::TimerRuns`].
-/// - A phase that ran to its end goes to the log, so a person who starts
-///   the next phase without a stop does not lose the session.
-///
-/// The caller removes the stored timer after it logged the session.
-pub fn settle(stored: Option<&Timer>, now: i64) -> Result<Option<Session>> {
-    match stored {
-        None => Ok(None),
-        Some(timer) if !timer.is_finished(now) => {
-            Err(Error::TimerRuns(timer.phase, timer.remaining(now)))
-        }
-        Some(timer) => Ok(Some(timer.session())),
-    }
-}
-
-/// What a stop of the timer does with the phase.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stopped {
-    /// The phase ran to its end, and its session goes to the log.
-    Finished(Session),
-    /// The person stopped the phase before its end. The log does not get
-    /// it. The values are the phase and the seconds that passed.
-    Early(Phase, i64),
-}
-
-/// Returns the phase of a break that starts on the date `today`. With
-/// `long`, the break is long. Otherwise the work sessions of the day in the
-/// log choose a short break or a long break.
-pub fn next_break(lengths: &Lengths, sessions: &[Session], today: Date, long: bool) -> Phase {
-    if long {
-        Phase::LongBreak
-    } else {
-        lengths.next_break(sessions_on(sessions, today))
-    }
-}
-
 /// Returns the text of a task for a timer and for the log: the body,
 /// without the priority and the dates at the start of the line.
-pub fn task_text(task: &Task) -> String {
+fn task_text(task: &Task) -> String {
     task.body().trim().to_string()
 }
 
@@ -627,15 +681,59 @@ mod tests {
             task: String::new(),
         };
         let sessions: Vec<Session> = (0..4).map(work).collect();
+        let after = |sessions: &[Session]| lengths.next_break(sessions_on(sessions, today));
+        assert_eq!(after(&sessions[..3]), Phase::ShortBreak);
+        assert_eq!(after(&sessions), Phase::LongBreak);
+
+        // A person can ask for a long break at any time.
+        let mut storage = MemoryStorage::new();
+        let long = Start::Break {
+            long: true,
+            minutes: None,
+        };
+        let started = start(&mut storage, &lengths, long, START, local(10, 30)).unwrap();
+        assert_eq!(started.timer.phase, Phase::LongBreak);
+        assert_eq!(started.lines(START), vec!["long-break 15:00"]);
+    }
+
+    #[test]
+    fn the_lines_for_a_person_say_what_a_start_and_a_stop_did() {
+        let timer = work(Some("Order the tiles"));
+        assert_eq!(timer.describe(START), "work 25:00  Order the tiles");
         assert_eq!(
-            next_break(&lengths, &sessions[..3], today, false),
-            Phase::ShortBreak
+            timer.describe(START + 6 * MINUTE + 18),
+            "work 18:42  Order the tiles"
         );
         assert_eq!(
-            next_break(&lengths, &sessions, today, false),
-            Phase::LongBreak
+            timer.describe(START + 27 * MINUTE),
+            "work is over, 02:00 ago  Order the tiles"
         );
-        assert_eq!(next_break(&lengths, &[], today, true), Phase::LongBreak);
+        assert_eq!(work(None).describe(START), "work 25:00");
+        assert_eq!(timer.over(), "work is over");
+
+        let started = Started {
+            logged: Some(work(None).session()),
+            timer: timer.clone(),
+        };
+        assert_eq!(
+            started.lines(START),
+            vec![
+                "logged  2026-11-27 10:30 25m",
+                "work 25:00  Order the tiles"
+            ]
+        );
+
+        assert_eq!(stop_message(None), "no timer runs");
+        let early = Stopped::Early(Phase::ShortBreak, 2 * MINUTE);
+        assert_eq!(
+            stop_message(Some(&early)),
+            "stopped the short-break timer after 02:00. The log does not get a session."
+        );
+        let finished = Stopped::Finished(timer.session());
+        assert_eq!(
+            finished.message(),
+            "logged  2026-11-27 10:30 25m Order the tiles"
+        );
     }
 
     #[test]
@@ -680,25 +778,41 @@ mod tests {
             work(None),
             Timer::start(Phase::LongBreak, 15, START, local(23, 5), None).unwrap(),
         ] {
-            assert_eq!(Timer::parse(&timer.to_text()).unwrap(), timer);
+            assert_eq!(Timer::parse(&timer.to_text().unwrap()).unwrap(), timer);
         }
+        // The file is TOML: a text has quotes, and a number has none. The
+        // local start stays a text.
         assert_eq!(
-            work(Some("a=b")).to_text(),
-            "phase=work\nstarted_at=1795775400\nseconds=1500\nstarted_local=2026-11-27 10:30\ntask=a=b\n"
+            work(Some("a = b")).to_text().unwrap(),
+            "phase = \"work\"\nstarted_at = 1795775400\nseconds = 1500\nstarted_local = \"2026-11-27 10:30\"\ntask = \"a = b\"\n"
         );
-        // A task can contain the separator.
         assert_eq!(
-            Timer::parse(&work(Some("a=b")).to_text()).unwrap().task,
-            Some("a=b".to_string())
+            work(None).to_text().unwrap(),
+            "phase = \"work\"\nstarted_at = 1795775400\nseconds = 1500\nstarted_local = \"2026-11-27 10:30\"\n"
         );
+        // A task with a quote and a backslash reads back the same.
+        let quoted = work(Some(r#"Say "hi" to C:\temp"#));
+        assert_eq!(Timer::parse(&quoted.to_text().unwrap()).unwrap(), quoted);
+
+        let valid = "phase = \"work\"\nstarted_at = 1\nseconds = 60\nstarted_local = \"2026-11-27 10:30\"\n";
+        assert!(Timer::parse(valid).is_ok());
+        let error = Error::Invalid("pomodoro.state does not hold a valid timer".to_string());
         for broken in [
             "",
-            "phase=sleep\nstarted_at=1\nseconds=60\nstarted_local=2026-11-27 10:30\n",
-            "phase=work\nstarted_at=x\nseconds=60\nstarted_local=2026-11-27 10:30\n",
-            "phase=work\nstarted_at=1\nseconds=0\nstarted_local=2026-11-27 10:30\n",
-            "phase=work\nstarted_at=1\nseconds=60\nstarted_local=2026-11-27 25:00\n",
+            // A phase that Cairn does not have, a start that is not a
+            // number, a length of 0, and a time of day that does not exist.
+            "phase = \"sleep\"\nstarted_at = 1\nseconds = 60\nstarted_local = \"2026-11-27 10:30\"\n",
+            "phase = \"work\"\nstarted_at = \"x\"\nseconds = 60\nstarted_local = \"2026-11-27 10:30\"\n",
+            "phase = \"work\"\nstarted_at = 1\nseconds = 0\nstarted_local = \"2026-11-27 10:30\"\n",
+            "phase = \"work\"\nstarted_at = 1\nseconds = 60\nstarted_local = \"2026-11-27 25:00\"\n",
+            // A start that is a TOML date and time, and not a text.
+            "phase = \"work\"\nstarted_at = 1\nseconds = 60\nstarted_local = 2026-11-27 10:30:00\n",
+            // A key that the file does not have.
+            "phase = \"work\"\nstarted_at = 1\nseconds = 60\nstarted_local = \"2026-11-27 10:30\"\nnote = \"x\"\n",
+            // The form of the file before it was TOML.
+            "phase=work\nstarted_at=1795775400\nseconds=1500\nstarted_local=2026-11-27 10:30\n",
         ] {
-            assert!(Timer::parse(broken).is_err(), "{broken:?}");
+            assert_eq!(Timer::parse(broken), Err(error.clone()), "{broken:?}");
         }
     }
 
@@ -710,7 +824,7 @@ mod tests {
         save_timer(&mut storage, &timer).unwrap();
         assert_eq!(
             storage.read(TIMER_FILE).unwrap().unwrap(),
-            "phase=work\nstarted_at=1795775400\nseconds=1500\nstarted_local=2026-11-27 10:30\ntask=Order the tiles +kitchen\n"
+            "phase = \"work\"\nstarted_at = 1795775400\nseconds = 1500\nstarted_local = \"2026-11-27 10:30\"\ntask = \"Order the tiles +kitchen\"\n"
         );
         assert_eq!(load_timer(&storage).unwrap(), Some(timer));
         // A new timer replaces the stored one.
@@ -723,7 +837,7 @@ mod tests {
         clear_timer(&mut storage).unwrap();
         // A file that a sync tool or an editor broke is an error that names
         // the file.
-        let broken = MemoryStorage::with_files(&[(TIMER_FILE, "phase=sleep\n")]);
+        let broken = MemoryStorage::with_files(&[(TIMER_FILE, "phase = \"sleep\"\n")]);
         let error = load_timer(&broken).unwrap_err();
         assert!(error.to_string().contains(TIMER_FILE), "{error}");
     }
@@ -732,8 +846,11 @@ mod tests {
     fn a_start_logs_the_phase_that_is_over_and_stores_the_new_timer() {
         let mut storage = MemoryStorage::new();
         let lengths = Lengths::default();
+        // The timer gets the body of the task, without its priority and its
+        // creation date.
+        let task = Task::parse("(A) 2026-11-20 Order the tiles ");
         let work = Start::Work {
-            task: Some("Order the tiles"),
+            task: Some(&task),
             minutes: None,
         };
         let started = start(&mut storage, &lengths, work, START, local(10, 30)).unwrap();
@@ -828,7 +945,7 @@ mod tests {
 
     #[test]
     fn a_timer_with_crlf_line_endings_still_parses() {
-        let text = work(None).to_text().replace('\n', "\r\n");
+        let text = work(None).to_text().unwrap().replace('\n', "\r\n");
         assert_eq!(Timer::parse(&text).unwrap(), work(None));
     }
 

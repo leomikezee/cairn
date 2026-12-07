@@ -1,5 +1,6 @@
 use crate::pomodoro::{Phase, format_clock};
-use crate::vault::TaskRef;
+use crate::query::Show;
+use crate::refs::{DONE_NAME, INBOX_NAME, TODO_NAME, TaskRef};
 
 /// The errors that `cairn-core` returns.
 ///
@@ -52,21 +53,36 @@ pub enum Error {
     /// The value is not a task reference in the form `LIST:LINE`.
     #[error("{0:?} is not a task. Write LIST:LINE, such as todo:3. The line number starts at 1.")]
     BadTaskRef(String),
-    /// The value cannot be the key of a tag.
-    #[error("{0:?} is not a valid tag key")]
-    BadTagKey(String),
-    /// The value cannot be the value of a tag.
-    #[error("{0:?} is not a valid tag value")]
-    BadTagValue(String),
-    /// The value is not a word that a person can put on a task.
-    #[error("{0:?} is not a +project, an @context, or a key:value tag")]
-    BadWord(String),
+    /// The caller added a task to the archive. The archive takes only
+    /// completed tasks, and a move to it completes a task.
+    #[error(
+        "a new task goes to {} or {}, not to {}.",
+        INBOX_NAME,
+        TODO_NAME,
+        DONE_NAME
+    )]
+    NewTaskInArchive,
+    /// The value is not a date in the form `YYYY-MM-DD`.
+    #[error("{0:?} is not a date. Write YYYY-MM-DD, such as 2026-11-27.")]
+    BadDate(String),
+    /// The value does not say which tasks to show.
+    #[error(
+        "show is {:?}. Write {}, {}, or {}.",
+        .0,
+        Show::Open.name(),
+        Show::Completed.name(),
+        Show::All.name()
+    )]
+    BadShow(String),
     /// A note already has the id.
     #[error("a note with id {0} already exists")]
     NoteIdTaken(String),
     /// A file already has the path of the new note.
     #[error("{0} already exists")]
     FileExists(String),
+    /// No note has this vault path.
+    #[error("no note at {0}")]
+    NoNote(String),
     /// No template with this name exists in `notes/templates/`.
     #[error("no template named {0:?} in notes/templates/")]
     NoTemplate(String),

@@ -1,9 +1,10 @@
 //! The Notes tab: the folders, the preview of a note, and the things that
 //! belong to a note.
 
+use cairn_core::browse::Folder;
 use cairn_core::date::LocalTime;
 use cairn_core::note::{NOTES_DIR, TEMPLATES_DIR, create_folder, edit_template, list_templates};
-use cairn_core::storage::SEPARATOR;
+use cairn_core::storage::{SEPARATOR, join, strip_dir};
 use cairn_core::{Link, NewNote};
 
 use super::*;
@@ -22,7 +23,12 @@ impl App {
     pub fn journal_note<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<String> {
         let dated = self.agenda_view().is_some_and(AgendaView::is_dated);
         let day = if dated { self.day } else { self.today };
-        Ok(self.notes.journal(storage, day)?.path)
+        let path = self.notes.journal(storage, day)?.path;
+        // A new journal note is in the details of its day. The caller reads
+        // the vault again after the editor, which builds the list too.
+        self.detail_rows = self.build_detail_rows();
+        self.parent_rows = self.build_parent_rows();
+        Ok(path)
     }
 
     /// Opens the template picker with the templates in `notes/templates/`.
@@ -69,8 +75,7 @@ impl App {
             return;
         };
         if let Some(name) = templates.get(selected).cloned() {
-            self.pending_template = Some(name);
-            self.ask(Prompt::NewNoteFromTemplate);
+            self.ask_with(Prompt::NewNoteFromTemplate, Some(name));
         }
     }
 
@@ -81,9 +86,7 @@ impl App {
         if self.tab != Tab::Notes {
             return String::new();
         }
-        let prefix = format!("{NOTES_DIR}{SEPARATOR}");
-        self.folder
-            .strip_prefix(&prefix)
+        strip_dir(&self.folder, NOTES_DIR)
             .unwrap_or_default()
             .to_string()
     }
@@ -91,11 +94,9 @@ impl App {
     /// Returns the vault path of the folder of a new note or a new folder,
     /// such as `notes/projects`.
     pub(super) fn target_note_dir(&self) -> String {
-        let folder = self.target_note_folder();
-        if folder.is_empty() {
-            NOTES_DIR.to_string()
-        } else {
-            format!("{NOTES_DIR}{SEPARATOR}{folder}")
+        match self.target_note_folder().as_str() {
+            "" => NOTES_DIR.to_string(),
+            folder => join(NOTES_DIR, folder),
         }
     }
 
@@ -108,12 +109,9 @@ impl App {
         name: &str,
     ) -> CliResult<()> {
         let below = self.target_note_folder();
-        let name = name.trim_matches(SEPARATOR);
-        let folder = if below.is_empty() {
-            name.to_string()
-        } else {
-            format!("{below}{SEPARATOR}{name}")
-        };
+        // A folder directly in `notes/` has no folder below `notes/` above
+        // it, and `join` then gives the name alone.
+        let folder = join(&below, name.trim_matches(SEPARATOR));
         let path = create_folder(storage, &folder)?;
         // The new folder and the folders above it are on disk now.
         let mut above = Some(path.as_str());
@@ -141,7 +139,6 @@ impl App {
         template: Option<&str>,
         at: LocalTime,
     ) -> CliResult<String> {
-        let id = self.notes.free_id(at)?;
         let folder = self.target_note_folder();
         let new = NewNote {
             title,
@@ -149,12 +146,7 @@ impl App {
             tags: &[],
             folder: &folder,
         };
-        let note = match template {
-            Some(name) => self
-                .notes
-                .create_from_template(storage, &id, &new, name, at)?,
-            None => self.notes.create(storage, &id, &new)?,
-        };
+        let note = self.notes.add(storage, &new, template, at)?;
         self.message = format!("created {}", note.path);
         self.refresh();
         Ok(note.path)
@@ -202,11 +194,18 @@ impl App {
     /// folder.
     pub fn open_selected(&mut self) {
         if let Some(RowKind::Folder(path)) = self.list_row().map(|row| row.kind.clone()) {
-            self.folder = path;
-            self.selected[self.tab.index()] = 0;
-            self.message.clear();
-            self.refresh();
+            self.open_folder(path);
         }
+    }
+
+    /// Shows a folder in the list of the Notes tab, with its first row
+    /// selected. The list has the focus after it.
+    pub(super) fn open_folder(&mut self, path: String) {
+        self.focus = Focus::List;
+        self.folder = path;
+        self.selected[self.tab.index()] = 0;
+        self.message.clear();
+        self.refresh();
     }
 
     /// Returns true if the folder that the Notes tab shows has a folder
@@ -237,15 +236,18 @@ impl App {
         let from = RowKind::Folder(std::mem::replace(&mut self.folder, above));
         self.message.clear();
         self.refresh();
-        if let Some(position) = self.rows.iter().position(|row| row.kind == from) {
-            self.select_list(position);
-        }
+        self.select_kind(&from);
     }
 
     /// Returns the rows of the folder above the folder that the Notes tab
     /// shows, for the first column. The value is empty in `notes/`, which
     /// has no folder above it in the tab.
-    pub fn parent_rows(&self) -> Vec<Row> {
+    pub fn parent_rows(&self) -> &[Row] {
+        &self.parent_rows
+    }
+
+    /// Builds the rows of the first column, see [`App::parent_rows`].
+    pub(super) fn build_parent_rows(&self) -> Vec<Row> {
         if !self.browser() {
             return Vec::new();
         }
@@ -258,12 +260,12 @@ impl App {
     /// Returns the position of the shown folder in [`App::parent_rows`].
     pub fn parent_selected(&self) -> Option<usize> {
         let shown = RowKind::Folder(self.folder.clone());
-        self.parent_rows().iter().position(|row| row.kind == shown)
+        self.parent_rows.iter().position(|row| row.kind == shown)
     }
 
     /// Returns one row for each folder and each note of a folder.
     pub(super) fn folder_rows(&self, folder: &str) -> Vec<Row> {
-        browse::items_with_folders(self.notes.notes(), folder, &self.folders)
+        browse::items(self.notes.notes(), folder, &self.folders)
             .iter()
             .map(|item| self.item_row(item))
             .collect()
@@ -271,9 +273,10 @@ impl App {
 
     pub(super) fn item_row(&self, item: &Item) -> Row {
         match item {
-            Item::Folder { name, path, notes } => Row {
+            Item::Folder(Folder { name, path, notes }) => Row {
                 text: format!("{name}{SEPARATOR}  ({notes})"),
                 kind: RowKind::Folder(path.clone()),
+                lead: 0,
             },
             Item::Note(index) => {
                 let text = match self.notes.notes().get(*index) {
@@ -283,6 +286,7 @@ impl App {
                 Row {
                     text,
                     kind: RowKind::Note(*index),
+                    lead: 0,
                 }
             }
         }
@@ -362,6 +366,7 @@ impl App {
         let note_line = |other: &Note| Row {
             text: format!("{DETAIL_INDENT}{}", other.title),
             kind: self.note_row(other).kind,
+            lead: 0,
         };
         let mut rows = Vec::new();
         if !related.links.is_empty() {
@@ -382,6 +387,7 @@ impl App {
                 rows.push(Row {
                     text: format!("{DETAIL_INDENT}{PROJECT_PREFIX}{name}"),
                     kind: RowKind::Project(name.to_string()),
+                    lead: 0,
                 });
             }
         }

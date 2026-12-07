@@ -48,6 +48,28 @@ pub struct Row {
     /// The line that the list shows.
     pub text: String,
     pub kind: RowKind,
+    /// The number of bytes of `text` before the thing that the row shows:
+    /// the indent and the reference of a task, or the label of a line of
+    /// the details. The theme shows them dim, and reads the rest by the
+    /// kind of the row, so it does not look for them in the text.
+    pub lead: usize,
+}
+
+/// The number of columns of the label of a line of the details of a task,
+/// so that the values start in one column.
+const LABEL_WIDTH: usize = 9;
+
+/// Returns a line of the details with a label before its value, such as
+/// `due       2026-11-28`. The label and the spaces after it are the lead
+/// of the row.
+pub(super) fn labeled(label: &str, value: &str, kind: RowKind) -> Row {
+    let width = LABEL_WIDTH;
+    let lead = format!("{label:<width$} ");
+    Row {
+        lead: lead.len(),
+        text: format!("{lead}{value}"),
+        kind,
+    }
 }
 
 /// Returns a position that is in a pane with `count` rows. A position after
@@ -88,6 +110,7 @@ pub(super) fn title(text: String) -> Row {
     Row {
         text,
         kind: RowKind::Title,
+        lead: 0,
     }
 }
 
@@ -96,6 +119,7 @@ pub(super) fn heading(text: String) -> Row {
     Row {
         text,
         kind: RowKind::Heading,
+        lead: 0,
     }
 }
 
@@ -107,9 +131,11 @@ pub(super) fn session_count(sessions: &[&Session]) -> String {
 }
 
 /// Returns a row with its line moved to the right, for a row below a title.
-/// A line of text becomes an indented line.
+/// A line of text becomes an indented line. The indent is a part of the
+/// lead of the row.
 pub(super) fn indented(row: Row) -> Row {
     Row {
+        lead: row.lead + REVIEW_INDENT.len(),
         text: format!("{REVIEW_INDENT}{}", row.text),
         kind: match row.kind {
             RowKind::Heading => RowKind::Indented,
@@ -130,9 +156,13 @@ pub(super) fn task_rows(entries: &[Entry<'_>]) -> Vec<Row> {
     entries
         .iter()
         .zip(references)
-        .map(|(entry, reference)| Row {
-            text: format!("{reference:<width$}  {}", entry.task),
-            kind: RowKind::Task(entry.list, entry.index),
+        .map(|(entry, reference)| {
+            let lead = format!("{reference:<width$}  ");
+            Row {
+                lead: lead.len(),
+                text: format!("{lead}{}", entry.task),
+                kind: RowKind::Task(entry.list, entry.index),
+            }
         })
         .collect()
 }

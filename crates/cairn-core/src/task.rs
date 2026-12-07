@@ -14,14 +14,13 @@ use std::ops::Range;
 
 use crate::date::{DATE_LEN, Date};
 use crate::error::{Error, Result};
+use crate::todo_file::is_one_line;
 
 /// The text at the start of a completed task.
 const COMPLETION_MARKER: &str = "x ";
 /// The characters around the letter of a priority, as in `(A)`.
 const PRIORITY_OPEN: char = '(';
 const PRIORITY_CLOSE: char = ')';
-/// The characters that end a line. A task never contains them.
-const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 /// The first character of a project word, as in `+kitchen`.
 pub const PROJECT_PREFIX: char = '+';
 /// The first character of a context word, as in `@phone`.
@@ -102,7 +101,7 @@ impl Task {
     /// Parses text that a person typed. Returns an error if the text
     /// contains a line break, because a task is exactly one line.
     pub fn new(text: &str) -> Result<Task> {
-        if text.contains(LINE_BREAKS) {
+        if !is_one_line(text) {
             return Err(Error::NotOneLine);
         }
         Ok(Task::parse(text))
@@ -151,25 +150,6 @@ impl Task {
         }
     }
 
-    /// Sets or clears the priority. The priority must be a letter from `A`
-    /// to `Z`.
-    pub fn set_priority(&mut self, priority: Option<char>) -> Result<()> {
-        if let Some(letter) = priority
-            && !letter.is_ascii_uppercase()
-        {
-            return Err(Error::Invalid(format!(
-                "priority must be a letter from A to Z, got {letter:?}"
-            )));
-        }
-        if self.completed {
-            let value = priority.map(|letter| letter.to_string());
-            self.write_tag(PRIORITY_KEY, value.as_deref());
-        } else {
-            self.priority = priority;
-        }
-        Ok(())
-    }
-
     /// Sets or clears the creation date. Returns an error for a completed
     /// task that has no completion date. A parser would read the creation
     /// date of such a task as the completion date.
@@ -180,16 +160,6 @@ impl Task {
             ));
         }
         self.creation_date = date;
-        Ok(())
-    }
-
-    /// Replaces the body. Returns an error if `body` contains a line break.
-    pub fn set_body(&mut self, body: &str) -> Result<()> {
-        if body.contains(LINE_BREAKS) {
-            return Err(Error::NotOneLine);
-        }
-        self.body.clear();
-        self.body.push_str(body);
         Ok(())
     }
 
@@ -261,26 +231,16 @@ impl Task {
         })
     }
 
-    /// Sets a tag, or replaces its value. If `value` is `None`, removes the
-    /// tag. Does not change the rest of the body. Returns an error if the key
-    /// or the value is not valid.
-    pub fn set_tag(&mut self, key: &str, value: Option<&str>) -> Result<()> {
-        if !is_tag_key(key) {
-            return Err(Error::BadTagKey(key.to_string()));
-        }
-        if let Some(value) = value
-            && (!is_tag_value(value) || value.contains(char::is_whitespace))
-        {
-            return Err(Error::BadTagValue(value.to_string()));
-        }
-        self.write_tag(key, value);
-        Ok(())
-    }
-
     /// Returns the due date. Returns `None` if the task has no due tag, or
     /// if the value of the tag is not a valid date, as in `due:soon`.
     pub fn due(&self) -> Option<Date> {
         self.date_tag(DUE_KEY)
+    }
+
+    /// Returns true if the task is open and its due date is before `today`.
+    /// Every front end marks these tasks in the same way.
+    pub fn is_overdue(&self, today: Date) -> bool {
+        !self.is_completed() && self.due().is_some_and(|due| due < today)
     }
 
     pub fn set_due(&mut self, date: Option<Date>) {
@@ -307,10 +267,10 @@ impl Task {
     }
 
     /// Sets the tag `key` to a date, or removes the tag if `date` is `None`.
-    /// Returns an error if `key` is not a valid tag key.
-    pub fn set_date_tag(&mut self, key: &str, date: Option<Date>) -> Result<()> {
+    /// `key` is one of the fixed keys of this module, so it is a valid key.
+    pub(crate) fn set_date_tag(&mut self, key: &str, date: Option<Date>) {
         let value = date.map(|date| date.to_string());
-        self.set_tag(key, value.as_deref())
+        self.write_tag(key, value.as_deref());
     }
 
     /// Returns true if the tag `key` hides the task on the date `today`. The
@@ -335,61 +295,9 @@ impl Task {
         self.words().any(|word| word == Word::Context(name))
     }
 
-    /// Returns true if the body has this exact word, such as `+kitchen` or
-    /// `@phone`.
-    pub fn has_word(&self, word: &str) -> bool {
-        self.body.split_whitespace().any(|w| w == word)
-    }
-
-    /// Adds a word at the end, such as `+kitchen` or `@phone`. Does nothing
-    /// if the task already has the word. Returns an error if `word` is
-    /// empty or contains whitespace.
-    pub fn add_word(&mut self, word: &str) -> Result<()> {
-        if word.is_empty() || word.contains(char::is_whitespace) {
-            return Err(Error::Invalid(format!("{word:?} is not one word")));
-        }
-        if !self.has_word(word) {
-            self.append_word(word);
-        }
-        Ok(())
-    }
-
-    /// Removes every copy of a word. Does not change the rest of the body.
-    /// Returns true if the task had the word.
-    pub fn remove_word(&mut self, word: &str) -> bool {
-        self.remove_words(|w| w == word)
-    }
-
     /// Returns true if the body contains `needle`. Case does not matter.
     pub fn contains_text(&self, needle: &str) -> bool {
         self.body.to_lowercase().contains(&needle.to_lowercase())
-    }
-
-    /// Adds a word that a person typed for the task. A `+project` or an
-    /// `@context` goes at the end of the task. A `key:value` word sets the
-    /// tag `key`, and replaces its value if the task already has the tag.
-    /// Returns an error for any other word.
-    pub fn apply_word(&mut self, word: &str) -> Result<()> {
-        if Word::parse(word).is_project_or_context() {
-            return self.add_word(word);
-        }
-        // `set_tag` checks the key and the value, and its error says which
-        // of them is not valid.
-        match word.split_once(TAG_SEPARATOR) {
-            Some((key, value)) => self.set_tag(key, Some(value)),
-            None => Err(Error::BadWord(word.to_string())),
-        }
-    }
-
-    /// Removes a word that a person typed for the task. For a tag, `word`
-    /// is the key, with or without a value.
-    pub fn strip_word(&mut self, word: &str) -> Result<()> {
-        if Word::parse(word).is_project_or_context() {
-            self.remove_word(word);
-            return Ok(());
-        }
-        let key = word.split_once(TAG_SEPARATOR).map_or(word, |(key, _)| key);
-        self.set_tag(key, None)
     }
 
     /// Returns the words of the body with their meanings.
@@ -398,8 +306,7 @@ impl Task {
     }
 
     /// Sets the value of the first tag with this key, or adds the tag. With
-    /// `None`, removes every tag with this key, as [`Task::remove_word`]
-    /// removes every copy of a word.
+    /// `None`, removes every tag with this key.
     fn write_tag(&mut self, key: &str, value: Option<&str>) {
         let has_key = |word: &str| split_tag(word).is_some_and(|(k, _)| k == key);
         match value {
@@ -410,22 +317,16 @@ impl Task {
                     None => self.append_word(&word),
                 }
             }
-            None => {
-                self.remove_words(has_key);
-            }
+            None => self.remove_words(has_key),
         }
     }
 
-    /// Removes every word for which `matches` is true. Returns true if it
-    /// removed a word.
-    fn remove_words(&mut self, matches: impl Fn(&str) -> bool) -> bool {
-        let mut removed = false;
+    /// Removes every word for which `matches` is true.
+    fn remove_words(&mut self, matches: impl Fn(&str) -> bool) {
         // Each removal changes the byte ranges, so find the next word again.
         while let Some(span) = find_word(&self.body, &matches) {
             self.remove_span(span);
-            removed = true;
         }
-        removed
     }
 
     /// Removes the word at a byte range of the body. Also removes the
@@ -539,11 +440,6 @@ impl<'a> Word<'a> {
             Word::Plain(word)
         }
     }
-
-    /// Returns true if the word is a `+project` or an `@context`.
-    pub fn is_project_or_context(&self) -> bool {
-        matches!(self, Word::Project(_) | Word::Context(_))
-    }
 }
 
 /// The meaning of one part of a task line. A front end gives each kind its
@@ -569,6 +465,24 @@ pub enum PartKind {
     Tag,
     /// Any other word.
     Text,
+}
+
+impl PartKind {
+    /// Returns the name of the kind, for a front end that sends the parts
+    /// of a line to another program, such as the JSON of the web app.
+    pub fn name(&self) -> &'static str {
+        match self {
+            PartKind::Space => "space",
+            PartKind::CompletionMark => "completion",
+            PartKind::Date => "date",
+            PartKind::Priority(_) => "priority",
+            PartKind::Project => "project",
+            PartKind::Context => "context",
+            PartKind::Due(_) => "due",
+            PartKind::Tag => "tag",
+            PartKind::Text => "text",
+        }
+    }
 }
 
 /// One part of a task line, with its text and its meaning.
@@ -686,6 +600,17 @@ mod tests {
 
     fn d(text: &str) -> Date {
         Date::parse(text).unwrap()
+    }
+
+    #[test]
+    fn an_open_task_is_overdue_after_its_due_date() {
+        let today = d("2026-11-27");
+        assert!(Task::parse("Pay rent due:2026-11-26").is_overdue(today));
+        // A task is not overdue on its due date, without a due date, or
+        // when it is completed.
+        assert!(!Task::parse("Pay rent due:2026-11-27").is_overdue(today));
+        assert!(!Task::parse("Pay rent").is_overdue(today));
+        assert!(!Task::parse("x 2026-11-27 Pay rent due:2026-11-26").is_overdue(today));
     }
 
     #[test]
@@ -891,20 +816,12 @@ mod tests {
     #[test]
     fn a_new_tag_goes_before_trailing_whitespace() {
         let mut task = Task::parse("Pay rent\r");
-        task.set_tag("note", Some("202611271030")).unwrap();
-        assert_eq!(task.to_string(), "Pay rent note:202611271030\r");
-    }
-
-    #[test]
-    fn rejects_bad_tags_and_priorities() {
-        let mut task = Task::parse("Pay rent");
-        assert!(task.set_tag("", Some("x")).is_err());
-        assert!(task.set_tag("1st", Some("x")).is_err());
-        assert!(task.set_tag("key", Some("")).is_err());
-        assert!(task.set_tag("key", Some("two words")).is_err());
-        assert!(task.set_priority(Some('a')).is_err());
-        assert!(task.set_priority(Some('1')).is_err());
-        assert_eq!(task.to_string(), "Pay rent");
+        task.set_due(Some(d("2026-12-01")));
+        assert_eq!(task.to_string(), "Pay rent due:2026-12-01\r");
+        task.set_date_tag(DEFER_KEY, Some(d("2026-11-30")));
+        assert_eq!(task.to_string(), "Pay rent due:2026-12-01 t:2026-11-30\r");
+        task.set_date_tag(DEFER_KEY, None);
+        assert_eq!(task.to_string(), "Pay rent due:2026-12-01\r");
     }
 
     #[test]
@@ -929,19 +846,6 @@ mod tests {
     }
 
     #[test]
-    fn priority_changes_follow_the_completion_state() {
-        let mut task = Task::parse("Call Bob");
-        task.set_priority(Some('C')).unwrap();
-        assert_eq!(task.to_string(), "(C) Call Bob");
-        task.set_priority(None).unwrap();
-        assert_eq!(task.to_string(), "Call Bob");
-
-        let mut done = Task::parse("x 2026-11-28 Call Bob");
-        done.set_priority(Some('B')).unwrap();
-        assert_eq!(done.to_string(), "x 2026-11-28 Call Bob pri:B");
-    }
-
-    #[test]
     fn a_creation_date_needs_a_completion_date_on_a_completed_task() {
         let mut task = Task::parse("x Call Bob");
         assert!(task.set_creation_date(Some(d("2026-11-27"))).is_err());
@@ -951,11 +855,35 @@ mod tests {
     #[test]
     fn finds_a_whole_word_only() {
         let task = Task::parse("Fix @waitingroom sign +kitchen");
-        assert!(task.has_word("+kitchen"));
-        assert!(task.has_word("@waitingroom"));
-        assert!(!task.has_word("@waiting"));
+        assert!(task.has_project("kitchen"));
+        assert!(!task.has_project("kit"));
         assert!(task.has_context("waitingroom"));
         assert!(!task.has_context("waiting"));
+    }
+
+    #[test]
+    fn each_kind_of_part_has_its_name() {
+        let task = Task::parse("x 2026-11-28 Call +kitchen @phone due:2026-12-01 t:soon");
+        let names: Vec<&str> = task.parts().iter().map(|part| part.kind.name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "completion",
+                "space",
+                "date",
+                "space",
+                "text",
+                "space",
+                "project",
+                "space",
+                "context",
+                "space",
+                "due",
+                "space",
+                "tag",
+            ]
+        );
+        assert_eq!(PartKind::Priority('A').name(), "priority");
     }
 
     #[test]
@@ -973,58 +901,6 @@ mod tests {
         // The prefix decides first, so a colon in a name does not make a
         // tag.
         assert_eq!(Word::parse("+a:b"), Word::Project("a:b"));
-    }
-
-    #[test]
-    fn applying_and_stripping_a_typed_word() {
-        let mut task = Task::parse("Order tiles");
-        task.apply_word("+kitchen").unwrap();
-        task.apply_word("@waiting").unwrap();
-        task.apply_word("due:2026-12-05").unwrap();
-        task.apply_word("due:2026-12-06").unwrap();
-        assert_eq!(
-            task.to_string(),
-            "Order tiles +kitchen @waiting due:2026-12-06"
-        );
-        // A word that is not a project, a context, or a tag changes nothing.
-        for word in ["+", "@", "tiles", "due:"] {
-            assert!(task.apply_word(word).is_err(), "{word}");
-        }
-        assert_eq!(
-            task.to_string(),
-            "Order tiles +kitchen @waiting due:2026-12-06"
-        );
-
-        task.strip_word("@waiting").unwrap();
-        task.strip_word("due").unwrap();
-        assert_eq!(task.to_string(), "Order tiles +kitchen");
-        task.apply_word("t:2026-12-01").unwrap();
-        task.strip_word("t:2026-12-01").unwrap();
-        task.strip_word("+kitchen").unwrap();
-        assert_eq!(task.to_string(), "Order tiles");
-    }
-
-    #[test]
-    fn adding_and_removing_a_word_changes_only_that_word() {
-        let mut task = Task::parse("(A) Quote  from Ann +kitchen @phone due:2026-12-05");
-        task.add_word("@waiting").unwrap();
-        task.add_word("@waiting").unwrap();
-        assert_eq!(
-            task.to_string(),
-            "(A) Quote  from Ann +kitchen @phone due:2026-12-05 @waiting"
-        );
-        assert!(task.remove_word("+kitchen"));
-        assert!(!task.remove_word("+kitchen"));
-        assert_eq!(
-            task.to_string(),
-            "(A) Quote  from Ann @phone due:2026-12-05 @waiting"
-        );
-        assert!(task.add_word("two words").is_err());
-        assert!(task.add_word("").is_err());
-
-        let mut repeated = Task::parse("@waiting Ask @waiting Ann @waiting");
-        assert!(repeated.remove_word("@waiting"));
-        assert_eq!(repeated.to_string(), "Ask Ann");
     }
 
     #[test]

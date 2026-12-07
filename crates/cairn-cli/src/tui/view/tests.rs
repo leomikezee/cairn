@@ -81,7 +81,7 @@ fn draws_the_tabs_the_list_the_details_and_the_status_line() {
                 &app,
                 &mut list_state,
                 Some((Phase::Work, "work 18:42  Order tiles")),
-            )
+            );
         })
         .unwrap();
     let text = terminal.backend().to_string();
@@ -331,7 +331,9 @@ fn drawn_at(app: &App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     let mut list_state = ListState::default();
     terminal
-        .draw(|frame| draw(frame, app, &mut list_state, None))
+        .draw(|frame| {
+            draw(frame, app, &mut list_state, None);
+        })
         .unwrap();
     terminal.backend().to_string()
 }
@@ -344,7 +346,9 @@ fn the_scrollbar_is_where_the_mouse_finds_it() {
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     let mut list_state = ListState::default();
     terminal
-        .draw(|frame| draw(frame, &app, &mut list_state, None))
+        .draw(|frame| {
+            draw(frame, &app, &mut list_state, None);
+        })
         .unwrap();
     let areas = Areas::for_app(Rect::new(0, 0, 100, 30), &app);
     let (column, top, bottom) = bar_track(areas.list_frame);
@@ -396,7 +400,9 @@ fn the_help_screen_floats_in_the_middle_and_shows_every_key() {
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         let mut list_state = ListState::default();
         terminal
-            .draw(|frame| draw(frame, &app, &mut list_state, None))
+            .draw(|frame| {
+                draw(frame, &app, &mut list_state, None);
+            })
             .unwrap();
         terminal.backend().buffer().clone()
     };
@@ -422,7 +428,11 @@ fn the_help_screen_scrolls_to_every_key_on_a_small_screen() {
     // rows that do not fit scroll, and the frame says how.
     let limit = help_overflow(&app, screen);
     assert!(limit > 0);
-    app.set_help_limit(limit);
+    // The event loop takes the limit from each drawing.
+    app.set_viewport(Viewport {
+        preview_limit: 0,
+        help_limit: limit,
+    });
     let first = drawn_at(&app, MIN_WIDTH, 12);
     assert!(first.contains(HELP_SCROLL.trim()), "{first}");
     assert!(!first.contains(HELP_CUT.trim()), "{first}");
@@ -854,7 +864,9 @@ fn cells(app: &App) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
     let mut list_state = ListState::default();
     terminal
-        .draw(|frame| draw(frame, app, &mut list_state, None))
+        .draw(|frame| {
+            draw(frame, app, &mut list_state, None);
+        })
         .unwrap();
     terminal.backend().buffer().clone()
 }
@@ -974,4 +986,48 @@ fn a_click_on_ctrl_n_in_the_agenda_tab_returns_ctrl_n() {
             ratatui::crossterm::event::KeyModifiers::CONTROL
         ))
     );
+}
+
+#[test]
+fn a_click_finds_the_first_of_the_things_that_share_its_place() {
+    let lines: String = (1..=60).map(|number| format!("Task {number}\n")).collect();
+    let storage = MemoryStorage::with_files(&[("todo.txt", lines.as_str())]);
+    let app = load(&storage);
+    let areas = Areas::for_app(screen(100, 30), &app);
+    let frame = areas.list_frame;
+    let border = frame.x + frame.width - 1;
+
+    assert_eq!(areas.hit(2, 0, 0, &app), Some(Hit::Tab(Tab::Inbox)));
+    // The list has more rows than fit, so its right border is a scrollbar
+    // between the two corners. The scrollbar wins over the line between the
+    // panes there. The corner and the left border of the details pane are
+    // still the line.
+    assert_eq!(
+        areas.hit(border, frame.y + 2, 0, &app),
+        Some(Hit::Bar(Bar::List))
+    );
+    assert_eq!(
+        areas.hit(border, frame.y, 0, &app),
+        Some(Hit::Divider(Divider::Detail))
+    );
+    assert_eq!(
+        areas.hit(border + 1, frame.y + 2, 0, &app),
+        Some(Hit::Divider(Divider::Detail))
+    );
+    // A row of the list counts from the first row in view, and a row of
+    // the details pane from its own first row.
+    let third = areas.list.y + 2;
+    assert_eq!(areas.hit(5, third, 0, &app), Some(Hit::Row(Focus::List, 2)));
+    assert_eq!(
+        areas.hit(5, third, 10, &app),
+        Some(Hit::Row(Focus::List, 12))
+    );
+    let detail = areas.detail.expect("a wide screen has details");
+    assert_eq!(
+        areas.hit(detail.x + 1, detail.y, 0, &app),
+        Some(Hit::Row(Focus::Detail, 0))
+    );
+    // The border of a pane is the pane, and the bottom rows are nothing.
+    assert_eq!(areas.hit(5, frame.y, 0, &app), Some(Hit::Pane(Focus::List)));
+    assert_eq!(areas.hit(5, 29, 0, &app), None);
 }

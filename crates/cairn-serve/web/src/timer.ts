@@ -12,17 +12,35 @@ import {
   type TimerAnswer,
   type TimerView,
 } from "./api";
-import { errorText, h, icon, replace } from "./dom";
+import { sheet } from "./dialogs";
+import { button, errorText, h, icon, replace, svg } from "./dom";
+import { PHASE_LABELS } from "./labels";
 import * as pwa from "./pwa";
+
+const SECOND_MS = 1000;
+const MINUTE = 60;
+
+/** The phases as a sentence names them, such as `Logged the work session.` */
+const PHASE_NOUNS: Record<TimerView["phase"], string> = {
+  work: "work session",
+  "short-break": "short break",
+  "long-break": "long break",
+};
+
+/** A timer that runs, with the seconds that remain now. 0 or less after the end. */
+interface Running {
+  timer: TimerView;
+  remaining: number;
+}
 
 /**
  * The message after a change of the timer, from the timer before the change
- * and the seconds that remained then. A phase that ran to its end is logged
- * when the next one starts or when it stops; a phase stopped early is not.
+ * and the timer after it. A phase that ran to its end is logged when the
+ * next one starts or when it stops; a phase stopped early is not.
  */
-function message(kind: "start" | "stop", before: TimerView | null, remaining: number | null, after: TimerView | null): string {
-  const finished = before !== null && remaining !== null && remaining <= 0;
-  const logged = finished ? `Logged the ${PHASE_NOUNS[before.phase]}. ` : "";
+function message(kind: "start" | "stop", before: Running | null, after: TimerView | null): string {
+  const finished = before !== null && before.remaining <= 0;
+  const logged = finished ? `Logged the ${PHASE_NOUNS[before.timer.phase]}. ` : "";
   if (kind === "start" && after !== null) {
     const started = `${PHASE_LABELS[after.phase]} started, ${clock(after.seconds)}`;
     return `${logged}${after.task === null ? started : `${started}: ${after.task}`}`;
@@ -32,30 +50,54 @@ function message(kind: "start" | "stop", before: TimerView | null, remaining: nu
   }
   return finished
     ? logged.trim()
-    : `Stopped the ${PHASE_NOUNS[before.phase]} early. It is not logged.`;
+    : `Stopped the ${PHASE_NOUNS[before.timer.phase]} early. It is not logged.`;
 }
 
-const SECOND_MS = 1000;
-const MINUTE = 60;
-
-const PHASE_LABELS: Record<TimerView["phase"], string> = {
-  work: "Work",
-  "short-break": "Short break",
-  "long-break": "Long break",
-};
-
-/** The phases as a sentence names them, such as `Logged the work session.` */
-const PHASE_NOUNS: Record<TimerView["phase"], string> = {
-  work: "work session",
-  "short-break": "short break",
-  "long-break": "long break",
-};
-
 /** Returns seconds as `MM:SS`. A negative number gives the same text as the positive one. */
-export function clock(seconds: number): string {
+function clock(seconds: number): string {
   const all = Math.abs(Math.round(seconds));
   const minutes = Math.floor(all / MINUTE);
   return `${String(minutes).padStart(2, "0")}:${String(all % MINUTE).padStart(2, "0")}`;
+}
+
+/** A ring that shows how much of a phase remains. */
+interface Ring {
+  svg: SVGSVGElement;
+  /** Shows a part of the ring, from 0 for nothing to 1 for the whole ring. */
+  show(part: number): void;
+}
+
+function ring(size: number): Ring {
+  const stroke = Math.max(3, Math.round(size / 18));
+  const radius = (size - stroke) / 2;
+  const length = 2 * Math.PI * radius;
+  const circle = (kind: string): SVGCircleElement =>
+    svg("circle", {
+      cx: size / 2,
+      cy: size / 2,
+      r: radius,
+      fill: "none",
+      "stroke-width": stroke,
+      "stroke-linecap": "round",
+      class: kind,
+      "stroke-dasharray": `${length} ${length}`,
+      transform: `rotate(-90 ${size / 2} ${size / 2})`,
+    });
+  const fill = circle("ring-fill");
+  return {
+    svg: svg(
+      "svg",
+      { width: size, height: size, viewBox: `0 0 ${size} ${size}`, "aria-hidden": "true", class: "ring" },
+      circle("ring-track"),
+      fill,
+    ),
+    show: (part) => fill.setAttribute("stroke-dasharray", `${length * part} ${length}`),
+  };
+}
+
+/** Returns the part of the phase that remains, from 0 to 1. */
+function partLeft(running: Running): number {
+  return Math.min(Math.max(running.remaining / running.timer.seconds, 0), 1);
 }
 
 export class Timer {
@@ -63,34 +105,33 @@ export class Timer {
   readonly chip: HTMLElement;
   /** The bar above the tabs of a phone. It shows only while a timer runs. */
   readonly strip: HTMLElement;
-  private readonly sheet: HTMLDialogElement;
-  private readonly sheetBody: HTMLElement;
+  private readonly dialog: HTMLDialogElement;
+  private readonly sheetBody = h("div", { class: "timer-sheet-body" });
+  /** The clock and the ring of the sheet. Each second changes only these two. */
+  private readonly sheetClock = h("strong", { class: "mono" });
+  private readonly sheetRing = ring(200);
+  /** What the sheet shows besides the clock. The sheet is built again when it changes. */
+  private sheetState = "";
   private answer: TimerAnswer | null = null;
   /** The time of the answer, by the clock of the browser. */
   private answeredAt = 0;
   /** True after the end of the phase was announced, so it is announced once. */
   private announced = false;
-  /** True while a change of the timer waits for the server. */
-  private pending = false;
+  /** True while a change of the timer waits for the server, so a second one does not start. */
+  private changing = false;
   private readonly notify: (message: string, error?: boolean) => void;
 
   constructor(notify: (message: string, error?: boolean) => void) {
     this.notify = notify;
-    this.chip = h("button", { type: "button", class: "timer-chip", onclick: () => this.open() });
-    this.strip = h("button", { type: "button", class: "timer-strip", onclick: () => this.open() });
-    this.sheetBody = h("div", { class: "timer-sheet-body" });
-    this.sheet = h(
-      "dialog",
-      { class: "sheet timer-sheet", "aria-label": "Pomodoro timer" },
+    this.chip = button(null, { class: "timer-chip", press: () => this.open() });
+    this.strip = button(null, { class: "timer-strip", press: () => this.open() });
+    this.dialog = sheet(
+      "timer-sheet",
+      "Pomodoro timer",
       this.sheetBody,
-      h("button", { type: "button", class: "button text", onclick: () => this.sheet.close() }, "Close"),
+      button("Close", { class: "button text", press: () => this.dialog.close() }),
     );
-    this.sheet.addEventListener("click", (event) => {
-      if (event.target === this.sheet) {
-        this.sheet.close();
-      }
-    });
-    document.body.appendChild(this.sheet);
+    document.body.appendChild(this.dialog);
     window.setInterval(() => this.draw(), SECOND_MS);
     this.draw();
   }
@@ -115,23 +156,22 @@ export class Timer {
    * from the timer before and after the change.
    */
   private async change(request: () => Promise<TimerAnswer>, kind: "start" | "stop"): Promise<void> {
-    if (this.pending) {
+    if (this.changing) {
       return;
     }
-    askForNotifications();
-    const before = this.answer?.timer ?? null;
-    const remaining = this.remaining();
-    this.pending = true;
-    this.draw();
+    this.changing = true;
+    // The end of the phase shows as a notification, if the person allows it.
+    void pwa.askForNotifications();
+    const before = this.now();
     try {
       const answer = await request();
-      this.pending = false;
       this.take(answer);
-      this.notify(message(kind, before, remaining, answer.timer));
+      this.notify(message(kind, before, answer.timer));
     } catch (error) {
-      this.pending = false;
       this.notify(errorText(error), true);
       await this.refresh();
+    } finally {
+      this.changing = false;
     }
   }
 
@@ -145,26 +185,26 @@ export class Timer {
     this.draw();
   }
 
-  /** The seconds that remain now, from the answer and the time since it came. */
-  private remaining(): number | null {
-    const timer = this.answer?.timer;
-    if (timer === undefined || timer === null) {
+  /** The timer with the seconds that remain now, from the answer and the time since it came. */
+  private now(): Running | null {
+    const timer = this.answer?.timer ?? null;
+    if (timer === null) {
       return null;
     }
-    return timer.remaining - (Date.now() - this.answeredAt) / SECOND_MS;
+    return { timer, remaining: timer.remaining - (Date.now() - this.answeredAt) / SECOND_MS };
   }
 
   /** Draws the chip, the bar, the title of the page, and the sheet if it is open. */
   private draw(): void {
-    const timer = this.answer?.timer ?? null;
-    const remaining = this.remaining();
+    const running = this.now();
     const title = document.title.replace(/^\d\d:\d\d · /, "");
-    if (timer === null || remaining === null) {
+    if (running === null) {
       replace(this.chip, icon("timer", 16), h("span", {}, "Pomodoro"));
       this.chip.className = "timer-chip";
       this.strip.hidden = true;
       document.title = title;
     } else {
+      const { timer, remaining } = running;
       const over = remaining <= 0;
       const label = over ? `${PHASE_LABELS[timer.phase]} is over` : `${PHASE_LABELS[timer.phase]} ${clock(remaining)}`;
       replace(
@@ -174,9 +214,11 @@ export class Timer {
         timer.task === null ? null : h("span", { class: "timer-task" }, timer.task),
       );
       this.chip.className = `timer-chip running ${timer.phase}${over ? " over" : ""}`;
+      const small = ring(36);
+      small.show(partLeft(running));
       replace(
         this.strip,
-        ring(timer, remaining, 36),
+        small.svg,
         h(
           "span",
           { class: "timer-strip-text" },
@@ -189,122 +231,91 @@ export class Timer {
       document.title = over ? title : `${clock(remaining)} · ${title}`;
       if (over && !this.announced) {
         this.announced = true;
-        announce(`${PHASE_LABELS[timer.phase]} is over`, timer.task);
+        void pwa.showNotification(`${PHASE_LABELS[timer.phase]} is over`, timer.task);
       }
     }
-    if (this.sheet.open) {
-      this.drawSheet();
+    if (this.dialog.open) {
+      this.drawSheet(running);
     }
   }
 
   private open(): void {
-    this.drawSheet();
-    this.sheet.showModal();
+    this.drawSheet(this.now());
+    this.dialog.showModal();
   }
 
-  /** The sheet: the clock, the phase, the task, and the buttons that fit the state. */
-  private drawSheet(): void {
-    const answer = this.answer;
-    const timer = answer?.timer ?? null;
-    const remaining = this.remaining();
-    const every = answer?.lengths.long_break_every ?? 0;
-    const today = answer?.work_today ?? 0;
+  /**
+   * Draws the sheet. Each second changes the clock and the ring only; the
+   * rest is built again when the state of the timer changes, so a button
+   * keeps the focus and a press is not lost between two seconds.
+   */
+  private drawSheet(running: Running | null): void {
+    const over = running !== null && running.remaining <= 0;
+    const timer = running?.timer ?? null;
+    const state = JSON.stringify([
+      timer === null ? null : [timer.phase, timer.started, timer.seconds, timer.task, over],
+      this.answer?.work_today,
+      this.answer?.lengths.long_break_every,
+    ]);
+    if (state !== this.sheetState) {
+      this.sheetState = state;
+      this.buildSheet(running);
+    }
+    if (running !== null) {
+      this.sheetClock.textContent = clock(running.remaining);
+      this.sheetRing.show(partLeft(running));
+    }
+  }
+
+  /** Builds the sheet: the clock, the phase, the task, and the buttons that fit the state. */
+  private buildSheet(running: Running | null): void {
+    const focused = this.sheetBody.contains(document.activeElement);
+    const every = this.answer?.lengths.long_break_every ?? 0;
+    const today = this.answer?.work_today ?? 0;
     const sessions = `${today} work ${today === 1 ? "session" : "sessions"}`;
     const count = every > 0 ? `${sessions} today. A long break comes after every ${every}.` : `${sessions} today`;
-    // The sheet is drawn again each second, so a button that waits for the
-    // server is drawn disabled until the answer comes.
-    const button = (label: string, filled: boolean, request: () => Promise<TimerAnswer>, kind: "start" | "stop"): HTMLElement =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: filled ? "button filled" : "button",
-          disabled: this.pending,
-          "aria-busy": this.pending ? "true" : null,
-          onclick: () => void this.change(request, kind),
-        },
-        label,
-      );
-    const buttons: HTMLElement[] = [];
-    if (timer === null || remaining === null) {
-      buttons.push(button("Start work", true, () => startWork(), "start"), button("Start a break", false, () => startBreak(), "start"));
-    } else if (remaining <= 0) {
-      buttons.push(
-        timer.phase === "work"
-          ? button("Start a break", true, () => startBreak(), "start")
-          : button("Start work", true, () => startWork(), "start"),
-        button(`Log ${PHASE_NOUNS[timer.phase]} and stop`, false, stopTimer, "stop"),
-      );
+    const act = (label: string, filled: boolean, request: () => Promise<TimerAnswer>, kind: "start" | "stop"): HTMLButtonElement =>
+      button(label, { class: filled ? "button filled" : "button", press: () => this.change(request, kind) });
+    const over = running !== null && running.remaining <= 0;
+    let buttons: HTMLButtonElement[];
+    if (running === null) {
+      buttons = [act("Start work", true, () => startWork(), "start"), act("Start a break", false, () => startBreak(), "start")];
+    } else if (over) {
+      buttons = [
+        running.timer.phase === "work"
+          ? act("Start a break", true, () => startBreak(), "start")
+          : act("Start work", true, () => startWork(), "start"),
+        act(`Log ${PHASE_NOUNS[running.timer.phase]} and stop`, false, stopTimer, "stop"),
+      ];
     } else {
-      buttons.push(button("Stop early", false, stopTimer, "stop"));
+      buttons = [act("Stop early", false, stopTimer, "stop")];
     }
     replace(
       this.sheetBody,
       h("h2", { class: "timer-sheet-title" }, "Pomodoro"),
-      timer === null || remaining === null
+      running === null
         ? h("div", { class: "timer-clock idle" }, h("strong", {}, "Not running"))
         : h(
             "div",
-            { class: `timer-clock ${timer.phase}` },
-            ring(timer, remaining, 200),
+            { class: `timer-clock ${running.timer.phase}` },
+            this.sheetRing.svg,
             h(
               "div",
               { class: "timer-clock-text" },
-              h("span", { class: "muted" }, PHASE_LABELS[timer.phase]),
-              h("strong", { class: "mono" }, clock(remaining)),
-              h("span", { class: "muted" }, remaining <= 0 ? "over" : `of ${clock(timer.seconds)}`),
+              h("span", { class: "muted" }, PHASE_LABELS[running.timer.phase]),
+              this.sheetClock,
+              h("span", { class: "muted" }, over ? "over" : `of ${clock(running.timer.seconds)}`),
             ),
           ),
-      timer?.task ? h("p", { class: "timer-sheet-task" }, timer.task) : null,
+      running?.timer.task ? h("p", { class: "timer-sheet-task" }, running.timer.task) : null,
       h("p", { class: "muted" }, count),
       h("div", { class: "button-row centered" }, buttons),
-      remaining !== null && remaining > 0
-        ? h("p", { class: "hint" }, "A phase stopped early is not logged.")
-        : null,
-      timer === null ? h("p", { class: "hint" }, "The terminal and your other devices share this timer.") : null,
+      running !== null && !over ? h("p", { class: "hint" }, "A phase stopped early is not logged.") : null,
+      running === null ? h("p", { class: "hint" }, "The terminal and your other devices share this timer.") : null,
     );
+    // The buttons are new, so the focus that was on one of them goes to the first.
+    if (focused) {
+      buttons[0]?.focus();
+    }
   }
-}
-
-const SVG = "http://www.w3.org/2000/svg";
-
-/** A ring that shows how much of the phase remains. */
-function ring(timer: TimerView, remaining: number, size: number): SVGSVGElement {
-  const stroke = Math.max(3, Math.round(size / 18));
-  const radius = (size - stroke) / 2;
-  const length = 2 * Math.PI * radius;
-  const part = Math.min(Math.max(remaining / timer.seconds, 0), 1);
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "ring");
-  const circle = (kind: string, dash: number): SVGCircleElement => {
-    const element = document.createElementNS(SVG, "circle");
-    element.setAttribute("cx", String(size / 2));
-    element.setAttribute("cy", String(size / 2));
-    element.setAttribute("r", String(radius));
-    element.setAttribute("fill", "none");
-    element.setAttribute("stroke-width", String(stroke));
-    element.setAttribute("stroke-linecap", "round");
-    element.setAttribute("class", kind);
-    element.setAttribute("stroke-dasharray", `${dash} ${length}`);
-    element.setAttribute("transform", `rotate(-90 ${size / 2} ${size / 2})`);
-    return element;
-  };
-  svg.appendChild(circle("ring-track", length));
-  svg.appendChild(circle("ring-fill", length * part));
-  return svg;
-}
-
-
-/** Asks once for the permission to show a notification at the end of a phase. */
-function askForNotifications(): void {
-  void pwa.askForNotifications();
-}
-
-/** Shows a notification of the system, if the person allowed it. */
-function announce(title: string, task: string | null): void {
-  void pwa.showNotification(title, task);
 }

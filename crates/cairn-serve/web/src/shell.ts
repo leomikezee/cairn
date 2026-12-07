@@ -3,15 +3,17 @@
 // a bar at the bottom replaces the navigation, and the details open as a
 // sheet over the list.
 
-import type { OpenList, Project, Status } from "./api";
+import type { ContextCount, OpenList, Project, Status } from "./api";
 import { addDays, shortDate, weekStart } from "./dates";
-import { busy, h, icon, replace, type IconName } from "./dom";
+import { field, sheet } from "./dialogs";
+import { busy, button, h, icon, replace, type IconName } from "./dom";
+import { LIST_LABELS } from "./labels";
 import { syntaxHint } from "./tasks";
 
 /** What the frame needs from the app. */
-export interface ShellOptions {
-  /** The date of the server, for the date buttons of the capture sheet. */
-  today: string;
+interface ShellOptions {
+  /** The date of the server, for the due dates that the capture offers. */
+  today: () => string;
   /** Adds a task. Returns the error, or `null` when the task is in the list. */
   capture: (text: string, list: OpenList) => Promise<string | null>;
   /** The chip of the timer for the top bar. */
@@ -22,6 +24,9 @@ export interface ShellOptions {
 
 /** How long a message stays, in milliseconds. */
 const MESSAGE_TIME = 3500;
+
+/** The width up to which the details open as a sheet over the list. app.css has the same number. */
+const DETAIL_SHEET = "(max-width: 1100px)";
 
 /** A place in the app, from the part of the address after `#`. */
 export interface Route {
@@ -50,7 +55,7 @@ export function parseRoute(hash: string): Route {
 
 export const DEFAULT_VIEW = "next";
 
-export interface ViewEntry {
+interface ViewEntry {
   name: string;
   label: string;
   icon: IconName;
@@ -58,7 +63,7 @@ export interface ViewEntry {
 
 /** The six views, in the order of the terminal. The keys 1 to 6 open them. */
 export const VIEWS: readonly ViewEntry[] = [
-  { name: "inbox", label: "Inbox", icon: "inbox" },
+  { name: "inbox", label: LIST_LABELS.inbox, icon: "inbox" },
   { name: "next", label: "Next", icon: "next" },
   { name: "agenda", label: "Agenda", icon: "agenda" },
   { name: "projects", label: "Projects", icon: "projects" },
@@ -66,8 +71,23 @@ export const VIEWS: readonly ViewEntry[] = [
   { name: "review", label: "Review", icon: "review" },
 ];
 
+/** The views at the foot of the navigation, after the six. */
+const FOOT_VIEWS: readonly ViewEntry[] = [
+  { name: "done", label: LIST_LABELS.done, icon: "check" },
+  { name: "settings", label: "Settings", icon: "settings" },
+];
+
 /** The views of the bar at the bottom of a narrow screen. The others are under More. */
 const TAB_VIEWS = ["inbox", "next", "agenda", "projects"];
+
+/** The lists that the capture sheet can add a task to. */
+const CAPTURE_LISTS: readonly OpenList[] = ["inbox", "todo"];
+
+/** Returns the name of a view for the title of the page, or `undefined` for an unknown view. */
+export function viewLabel(view: string): string | undefined {
+  const lists: Record<string, string | undefined> = LIST_LABELS;
+  return [...VIEWS, ...FOOT_VIEWS].find((item) => item.name === view)?.label ?? lists[view];
+}
 
 export class Shell {
   /** The pane of the view. */
@@ -81,6 +101,17 @@ export class Shell {
   private readonly contextList: HTMLElement;
   private readonly more: HTMLDialogElement;
   private readonly captureSheet: HTMLDialogElement;
+  private readonly captureInput = h("input", {
+    type: "text",
+    name: "task",
+    class: "field",
+    placeholder: "Call Bob about the tiles +kitchen @phone",
+    autocomplete: "off",
+  });
+  /** The words that a task line understands, in the capture sheet. */
+  private readonly captureHint = h("div", {});
+  /** The buttons of the due dates of the capture sheet. */
+  private readonly captureDates = h("div", { class: "chips", role: "group", "aria-labelledby": "capture-due" });
   private readonly toasts: HTMLElement;
   private readonly options: ShellOptions;
   /** The mark that says whether the live updates reach this browser. */
@@ -95,11 +126,13 @@ export class Shell {
     this.detail = h(
       "aside",
       { class: "pane detail-pane", "aria-label": "Details" },
-      h(
-        "button",
-        { type: "button", class: "icon-button sheet-close", "aria-label": "Close details", onclick: () => this.showDetail(null) },
-        icon("close"),
-      ),
+      button(null, {
+        class: "icon-button sheet-close",
+        icon: "close",
+        iconSize: 20,
+        name: "Close details",
+        press: () => this.showDetail(null),
+      }),
       this.detailBody,
     );
     this.projectList = h("div", { class: "nav-group" });
@@ -115,8 +148,7 @@ export class Shell {
       h(
         "div",
         { class: "rail-footer" },
-        this.navLink({ name: "done", label: "Archive", icon: "check" }, "rail-link", false),
-        this.navLink({ name: "settings", label: "Settings", icon: "settings" }, "rail-link", false),
+        FOOT_VIEWS.map((view) => this.navLink(view, "rail-link", false)),
       ),
     );
     const tabs = h(
@@ -142,11 +174,13 @@ export class Shell {
       this.captureBar(),
       h("div", { class: "topbar-end" }, options.timerChip, this.live),
     );
-    const fab = h(
-      "button",
-      { type: "button", class: "fab", "aria-label": "Capture a task", onclick: () => this.openCapture() },
-      icon("plus", 26),
-    );
+    const fab = button(null, {
+      class: "fab",
+      icon: "plus",
+      iconSize: 26,
+      name: "Capture a task",
+      press: () => this.openCapture(),
+    });
     this.frame = h(
       "div",
       { class: "frame" },
@@ -185,27 +219,18 @@ export class Shell {
   /** The menu of the views that the bar at the bottom has no room for. */
   private moreDialog(): HTMLDialogElement {
     const close = (): void => this.more.close();
-    const dialog = h(
-      "dialog",
-      { class: "sheet more", "aria-label": "More" },
+    return sheet(
+      "more",
+      "More",
       h(
         "nav",
         { class: "more-links" },
-        VIEWS.filter((view) => !TAB_VIEWS.includes(view.name)).map((view) =>
+        [...VIEWS.filter((view) => !TAB_VIEWS.includes(view.name)), ...FOOT_VIEWS].map((view) =>
           h("a", { class: "more-link", href: `#/${view.name}`, onclick: close }, icon(view.icon), view.label),
         ),
-        h("a", { class: "more-link", href: "#/done", onclick: close }, icon("check"), "Archive"),
-        h("a", { class: "more-link", href: "#/settings", onclick: close }, icon("settings"), "Settings"),
       ),
-      h("button", { type: "button", class: "button", onclick: close }, "Close"),
+      button("Close", { press: close }),
     );
-    // A press outside the sheet closes it.
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) {
-        close();
-      }
-    });
-    return dialog;
   }
 
   /** Marks the view that shows. */
@@ -230,7 +255,7 @@ export class Shell {
   }
 
   /** Shows the projects and the contexts in the rail. */
-  setGroups(projects: Project[], contexts: [string, number][]): void {
+  setGroups(projects: Project[], contexts: ContextCount[]): void {
     replace(
       this.projectList,
       projects.length === 0 ? null : h("h3", { class: "nav-title" }, "Projects"),
@@ -246,12 +271,12 @@ export class Shell {
     replace(
       this.contextList,
       contexts.length === 0 ? null : h("h3", { class: "nav-title" }, "Contexts"),
-      contexts.map(([name, count]) =>
+      contexts.map((context) =>
         h(
           "a",
-          { class: "nav-item context", href: `#/next?context=${encodeURIComponent(name)}` },
-          `@${name}`,
-          h("span", { class: "count" }, String(count)),
+          { class: "nav-item context", href: `#/next?context=${encodeURIComponent(context.name)}` },
+          `@${context.name}`,
+          h("span", { class: "count" }, String(context.count)),
         ),
       ),
     );
@@ -262,20 +287,29 @@ export class Shell {
     return this.frame.classList.contains("has-detail");
   }
 
+  /** True where the window is so narrow that the details open as a sheet over the list. */
+  detailIsSheet(): boolean {
+    return window.matchMedia(DETAIL_SHEET).matches;
+  }
+
+  /** Marks no row of the view as selected. */
+  clearSelection(): void {
+    for (const row of this.main.querySelectorAll(".row.selected")) {
+      row.classList.remove("selected");
+      row.querySelector(".row-main")?.setAttribute("aria-pressed", "false");
+    }
+  }
+
   /** Shows content in the details pane, or empties it with `null`. */
   showDetail(content: Node | null): void {
     const opening = content !== null && !this.hasDetail();
     replace(this.detailBody, content);
     this.frame.classList.toggle("has-detail", content !== null);
     if (content === null) {
-      for (const row of this.main.querySelectorAll(".row.selected")) {
-        row.classList.remove("selected");
-        row.querySelector(".row-main")?.setAttribute("aria-pressed", "false");
-      }
+      this.clearSelection();
     }
-    // Where the details cover the list as a sheet, the focus goes into the
-    // sheet, so a keyboard or a screen reader starts there.
-    if (opening && window.matchMedia("(max-width: 1100px)").matches) {
+    // The focus goes into the sheet, so a keyboard or a screen reader starts there.
+    if (opening && this.detailIsSheet()) {
       this.detail.querySelector<HTMLElement>(".sheet-close")?.focus();
     }
   }
@@ -295,24 +329,19 @@ export class Shell {
 
   /** Shows a short message, or an error, for a few seconds, with an optional action such as Undo. */
   notify(message: string, error = false, action: { label: string; run: () => void } | null = null): void {
-    const toast = h(
+    const toast: HTMLElement = h(
       "div",
       { class: `toast${error ? " error" : ""}`, role: error ? "alert" : null },
       h("span", {}, message),
       action === null
         ? null
-        : h(
-            "button",
-            {
-              type: "button",
-              class: "toast-action",
-              onclick: () => {
-                toast.remove();
-                action.run();
-              },
+        : button(action.label, {
+            class: "toast-action",
+            press: () => {
+              toast.remove();
+              action.run();
             },
-            action.label,
-          ),
+          }),
     );
     this.toasts.appendChild(toast);
     // A message with an action stays longer, so there is time to press it.
@@ -322,29 +351,36 @@ export class Shell {
 
   /** Opens the capture: the field of the top bar, or the sheet on a narrow screen. */
   openCapture(): void {
-    const field = this.frame.querySelector<HTMLInputElement>(".capture-bar input");
-    if (field !== null && field.offsetParent !== null) {
-      field.focus();
+    const bar = this.frame.querySelector<HTMLInputElement>(".capture-bar input");
+    if (bar !== null && bar.offsetParent !== null) {
+      bar.focus();
       return;
     }
+    this.drawCaptureDates();
     this.captureSheet.showModal();
-    this.captureSheet.querySelector<HTMLInputElement>("input")?.focus();
+    this.captureInput.focus();
   }
 
   /** The capture field of the top bar. Enter adds the task to the inbox. */
   private captureBar(): HTMLElement {
-    const input = h("input", {
+    // The example has the date of tomorrow, which changes while the app stays open.
+    const example = (): string =>
+      `Capture to inbox, e.g. Call Bob +kitchen @phone due:${addDays(this.options.today(), 1)}`;
+    const input: HTMLInputElement = h("input", {
       type: "text",
       name: "task",
-      placeholder: `Capture to inbox, e.g. Call Bob +kitchen @phone due:${addDays(this.options.today, 1)}`,
+      placeholder: example(),
       "aria-label": "Capture a task to the inbox",
       autocomplete: "off",
+      onfocus: () => {
+        input.placeholder = example();
+      },
     });
     const form: HTMLFormElement = h(
       "form",
       {
         class: "capture-bar",
-        onsubmit: (event: Event) => {
+        onsubmit: (event: SubmitEvent) => {
           event.preventDefault();
           const text = input.value.trim();
           if (text === "") {
@@ -367,108 +403,97 @@ export class Shell {
     return form;
   }
 
-  /** The capture sheet of a narrow screen, with buttons for the due date and the list. */
-  private captureDialog(): HTMLDialogElement {
-    const today = this.options.today;
-    const input = h("input", {
-      type: "text",
-      name: "task",
-      class: "field",
-      placeholder: "Call Bob about the tiles +kitchen @phone",
-      autocomplete: "off",
-    });
-    const problem = h("p", { class: "error", role: "alert" });
-    let list: OpenList = "inbox";
-    const listButtons = (["inbox", "todo"] as const).map((name) =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: `segment${name === list ? " on" : ""}`,
-          "aria-pressed": String(name === list),
-          onclick: () => {
-            list = name;
-            for (const button of listButtons) {
-              const on = button.textContent === (name === "inbox" ? "Inbox" : "Todo");
-              button.classList.toggle("on", on);
-              button.setAttribute("aria-pressed", String(on));
-            }
-          },
-        },
-        name === "inbox" ? "Inbox" : "Todo",
-      ),
-    );
-    // A due date as the format writes it. The buttons only write the date
-    // into the text, so the person sees the whole line before adding it.
+  /**
+   * Draws the parts of the capture sheet that have a date, from the date of
+   * the server now. A button only writes its date into the text, as the
+   * format writes a due date, so the person sees the whole line before
+   * adding it.
+   */
+  private drawCaptureDates(): void {
+    const today = this.options.today();
+    const input = this.captureInput;
     const nextMonday = addDays(weekStart(today), 7);
     const dates: [string, string][] = [
       ["Today", today],
       ["Tomorrow", addDays(today, 1)],
       [shortDate(nextMonday), nextMonday],
     ];
-    const dateButtons = dates.map(([label, date]) =>
-      h(
-        "button",
-        {
-          type: "button",
+    replace(this.captureHint, syntaxHint(today));
+    replace(
+      this.captureDates,
+      dates.map(([label, date]) =>
+        button(label, {
           class: "filter",
-          onclick: () => {
+          press: () => {
             const text = input.value.replace(/\s*\bdue:\S*/g, "").trimEnd();
             input.value = `${text}${text === "" ? "" : " "}due:${date}`;
             input.focus();
           },
-        },
-        label,
+        }),
       ),
     );
-    const close = (): void => dialog.close();
-    const dialog: HTMLDialogElement = h(
-      "dialog",
-      { class: "sheet capture-sheet", "aria-label": "Capture" },
-      h(
-        "form",
-        {
-          class: "capture-form",
-          onsubmit: (event: Event) => {
-            event.preventDefault();
-            const form = event.currentTarget as HTMLFormElement;
-            const text = input.value.trim();
-            if (text === "") {
-              return;
+  }
+
+  /** The capture sheet of a narrow screen, with buttons for the due date and the list. */
+  private captureDialog(): HTMLDialogElement {
+    const input = this.captureInput;
+    const problem = h("p", { class: "error", role: "alert" });
+    let list: OpenList = "inbox";
+    const listButtons: HTMLButtonElement[] = CAPTURE_LISTS.map((name) =>
+      button(LIST_LABELS[name], {
+        class: "segment",
+        press: () => {
+          list = name;
+          mark();
+        },
+      }),
+    );
+    const mark = (): void => {
+      listButtons.forEach((item, index) => {
+        const on = CAPTURE_LISTS[index] === list;
+        item.classList.toggle("on", on);
+        item.setAttribute("aria-pressed", String(on));
+      });
+    };
+    mark();
+    const close = (): void => this.captureSheet.close();
+    const form: HTMLFormElement = h(
+      "form",
+      {
+        class: "capture-form",
+        onsubmit: (event: SubmitEvent) => {
+          event.preventDefault();
+          const text = input.value.trim();
+          if (text === "") {
+            return;
+          }
+          void busy(form, async () => {
+            const error = await this.options.capture(text, list);
+            if (error === null) {
+              input.value = "";
+              replace(problem);
+              close();
+            } else {
+              // A message under the open sheet would be hidden, so the error shows in the sheet.
+              replace(problem, error);
             }
-            void busy(form, async () => {
-              const error = await this.options.capture(text, list);
-              if (error === null) {
-                input.value = "";
-                replace(problem);
-                close();
-              } else {
-                // A message under the open sheet would be hidden, so the error shows in the sheet.
-                replace(problem, error);
-              }
-            });
-          },
+          });
         },
-        h("h2", {}, "Capture"),
-        h("label", { class: "stack-field" }, h("span", { class: "label" }, "Task"), input),
-        syntaxHint(today),
-        problem,
-        h("p", { class: "label", id: "capture-due" }, "Due"),
-        h("div", { class: "chips", role: "group", "aria-labelledby": "capture-due" }, dateButtons),
-        h(
-          "div",
-          { class: "button-row" },
-          h("div", { class: "segmented", role: "group", "aria-label": "Add to" }, listButtons),
-          h("button", { type: "button", class: "button text", onclick: close }, "Cancel"),
-          h("button", { type: "submit", class: "button filled" }, "Add"),
-        ),
+      },
+      h("h2", {}, "Capture"),
+      field("Task", input),
+      this.captureHint,
+      problem,
+      h("p", { class: "label", id: "capture-due" }, "Due"),
+      this.captureDates,
+      h(
+        "div",
+        { class: "button-row" },
+        h("div", { class: "segmented", role: "group", "aria-label": "Add to" }, listButtons),
+        button("Cancel", { class: "button text", press: close }),
+        button("Add", { type: "submit", class: "button filled" }),
       ),
     );
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) {
-        close();
-      }
-    });
-    return dialog;
+    return sheet("capture-sheet", "Capture", form);
   }
 }

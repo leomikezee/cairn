@@ -3,25 +3,23 @@
 // cairn.toml, and the settings of the server are in its config file, so
 // this page only shows them.
 
-import { h, replace } from "../dom";
+import { button, h, replace } from "../dom";
 import * as pwa from "../pwa";
 import * as look from "../theme";
 import { type Context, group, heading } from "./common";
 
 /** The choices of the theme and the colors of this browser. */
 function lookChoosers(): HTMLElement {
-  const themeSelect = h(
+  const themeSelect: HTMLSelectElement = h(
     "select",
-    {},
+    { onchange: () => look.chooseTheme(themeSelect.value as look.ThemeName) },
     look.THEMES.map((item) => h("option", { value: item.name, selected: item.name === look.theme() }, item.label)),
   );
-  themeSelect.addEventListener("change", () => look.chooseTheme(themeSelect.value as look.ThemeName));
-  const modeSelect = h(
+  const modeSelect: HTMLSelectElement = h(
     "select",
-    {},
+    { onchange: () => look.chooseMode(modeSelect.value as look.Mode) },
     look.MODES.map((item) => h("option", { value: item.name, selected: item.name === look.mode() }, item.label)),
   );
-  modeSelect.addEventListener("change", () => look.chooseMode(modeSelect.value as look.Mode));
   return h(
     "div",
     { class: "look" },
@@ -40,7 +38,7 @@ function installPart(): HTMLElement {
       "div",
       { class: "stack" },
       h("p", {}, "Install Cairn to open it from the home screen or the dock, in its own window."),
-      h("button", { type: "button", class: "button filled", onclick: () => void pwa.install() }, "Install app"),
+      button("Install app", { class: "button filled", press: () => pwa.install() }),
     );
   }
   if (!pwa.secure()) {
@@ -71,18 +69,12 @@ function notificationPart(ctx: Context): HTMLElement {
     { class: "stack" },
     h("p", {}, texts[permission]),
     permission === "default"
-      ? h(
-          "button",
-          {
-            type: "button",
-            class: "button",
-            onclick: async () => {
-              await pwa.askForNotifications();
-              ctx.refresh();
-            },
+      ? button("Allow notifications", {
+          press: async () => {
+            await pwa.askForNotifications();
+            ctx.refresh();
           },
-          "Allow notifications",
-        )
+        })
       : null,
   );
 }

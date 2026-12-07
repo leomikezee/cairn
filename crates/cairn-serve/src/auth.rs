@@ -19,6 +19,8 @@ use crate::{API_PREFIX, AppState};
 
 /// The path of the login page.
 pub const LOGIN_PATH: &str = "/login";
+/// The path that removes the cookie of the token from the browser.
+pub const LOGOUT_PATH: &str = "/logout";
 /// The cookie that keeps the token in a browser.
 pub const TOKEN_COOKIE: &str = "cairn_token";
 /// The query of the login page after a wrong token.
@@ -38,9 +40,6 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route(LOGIN_PATH, get(login_page).post(login))
         .route(LOGOUT_PATH, post(logout))
 }
-
-/// The path that removes the cookie of the token from the browser.
-pub const LOGOUT_PATH: &str = "/logout";
 
 /// Removes the cookie of the token, so that this browser needs the token
 /// again, and opens the login page.

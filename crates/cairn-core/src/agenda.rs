@@ -42,11 +42,7 @@ pub fn day<'a>(
         date,
         due: vault.due_on(date, today),
         done: vault.completed_on(date),
-        journal: notes
-            .notes()
-            .iter()
-            .enumerate()
-            .find(|(_, note)| note.journal_date() == Some(date)),
+        journal: notes.journal_of(date),
         sessions: sessions
             .iter()
             .filter(|session| session.start.date() == date)

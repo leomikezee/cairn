@@ -12,6 +12,7 @@ self:
 let
   cfg = config.programs.cairn;
   serve = config.services.cairn-serve;
+  common = import ./common.nix self { inherit lib pkgs; };
 
   # The port at the end of the address, such as 4127 in 127.0.0.1:4127 or
   # in [::]:4127.
@@ -19,26 +20,24 @@ let
 
   # Starts `cairn serve`. systemd copies the token file to a place that only
   # the service can read, so the file can belong to root, as a secret of
-  # agenix or sops-nix does. The token goes to the environment variable
-  # CAIRN_TOKEN, so it is never in the Nix store and never on a command line.
-  serveScript = pkgs.writeShellScript "cairn-serve" ''
-    ${lib.optionalString (serve.tokenFile != null) ''
-      CAIRN_TOKEN="$(< "$CREDENTIALS_DIRECTORY/token")"
-      export CAIRN_TOKEN
-    ''}
-    exec ${lib.getExe serve.package} --vault ${lib.escapeShellArg serve.vault} serve --listen ${lib.escapeShellArg serve.listen}
-  '';
+  # agenix or sops-nix does.
+  serveScript = common.serveScript {
+    inherit (serve) package;
+    args = [
+      "--vault"
+      serve.vault
+      "serve"
+      "--listen"
+      serve.listen
+    ];
+    tokenFile = lib.mapNullable (_: "\"$CREDENTIALS_DIRECTORY/token\"") serve.tokenFile;
+  };
 in
 {
   options.programs.cairn = {
     enable = lib.mkEnableOption "Cairn, a plain-text tool for GTD, a Zettelkasten, and the pomodoro technique";
 
-    package = lib.mkOption {
-      type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "cairn.packages.\${pkgs.stdenv.hostPlatform.system}.default";
-      description = "The package that provides the `cairn` command.";
-    };
+    package = common.packageOption;
   };
 
   options.services.cairn-serve = {
@@ -46,9 +45,9 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "cairn.packages.\${pkgs.stdenv.hostPlatform.system}.default";
-      description = "The package that provides the `cairn` command.";
+      default = cfg.package;
+      defaultText = lib.literalExpression "config.programs.cairn.package";
+      description = "The package that provides the `cairn` command for the service.";
     };
 
     user = lib.mkOption {

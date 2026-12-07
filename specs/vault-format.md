@@ -167,28 +167,27 @@ line is one work session or one break that ran to its end.
 `pomodoro.state` in the vault root holds the pomodoro timer that runs. The
 timer belongs to the vault, so every device and every front end that opens
 the vault shows the same timer. One timer runs at a time in a vault. The
-file exists only while a timer is stored.
+file exists only while a timer is stored. The file is
+[TOML](https://toml.io).
 
+```toml
+phase = "work"
+started_at = 1795775400
+seconds = 1500
+started_local = "2026-11-27 10:30"
+task = "Order the tiles +kitchen"
 ```
-phase=work
-started_at=1795775400
-seconds=1500
-started_local=2026-11-27 10:30
-task=Order the tiles +kitchen
-```
-
-Each line is a key, `=`, and a value.
 
 | Key | Value |
 |---|---|
-| `phase` | `work`, `short-break`, or `long-break` |
-| `started_at` | The start, in whole seconds after 1970-01-01 00:00 UTC. Every device computes the end from this value, in any time zone. |
-| `seconds` | The length of the phase in seconds, 1 or more |
-| `started_local` | The start as `YYYY-MM-DD HH:MM` in your time zone. The line in the log gets this time. |
-| `task` | Optional. For a work session, the text of the task, as in the log. The value can contain `=`. |
+| `phase` | A text: `work`, `short-break`, or `long-break` |
+| `started_at` | A whole number: the start, in seconds after 1970-01-01 00:00 UTC. Every device computes the end from this value, in any time zone. |
+| `seconds` | A whole number: the length of the phase in seconds, 1 or more |
+| `started_local` | A text: the start as `YYYY-MM-DD HH:MM` in your time zone. The line in the log gets this time. The value is a text in quotes, not a TOML date. |
+| `task` | Optional. A text: for a work session, the text of the task, as in the log. |
 
-- Cairn reads the first line of each key and ignores other lines. The
-  file can have `\n` or `\r\n` line endings.
+- The file has these keys and no other key. A key that the table does
+  not list makes the file not valid.
 - Cairn writes the file when a timer starts and removes it when the timer
   stops. The device that ends a timer writes the session to the log, if
   the session ran to its end, and then removes the file.

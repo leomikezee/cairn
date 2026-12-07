@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::testing::{JOURNAL, PAINT, TILES, field, get, texts, vault};
+use crate::testing::{JOURNAL, PAINT, TILES, field, get, post, texts, vault};
 
 #[tokio::test]
 async fn the_settings_give_the_date_of_the_server_and_the_lengths() {
@@ -43,6 +43,10 @@ async fn the_next_actions_hide_waiting_tasks_and_show_the_parts_of_each_line() {
     assert_eq!(tiles["projects"], json!(["kitchen"]));
     assert_eq!(tiles["contexts"], json!(["phone"]));
     assert_eq!(tiles["tags"], json!([["due", "2026-11-30"]]));
+    // The server says which task is overdue and how a task repeats.
+    assert_eq!(tiles["overdue"], false);
+    assert_eq!(tiles["recurrence"], Value::Null);
+    assert_eq!(next["tasks"][2]["overdue"], true);
 
     // The texts of the parts, joined, are the line.
     let parts = tiles["parts"].as_array().unwrap();
@@ -137,6 +141,22 @@ async fn the_projects_have_their_counts_their_tasks_and_their_notes() {
 }
 
 #[tokio::test]
+async fn the_counts_are_what_the_navigation_shows() {
+    let dir = vault();
+    let (status, counts) = get(dir.path(), "/api/counts").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        counts,
+        json!({
+            "inbox": 1,
+            "next": 3,
+            "projects": [{ "name": "kitchen", "open": 2, "next": 2 }],
+            "contexts": [{ "name": "phone", "count": 1 }],
+        })
+    );
+}
+
+#[tokio::test]
 async fn the_agenda_lists_due_tasks_from_the_earliest() {
     let dir = vault();
     let (_, agenda) = get(dir.path(), "/api/agenda").await;
@@ -170,6 +190,37 @@ async fn a_day_has_its_tasks_its_journal_note_and_its_sessions() {
         ["(A) 2026-11-20 Order the tiles +kitchen @phone due:2026-11-30"]
     );
     let (status, _) = get(dir.path(), "/api/days/tomorrow").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_week_has_its_seven_days_from_monday() {
+    let dir = vault();
+    // Without a date, the week of today, a Friday.
+    let (status, week) = get(dir.path(), "/api/week").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        field(&week, "date"),
+        [
+            "2026-11-23",
+            "2026-11-24",
+            "2026-11-25",
+            "2026-11-26",
+            "2026-11-27",
+            "2026-11-28",
+            "2026-11-29",
+        ]
+    );
+    assert_eq!(texts(&week[2]["due"]), ["Pay rent due:2026-11-25"]);
+    assert_eq!(week[2]["due"][0]["overdue"], true);
+    assert_eq!(week[4]["journal"]["path"], JOURNAL);
+    assert_eq!(week[4]["work_minutes"], 25);
+
+    // A Sunday is the last day of its week.
+    let (_, week) = get(dir.path(), "/api/week?date=2026-12-06").await;
+    assert_eq!(week[0]["date"], "2026-11-30");
+    assert_eq!(week[6]["date"], "2026-12-06");
+    let (status, _) = get(dir.path(), "/api/week?date=next").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -238,8 +289,14 @@ async fn a_folder_lists_its_notes_and_a_note_has_its_links() {
     assert_eq!(notes["parent"], Value::Null);
     assert_eq!(field(&notes["notes"], "path"), [TILES, PAINT]);
     assert_eq!(field(&notes["notes"], "title"), ["Tiles", "Paint plan"]);
+    // The server says which folders hold notes and where a new note goes.
+    assert_eq!(notes["roots"], json!(["notes", "journal"]));
+    assert_eq!(notes["journal"], false);
+    assert_eq!(notes["new_in"], "");
     let (_, journal) = get(dir.path(), "/api/notes/folder?path=journal").await;
     assert_eq!(journal["notes"][0]["journal"], "2026-11-27");
+    assert_eq!(journal["journal"], true);
+    assert_eq!(journal["new_in"], Value::Null);
 
     let (_, tiles) = get(dir.path(), &format!("/api/notes/note?path={TILES}")).await;
     assert_eq!(tiles["id"], "202611271030");
@@ -257,8 +314,44 @@ async fn a_folder_lists_its_notes_and_a_note_has_its_links() {
     assert_eq!(field(&tiles["backlinks"], "path"), [PAINT]);
     assert_eq!(tiles["projects"], json!(["kitchen"]));
 
-    let (status, _) = get(dir.path(), "/api/notes/note?path=notes/none.md").await;
+    let (status, error) = get(dir.path(), "/api/notes/note?path=notes/none.md").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error["error"], "no note at notes/none.md");
+}
+
+#[tokio::test]
+async fn a_note_has_its_lines_as_text_and_links() {
+    let dir = vault();
+    let (_, tiles) = get(dir.path(), &format!("/api/notes/note?path={TILES}")).await;
+    // The front matter is not a line of the note.
+    assert_eq!(
+        tiles["lines"],
+        json!([[
+            { "kind": "text", "text": "See ", "path": null },
+            { "kind": "link", "text": "Paint plan", "path": PAINT },
+            { "kind": "text", "text": " and ", "path": null },
+            { "kind": "broken", "text": "missing", "path": null },
+            { "kind": "text", "text": ".", "path": null },
+        ]])
+    );
+
+    // A text that is not saved has the same parts. A link shows the text
+    // after the `|`, and the brackets in code are not a link.
+    let text = "---\ntitle: Draft\n---\n\nTo [[Tiles|the tiles]] and `[[Tiles]]`.\n\nEnd.\n";
+    let (status, preview) = post(dir.path(), "/api/notes/preview", json!({ "text": text })).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview["lines"],
+        json!([
+            [
+                { "kind": "text", "text": "To ", "path": null },
+                { "kind": "link", "text": "the tiles", "path": TILES },
+                { "kind": "text", "text": " and `[[Tiles]]`.", "path": null },
+            ],
+            [],
+            [{ "kind": "text", "text": "End.", "path": null }],
+        ])
+    );
 }
 
 #[tokio::test]

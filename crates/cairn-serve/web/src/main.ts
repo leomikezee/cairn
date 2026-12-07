@@ -6,18 +6,16 @@
 import {
   EVENTS_PATH,
   addTask,
-  getList,
-  getNext,
-  getProjects,
+  getCounts,
   getSettings,
   getStatus,
   type OpenList,
   type Settings,
   type Status,
 } from "./api";
-import { LIST_LABELS } from "./actions";
 import { errorText, failure, h, replace } from "./dom";
-import { DEFAULT_VIEW, Shell, VIEWS, parseRoute } from "./shell";
+import { LIST_LABELS } from "./labels";
+import { DEFAULT_VIEW, Shell, VIEWS, parseRoute, viewLabel } from "./shell";
 import * as look from "./theme";
 import { Timer } from "./timer";
 import { agendaView } from "./views/agenda";
@@ -49,17 +47,11 @@ const ROUTES: Record<string, (ctx: Context) => Promise<void>> = {
  */
 const CHANGE_DELAY_MS = 300;
 
-/** The titles of the views that are not among the six of the terminal. */
-const OTHER_TITLES: Record<string, string> = {
-  todo: "Todo",
-  done: "Archive",
-  settings: "Settings",
-};
-
 /** The parts of the running app. */
 interface App {
   shell: Shell;
   status: Status;
+  /** The settings as the server last sent them. Each drawing reads them again. */
   settings: Settings;
   timer: Timer;
 }
@@ -75,9 +67,7 @@ async function draw(app: App): Promise<void> {
   const view = ROUTES[route.view] === undefined ? DEFAULT_VIEW : route.view;
   shell.setActive(view);
   shell.showDetail(null);
-  const label =
-    VIEWS.find((item) => item.name === view)?.label ?? OTHER_TITLES[view] ?? "Cairn";
-  document.title = `${label} · Cairn`;
+  document.title = `${viewLabel(view) ?? "Cairn"} · Cairn`;
   const ctx: Context = {
     shell,
     status,
@@ -89,10 +79,7 @@ async function draw(app: App): Promise<void> {
     startTimer: (ref) => void timer.startWork(ref),
   };
   try {
-    const render = ROUTES[view];
-    if (render !== undefined) {
-      await render(ctx);
-    }
+    await ROUTES[view]?.(ctx);
   } catch (error) {
     if (ctx.current()) {
       replace(shell.main, failure(error));
@@ -100,25 +87,53 @@ async function draw(app: App): Promise<void> {
   }
   void counts(shell);
   void timer.refresh();
+  void readSettings(app);
+}
+
+/** True while a note or a template is open in the editor, which a drawing would close. */
+function editing(): boolean {
+  return document.querySelector(".note-editor") !== null;
+}
+
+/**
+ * True while the person reads the details of something, types, or edits a
+ * note. A drawing then waits, so that nothing moves under the hands of the
+ * person.
+ */
+function occupied(shell: Shell): boolean {
+  return (
+    typing(document.activeElement) ||
+    shell.hasDetail() ||
+    editing() ||
+    document.querySelector("dialog[open]") !== null
+  );
+}
+
+/**
+ * Reads the settings again. The date of the server changes at midnight
+ * while the app stays open; the views then show the new day.
+ */
+async function readSettings(app: App): Promise<void> {
+  try {
+    const settings = await getSettings();
+    const newDay = settings.today !== app.settings.today;
+    app.settings = settings;
+    if (newDay && !occupied(app.shell)) {
+      void draw(app);
+    }
+  } catch {
+    // The view shows the error of the server. The settings keep their last answer.
+  }
 }
 
 /** Shows the counts of the views, the projects, and the contexts in the rail. */
 async function counts(shell: Shell): Promise<void> {
   try {
-    const [inbox, next, projects] = await Promise.all([getList("inbox"), getNext(), getProjects()]);
-    shell.setCount("inbox", inbox.tasks.length);
-    shell.setCount("next", next.tasks.length);
-    shell.setCount("projects", projects.length);
-    const contexts = new Map<string, number>();
-    for (const task of next.tasks) {
-      for (const name of task.contexts) {
-        contexts.set(name, (contexts.get(name) ?? 0) + 1);
-      }
-    }
-    shell.setGroups(
-      projects,
-      [...contexts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
-    );
+    const all = await getCounts();
+    shell.setCount("inbox", all.inbox);
+    shell.setCount("next", all.next);
+    shell.setCount("projects", all.projects.length);
+    shell.setGroups(all.projects, all.contexts);
   } catch {
     // The counts are a help. The view shows the error of the server.
   }
@@ -165,11 +180,7 @@ function listen(app: App): void {
     window.clearTimeout(pending);
     pending = window.setTimeout(() => {
       void app.timer.refresh();
-      const busy =
-        typing(document.activeElement) ||
-        app.shell.hasDetail() ||
-        document.querySelector("dialog[open], .note-editor") !== null;
-      if (busy) {
+      if (occupied(app.shell)) {
         void counts(app.shell);
       } else {
         void draw(app);
@@ -232,7 +243,10 @@ async function start(): Promise<void> {
       try {
         await addTask(text, list);
         notify(`Added to ${LIST_LABELS[list]}`);
-        if (app !== null) {
+        // A drawing would close the editor of a note; the counts show the new task.
+        if (app !== null && editing()) {
+          void counts(app.shell);
+        } else if (app !== null) {
           void draw(app);
         }
         return null;
@@ -241,7 +255,7 @@ async function start(): Promise<void> {
       }
     };
     const shell = new Shell(root, status, {
-      today: settings.today,
+      today: () => app?.settings.today ?? settings.today,
       capture,
       timerChip: timer.chip,
       timerStrip: timer.strip,

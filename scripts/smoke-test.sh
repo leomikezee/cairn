@@ -85,17 +85,22 @@ lines() {
     echo "ok  $1"
 }
 
+# Checks that a command fails.
+#   fails <step name> <command> [<argument>...]
+fails() {
+    steps=$((steps + 1))
+    local name="$1"
+    shift
+    if "$@" >/dev/null 2>&1; then
+        fail "$name: expected the command to fail" "$*"
+    fi
+    echo "ok  $name"
+}
+
 # Prints one line of a file. The first line is 1.
 #   line_of <file> <line number>
 line_of() {
-    local number=0 line
-    while IFS= read -r line || [ -n "$line" ]; do
-        number=$((number + 1))
-        if [ "$number" -eq "$2" ]; then
-            printf '%s\n' "$line"
-            return
-        fi
-    done <"$1"
+    sed -n "${2}p" "$1"
 }
 
 # Replaces one line of a file, as a person does in an editor.
@@ -165,20 +170,10 @@ has "init keeps a comment in the config file" "$(cat "$config")" "# my comment"
 # not go unnoticed.
 cp "$config" "$work/config.toml.saved"
 printf '\n[pomodoro]\nwork = 50\n' >>"$config"
-if "$cairn" task list >/dev/null 2>&1; then
-    fail "a config file with the unknown table [pomodoro] must fail" ""
-fi
-steps=$((steps + 1))
-echo "ok  an unknown setting is an error"
+fails "an unknown setting is an error" "$cairn" task list
 # Init checks the config file before it creates anything.
-if "$cairn" init "$work/second" >/dev/null 2>&1; then
-    fail "init with a config file that is not valid must fail" ""
-fi
-if [ -e "$work/second" ]; then
-    fail "init with a config file that is not valid must not create the vault" ""
-fi
-steps=$((steps + 1))
-echo "ok  init creates nothing when the config file is not valid"
+fails "init refuses a config file that is not valid" "$cairn" init "$work/second"
+absent "$work/second"
 cp "$work/config.toml.saved" "$config"
 
 echo
@@ -198,16 +193,8 @@ lines "list +kitchen shows the project" "$out" 2
 out="$("$cairn" task list -l inbox)"
 lines "list -l inbox shows one list" "$out" 1
 
-if "$cairn" task add -l kitchen Buy grout >/dev/null 2>&1; then
-    fail "add -l kitchen must fail, because a project is not a list" ""
-fi
-steps=$((steps + 1))
-echo "ok  a project name is not a list"
-if "$cairn" task add -l done Buy grout >/dev/null 2>&1; then
-    fail "add -l done must fail, because a new task does not go to the archive" ""
-fi
-steps=$((steps + 1))
-echo "ok  a new task does not go to the archive"
+fails "a project name is not a list" "$cairn" task add -l kitchen Buy grout
+fails "a new task does not go to the archive" "$cairn" task add -l done Buy grout
 
 # `--top` puts a task on the first line. The task goes away again, so the
 # line numbers below stay as they are.
@@ -240,11 +227,7 @@ echo "== edit and next =="
 out="$(EDITOR=echo "$cairn" task edit todo:2)"
 has "edit passes the line to the editor" "$out" "+2 "
 has "edit passes the todo file to the editor" "$out" "todo.txt"
-if EDITOR=echo "$cairn" task edit todo:99 >/dev/null 2>&1; then
-    fail "edit of a line past the end must fail" ""
-fi
-steps=$((steps + 1))
-echo "ok  edit refuses a line that is not a task"
+fails "edit refuses a line that is not a task" env EDITOR=echo "$cairn" task edit todo:99
 
 # Edit the lines as a person does in the editor.
 quote="$(line_of "$vault/todo.txt" 2)"
@@ -334,11 +317,7 @@ reference="${first%% *}"
 has "list prints a reference with a code" "$reference" "todo:1:"
 quote="$(line_of "$vault/todo.txt" 1)"
 edit_line "$vault/todo.txt" 1 "$quote @changed"
-if "$cairn" task rm "$reference" >/dev/null 2>&1; then
-    fail "rm with the code of a line that changed must fail" ""
-fi
-steps=$((steps + 1))
-echo "ok  a reference with an old code changes nothing"
+fails "a reference with an old code changes nothing" "$cairn" task rm "$reference"
 has "the changed line is still there" "$(cat "$vault/todo.txt")" "@changed"
 edit_line "$vault/todo.txt" 1 "$quote"
 
@@ -419,20 +398,15 @@ out="$("$cairn" pomo start todo:1)"
 has "start shows the phase and the length" "$out" "work 25:00"
 has "start shows the task" "$out" "Quote from Ann"
 exists "$vault/pomodoro.state"
+out="$(cat "$vault/pomodoro.state")"
+has "the timer file is TOML" "$out" 'phase = "work"'
+has "the timer file has the length in seconds" "$out" "seconds = 1500"
 out="$("$cairn" pomo status)"
 has "status shows the timer that runs" "$out" "work 2"
 out="$("$cairn" pomo status --short)"
 lines "status --short prints one line" "$out" 1
-if "$cairn" pomo start >/dev/null 2>&1; then
-    fail "a second start must fail while a timer runs" ""
-fi
-steps=$((steps + 1))
-echo "ok  a second timer cannot start"
-if "$cairn" pomo break --minutes 0 >/dev/null 2>&1; then
-    fail "break --minutes 0 must fail, because a timer needs 1 minute or more" ""
-fi
-steps=$((steps + 1))
-echo "ok  a timer of 0 minutes cannot start"
+fails "a second timer cannot start" "$cairn" pomo start
+fails "a timer of 0 minutes cannot start" "$cairn" pomo break --minutes 0
 out="$("$cairn" pomo stop)"
 has "stop reports a session that stopped early" "$out" "The log does not get a session"
 absent "$vault/pomodoro.state"
@@ -446,19 +420,12 @@ out="$("$cairn" pomo log)"
 has "log counts the sessions" "$out" "work sessions: 0, breaks: 0, minutes: 0"
 out="$("$cairn" pomo log --days 7)"
 has "log --days counts the sessions of more days" "$out" "work sessions: 0, breaks: 0, minutes: 0"
-if "$cairn" pomo wait >/dev/null 2>&1; then
-    fail "wait must fail when no timer runs" ""
-fi
-steps=$((steps + 1))
-echo "ok  wait fails when no timer runs"
+fails "wait fails when no timer runs" "$cairn" pomo wait
 
 echo
 echo "== web app =="
-if "$cairn" serve --listen 0.0.0.0:47127 >/dev/null 2>&1; then
-    fail "serve on an address for other computers must fail without a token" ""
-fi
-steps=$((steps + 1))
-echo "ok  serve needs a token for an address that other computers reach"
+fails "serve needs a token for an address that other computers reach" \
+    "$cairn" serve --listen 0.0.0.0:47127
 port=47128
 "$cairn" serve --listen "127.0.0.1:$port" >"$work/serve.log" 2>&1 &
 server=$!

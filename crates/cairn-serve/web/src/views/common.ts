@@ -23,14 +23,6 @@ export interface Context {
   startTimer(ref?: string): void;
 }
 
-/** Marks no row of the view as selected. */
-export function clearSelection(root: ParentNode): void {
-  for (const other of root.querySelectorAll(".row.selected")) {
-    other.classList.remove("selected");
-    other.querySelector(".row-main")?.setAttribute("aria-pressed", "false");
-  }
-}
-
 /**
  * A list of tasks. A press on a task selects it and shows its details and
  * its actions. A press on the checkbox marks the task done or reopens it.
@@ -56,19 +48,18 @@ export function taskList(
   tasks.forEach((task, position) => {
     const item: HTMLElement = row(task, {
       today: ctx.settings.today,
-      selected: false,
       draggable: reorder,
-      onToggle: (control) => toggle(ctx, task, control),
+      onToggle: () => toggle(ctx, task),
       onEdit: () => {
         // Where the details open as a sheet over the list, the first click
         // of the double click opened them; the edit happens in the list.
-        if (window.matchMedia("(max-width: 1100px)").matches) {
+        if (ctx.shell.detailIsSheet()) {
           ctx.shell.showDetail(null);
         }
         inlineEdit(ctx, task, item);
       },
       onSelect: () => {
-        clearSelection(ctx.shell.main);
+        ctx.shell.clearSelection();
         item.classList.add("selected");
         item.querySelector(".row-main")?.setAttribute("aria-pressed", "true");
         ctx.shell.showDetail(details(task, ctx.settings.today, actionBar(ctx, task)));

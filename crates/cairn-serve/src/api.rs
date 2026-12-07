@@ -12,29 +12,25 @@ use std::sync::{Arc, PoisonError};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use cairn_core::date::LocalTime;
+use cairn_core::note::NOTE_DIRS;
+use cairn_core::vault::Counts;
 use cairn_core::{
-    Date, DirStorage, Error, Filter, ListKind, NoteIndex, Settings, Show, Vault, agenda, browse,
-    calendar, pomodoro,
+    Clock, Date, DirStorage, Error, Filter, ListKind, NoteIndex, ProjectSummary, Settings, Show,
+    Vault, agenda, browse, calendar, pomodoro,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::AppState;
 use crate::model::{
-    DayCounts, DayView, DueTask, FolderItem, FolderView, MonthDetail, MonthView, NoteSummary,
-    NoteView, ProjectDetail, ProjectView, ReviewView, SettingsView, TaskList, TaskView, YearView,
+    BodyPartView, DayCounts, DayView, DueTask, FolderView, MonthDetail, MonthView, NoteSummary,
+    NoteView, ProjectDetail, ReviewView, SettingsView, TaskList, TaskView, YearView, body_lines,
 };
 
 /// How far the agenda looks ahead when the request names no last day.
 const AGENDA_DAYS: i64 = 366;
-
-/// The words of the `show` parameter.
-const SHOW_OPEN: &str = "open";
-const SHOW_COMPLETED: &str = "completed";
-const SHOW_ALL: &str = "all";
 
 /// The name of the list of the next actions in [`TaskList`].
 const NEXT_NAME: &str = "next";
@@ -42,6 +38,7 @@ const NEXT_NAME: &str = "next";
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/settings", get(settings))
+        .route("/api/counts", get(counts))
         .route("/api/lists/{list}", get(list))
         .route("/api/next", get(next))
         .route("/api/tasks", get(tasks))
@@ -49,21 +46,25 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/projects/{name}", get(project))
         .route("/api/agenda", get(agenda_list))
         .route("/api/days/{date}", get(day))
+        .route("/api/week", get(week))
         .route("/api/month", get(month))
         .route("/api/year", get(year))
         .route("/api/review", get(review))
         .route("/api/notes/folder", get(folder))
         .route("/api/notes/note", get(note))
         .route("/api/notes/search", get(search))
+        .route("/api/notes/preview", post(preview))
 }
 
 /// An answer that is not a success. The body is `{"error": "<message>"}`.
+///
+/// An error of `cairn-core` gets its status here and nowhere else, so a
+/// handler passes it on with `?`.
 #[derive(Debug)]
 pub enum ApiError {
-    /// The request has a value that the server cannot read.
+    /// The request has a value that the server cannot read, and
+    /// `cairn-core` has no error for it.
     BadRequest(String),
-    /// The request names a list, a note, or a task that does not exist.
-    NotFound(String),
     /// An error of `cairn-core`.
     Core(Error),
     /// The server cannot answer, for example without a date from the clock.
@@ -80,13 +81,15 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             ApiError::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
-            ApiError::NotFound(message) => (StatusCode::NOT_FOUND, message),
             ApiError::Internal(message) => (StatusCode::INTERNAL_SERVER_ERROR, message),
             ApiError::Core(error) => {
                 let status = match &error {
-                    Error::NoList(_) | Error::NoTask(_) | Error::NoTemplate(_) => {
-                        StatusCode::NOT_FOUND
-                    }
+                    // The request names a list, a task, a note, or a
+                    // template that does not exist.
+                    Error::NoList(_)
+                    | Error::NoTask(_)
+                    | Error::NoNote(_)
+                    | Error::NoTemplate(_) => StatusCode::NOT_FOUND,
                     // Another program changed a file after the browser read
                     // it. The browser reads it again.
                     // A timer runs, maybe started on another device.
@@ -109,7 +112,10 @@ pub(crate) struct Loaded {
     pub(crate) settings: Settings,
     /// The todo lists, with the rules of the settings file.
     pub(crate) vault: Vault,
-    /// The date that decides what the views hide.
+    /// The one reading of the clock for the request: the time of a new
+    /// note and of the timer.
+    pub(crate) clock: Clock,
+    /// The date of that reading, which decides what the views hide.
     pub(crate) today: Date,
 }
 
@@ -118,7 +124,7 @@ impl Loaded {
         let storage = DirStorage::new(&state.vault);
         let settings = Settings::load(&storage)?;
         let vault = Vault::load(&storage)?.with_rules(settings.rules());
-        let today = state.today().ok_or_else(|| {
+        let clock = state.clock().ok_or_else(|| {
             ApiError::Internal(
                 "the clock of the server has a date that Cairn does not support".into(),
             )
@@ -127,7 +133,8 @@ impl Loaded {
             storage,
             settings,
             vault,
-            today,
+            clock,
+            today: clock.today(),
         })
     }
 
@@ -137,6 +144,11 @@ impl Loaded {
 
     fn sessions(&self) -> Result<Vec<pomodoro::Session>, ApiError> {
         Ok(pomodoro::read_log(&self.storage)?)
+    }
+
+    /// Returns the tasks as the API shows them, on the date of the request.
+    pub(crate) fn tasks(&self, entries: &[cairn_core::Entry<'_>]) -> Vec<TaskView> {
+        TaskView::all(entries, self.today)
     }
 }
 
@@ -154,65 +166,42 @@ where
 }
 
 /// Changes the vault on a thread for blocking work, and answers with what
-/// `build` returns. `build` gets the vault as it is now and the time of the
-/// request. One change runs at a time, so a change always reads the files
-/// that the change before it wrote.
+/// `build` returns. `build` gets the vault as it is now, with the clock of
+/// the request. One change runs at a time, so a change always reads the
+/// files that the change before it wrote.
 pub(crate) async fn change<T, F>(state: Arc<AppState>, build: F) -> Result<Json<T>, ApiError>
 where
     T: Serialize + Send + 'static,
-    F: FnOnce(&mut Loaded, LocalTime) -> Result<T, ApiError> + Send + 'static,
+    F: FnOnce(&mut Loaded) -> Result<T, ApiError> + Send + 'static,
 {
     tokio::task::spawn_blocking(move || {
         // A change that panicked leaves the files as they were, so the next
         // change can still run.
         let _turn = state.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut loaded = Loaded::read(&state)?;
-        let now = state.now().ok_or_else(|| {
-            ApiError::Internal(
-                "the clock of the server has a date that Cairn does not support".into(),
-            )
-        })?;
-        build(&mut loaded, now)
+        build(&mut Loaded::read(&state)?)
     })
     .await
     .map_err(|error| ApiError::Internal(error.to_string()))?
     .map(Json)
 }
 
-/// Reads a date in the form `YYYY-MM-DD`.
-pub(crate) fn parse_date(text: &str) -> Result<Date, ApiError> {
-    Date::parse(text).ok_or_else(|| {
-        ApiError::BadRequest(format!(
-            "{text:?} is not a date. Write YYYY-MM-DD, such as 2026-11-27."
-        ))
-    })
+/// Reads an optional date in the form `YYYY-MM-DD`. Without one, the date
+/// is `default`. `cairn-core` has the message for a text that is not a
+/// date.
+pub(crate) fn date_or(text: Option<&str>, default: Date) -> Result<Date, ApiError> {
+    Ok(text.map(str::parse::<Date>).transpose()?.unwrap_or(default))
 }
 
-/// Reads an optional date. Without one, the date is `today`.
-fn date_or(text: Option<&str>, today: Date) -> Result<Date, ApiError> {
-    text.map_or(Ok(today), parse_date)
+/// Reads the `show` parameter: `open`, `completed`, or `all`. Without one,
+/// the value is `default`.
+fn show_or(text: Option<&str>, default: Show) -> Result<Show, ApiError> {
+    Ok(text.map(str::parse::<Show>).transpose()?.unwrap_or(default))
 }
 
-/// Reads the `show` parameter. Without one, the value is `default`.
-fn parse_show(text: Option<&str>, default: Show) -> Result<Show, ApiError> {
-    match text {
-        None => Ok(default),
-        Some(SHOW_OPEN) => Ok(Show::Open),
-        Some(SHOW_COMPLETED) => Ok(Show::Completed),
-        Some(SHOW_ALL) => Ok(Show::All),
-        Some(other) => Err(ApiError::BadRequest(format!(
-            "show is {other:?}. Write {SHOW_OPEN}, {SHOW_COMPLETED}, or {SHOW_ALL}."
-        ))),
-    }
-}
-
+/// The parameters of a request for tasks or for notes: the words to find,
+/// and the tasks to show. A request reads the ones that it has a use for.
 #[derive(Debug, Deserialize)]
-struct ShowQuery {
-    show: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TasksQuery {
+struct FindQuery {
     #[serde(default)]
     q: String,
     show: Option<String>,
@@ -223,9 +212,11 @@ struct UntilQuery {
     until: Option<String>,
 }
 
+/// A day. Without one, the day is today. A request sends it as a parameter
+/// or in a JSON body.
 #[derive(Debug, Deserialize)]
-struct DateQuery {
-    date: Option<String>,
+pub(crate) struct DateQuery {
+    pub(crate) date: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,22 +224,23 @@ struct PathQuery {
     path: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct SearchQuery {
-    #[serde(default)]
-    q: String,
-}
-
 /// The date of the server and the settings of the vault.
 async fn settings(State(state): State<Arc<AppState>>) -> Result<Json<SettingsView>, ApiError> {
     answer(state, |loaded| {
         Ok(SettingsView {
-            today: loaded.today.to_string(),
+            today: loaded.today,
             ganzhi: loaded.settings.ganzhi(),
             pomo: loaded.settings.pomo,
         })
     })
     .await
+}
+
+/// The counts that the navigation shows, as `cairn-core` counts them: the
+/// open tasks of the inbox, the next actions, the projects, and the
+/// contexts of the next actions.
+async fn counts(State(state): State<Arc<AppState>>) -> Result<Json<Counts>, ApiError> {
+    answer(state, |loaded| Ok(loaded.vault.counts(loaded.today))).await
 }
 
 /// The tasks of one list, in file order, as the list rules show them. The
@@ -257,12 +249,10 @@ async fn settings(State(state): State<Arc<AppState>>) -> Result<Json<SettingsVie
 async fn list(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
-    Query(query): Query<ShowQuery>,
+    Query(query): Query<FindQuery>,
 ) -> Result<Json<TaskList>, ApiError> {
     answer(state, move |loaded| {
-        let kind: ListKind = name
-            .parse()
-            .map_err(|error: Error| ApiError::NotFound(error.to_string()))?;
+        let kind: ListKind = name.parse()?;
         let default = if kind == ListKind::Done {
             Show::All
         } else {
@@ -270,12 +260,12 @@ async fn list(
         };
         let filter = Filter {
             lists: vec![kind],
-            show: parse_show(query.show.as_deref(), default)?,
+            show: show_or(query.show.as_deref(), default)?,
             ..Filter::default()
         };
         Ok(TaskList {
             name: kind.name().to_string(),
-            tasks: TaskView::all(&loaded.vault.listed(&filter, loaded.today)),
+            tasks: loaded.tasks(&loaded.vault.listed(&filter, loaded.today)),
         })
     })
     .await
@@ -286,7 +276,7 @@ async fn next(State(state): State<Arc<AppState>>) -> Result<Json<TaskList>, ApiE
     answer(state, |loaded| {
         Ok(TaskList {
             name: NEXT_NAME.to_string(),
-            tasks: TaskView::all(&loaded.vault.next_actions(loaded.today)),
+            tasks: loaded.tasks(&loaded.vault.next_actions(loaded.today)),
         })
     })
     .await
@@ -296,27 +286,25 @@ async fn next(State(state): State<Arc<AppState>>) -> Result<Json<TaskList>, ApiE
 /// every list.
 async fn tasks(
     State(state): State<Arc<AppState>>,
-    Query(query): Query<TasksQuery>,
+    Query(query): Query<FindQuery>,
 ) -> Result<Json<Vec<TaskView>>, ApiError> {
     answer(state, move |loaded| {
         let filter = Filter {
-            show: parse_show(query.show.as_deref(), Show::Open)?,
+            show: show_or(query.show.as_deref(), Show::Open)?,
             ..Filter::from_query(&query.q)
         };
-        Ok(TaskView::all(&loaded.vault.listed(&filter, loaded.today)))
+        Ok(loaded.tasks(&loaded.vault.listed(&filter, loaded.today)))
     })
     .await
 }
 
-/// The projects with their counts.
-async fn projects(State(state): State<Arc<AppState>>) -> Result<Json<Vec<ProjectView>>, ApiError> {
+/// The projects with their counts: the name, the open tasks, and the next
+/// actions of each one, as `cairn-core` counts them.
+async fn projects(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<ProjectSummary>>, ApiError> {
     answer(state, |loaded| {
-        Ok(loaded
-            .vault
-            .project_summaries(loaded.today)
-            .iter()
-            .map(ProjectView::of)
-            .collect())
+        Ok(loaded.vault.project_summaries(loaded.today))
     })
     .await
 }
@@ -329,7 +317,7 @@ async fn project(
     answer(state, move |loaded| {
         let notes = loaded.notes()?;
         Ok(ProjectDetail {
-            tasks: TaskView::all(&loaded.vault.open_in_project(&name)),
+            tasks: loaded.tasks(&loaded.vault.open_in_project(&name)),
             notes: notes
                 .of_project(&loaded.vault, &name)
                 .into_iter()
@@ -349,17 +337,15 @@ async fn agenda_list(
 ) -> Result<Json<Vec<DueTask>>, ApiError> {
     answer(state, move |loaded| {
         let today = loaded.today;
-        let until = match query.until.as_deref() {
-            Some(text) => parse_date(text)?,
-            None => today.add_days(AGENDA_DAYS).unwrap_or(today),
-        };
+        let ahead = today.add_days(AGENDA_DAYS).unwrap_or(today);
+        let until = date_or(query.until.as_deref(), ahead)?;
         Ok(loaded
             .vault
             .agenda(today, until)
             .iter()
             .map(|(date, entry)| DueTask {
-                date: date.to_string(),
-                task: TaskView::of(entry),
+                date: *date,
+                task: TaskView::of(entry, today),
             })
             .collect())
     })
@@ -373,11 +359,31 @@ async fn day(
     Path(date): Path<String>,
 ) -> Result<Json<DayView>, ApiError> {
     answer(state, move |loaded| {
-        let date = parse_date(&date)?;
+        let date: Date = date.parse()?;
         let notes = loaded.notes()?;
         let sessions = loaded.sessions()?;
         let day = agenda::day(&loaded.vault, &notes, &sessions, loaded.today, date);
-        Ok(DayView::of(&day))
+        Ok(DayView::of(&day, loaded.today))
+    })
+    .await
+}
+
+/// The days of the week of a date, from Monday to Sunday as `cairn-core`
+/// has the week, each one as `GET /api/days/DATE` answers it. Without a
+/// date, the week of today.
+async fn week(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DateQuery>,
+) -> Result<Json<Vec<DayView>>, ApiError> {
+    answer(state, move |loaded| {
+        let today = loaded.today;
+        let date = date_or(query.date.as_deref(), today)?;
+        let notes = loaded.notes()?;
+        let sessions = loaded.sessions()?;
+        Ok(agenda::week(&loaded.vault, &notes, &sessions, today, date)
+            .iter()
+            .map(|day| DayView::of(day, today))
+            .collect())
     })
     .await
 }
@@ -441,13 +447,14 @@ async fn review(State(state): State<Arc<AppState>>) -> Result<Json<ReviewView>, 
                 "the date of the server is too close to the end of the calendar".into(),
             )
         })?;
-        Ok(ReviewView::of(&review))
+        Ok(ReviewView::of(&review, loaded.today))
     })
     .await
 }
 
 /// The folders and the notes in a folder. Without a path, the folder of
-/// the notes.
+/// the notes. `cairn-core` says which folders hold notes, which of them
+/// hold journal notes, and where a new note goes.
 async fn folder(
     State(state): State<Arc<AppState>>,
     Query(query): Query<PathQuery>,
@@ -459,19 +466,10 @@ async fn folder(
         let mut summaries = Vec::new();
         // A folder without a note yet shows too, so a new folder is there
         // to open and to fill.
-        for item in browse::items_with_empty_folders(&loaded.storage, notes.notes(), &path)? {
+        let on_disk = browse::folders_in(&loaded.storage, &path)?;
+        for item in browse::items(notes.notes(), &path, &on_disk) {
             match item {
-                browse::Item::Folder {
-                    name,
-                    path,
-                    notes: count,
-                } => {
-                    folders.push(FolderItem {
-                        name,
-                        path,
-                        notes: count,
-                    });
-                }
+                browse::Item::Folder(folder) => folders.push(folder),
                 browse::Item::Note(index) => {
                     if let Some(note) = notes.notes().get(index) {
                         summaries.push(NoteSummary::of(note));
@@ -480,6 +478,9 @@ async fn folder(
             }
         }
         Ok(FolderView {
+            roots: NOTE_DIRS,
+            journal: browse::in_journal(&path),
+            new_in: browse::below_notes(&path).map(str::to_string),
             parent: browse::parent(&path).map(str::to_string),
             path,
             folders,
@@ -504,9 +505,9 @@ async fn note(
             .notes()
             .iter()
             .find(|note| note.path == path)
-            .ok_or_else(|| ApiError::NotFound(format!("no note at {path}")))?;
+            .ok_or_else(|| Error::NoNote(path.clone()))?;
         let related = notes.related(&loaded.vault, note);
-        Ok(NoteView::of(note, &related, &notes))
+        Ok(NoteView::of(note, &related, &notes, loaded.today))
     })
     .await
 }
@@ -514,7 +515,7 @@ async fn note(
 /// The notes that contain every word of a query.
 async fn search(
     State(state): State<Arc<AppState>>,
-    Query(query): Query<SearchQuery>,
+    Query(query): Query<FindQuery>,
 ) -> Result<Json<Vec<NoteSummary>>, ApiError> {
     answer(state, move |loaded| {
         let notes = loaded.notes()?;
@@ -523,6 +524,35 @@ async fn search(
             .into_iter()
             .map(NoteSummary::of)
             .collect())
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+struct PreviewBody {
+    /// The whole text of a note, with its front matter, as the editor has
+    /// it.
+    text: String,
+}
+
+/// The answer of a preview: the lines of the text as a note has them.
+#[derive(Debug, Serialize)]
+struct Preview {
+    lines: Vec<Vec<BodyPartView>>,
+}
+
+/// The lines of a text that the editor has not saved, as the note would
+/// show them: without the front matter, and with each wikilink as a link
+/// to its note or as a broken link. The request changes nothing. It is a
+/// `POST` because the text is too long for a parameter.
+async fn preview(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PreviewBody>,
+) -> Result<Json<Preview>, ApiError> {
+    answer(state, move |loaded| {
+        Ok(Preview {
+            lines: body_lines(&body.text, &loaded.notes()?),
+        })
     })
     .await
 }

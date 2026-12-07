@@ -9,19 +9,15 @@
 //! file of the vault, which `cairn_core::settings` reads.
 //!
 //! `docs/command-reference.md` shows both files with every setting and its
-//! default.
+//! default. `cairn init` in [`crate::init`] writes the file.
 
 use std::fs;
-use std::io::Write;
-use std::net::SocketAddr;
-use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use toml_edit::{DocumentMut, Item, Table};
 
 use cairn_core::settings::SETTINGS_FILE;
-use cairn_core::storage::SEPARATOR;
-use cairn_core::{DirStorage, Settings};
 
 use crate::app::{CliError, CliResult, fail};
 use crate::editor::{LINE_PLACEHOLDER, VI_LINE_PREFIX, line_arg_words};
@@ -32,7 +28,7 @@ const CONFIG_DIR: &str = "cairn";
 /// The name of the config file.
 const CONFIG_FILE: &str = "config.toml";
 /// The name of the setting of the config file for the vault folder.
-const VAULT_SETTING: &str = "vault";
+pub const VAULT_SETTING: &str = "vault";
 /// The environment variable that names the vault folder.
 pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
 /// The environment variable with the token of `cairn serve`. It overrides
@@ -40,10 +36,11 @@ pub const VAULT_VARIABLE: &str = "CAIRN_VAULT";
 /// file that other people can read, such as the Nix store. A command line
 /// is visible to every user, so the token has no option.
 pub const TOKEN_VARIABLE: &str = "CAIRN_TOKEN";
-/// The name of the setting of the `[pomo]` table with the command that
-/// `cairn pomo wait` runs, for error messages. It is the name of the field
-/// [`Pomo::on_finish`].
+/// The name of the field [`Pomo::on_finish`], for error messages.
 pub const ON_FINISH_SETTING: &str = "on_finish";
+/// The words of `serde` in the error for a setting that a table does not
+/// have.
+const UNKNOWN_SETTING: &str = "unknown field";
 
 /// Returns a text without the spaces around it. Returns `None` if nothing
 /// is left, because an empty setting means that the setting is off.
@@ -63,21 +60,18 @@ pub struct Pomo {
     pub on_finish: String,
 }
 
-/// The address of `cairn serve` when the config file sets none. Only this
-/// computer can reach it.
-pub const DEFAULT_LISTEN: &str = "127.0.0.1:4127";
-/// The name of the setting of `[serve]` with the address, for error
-/// messages. It is the name of the field [`Serve::listen`].
-pub const LISTEN_SETTING: &str = "listen";
+/// The port of `cairn serve` when the config file sets no address.
+const DEFAULT_PORT: u16 = 4127;
 
 /// The settings of `cairn serve`. A setting that the config file leaves out
 /// takes its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Serve {
-    /// The address and the port to listen on. The default is
-    /// [`DEFAULT_LISTEN`], which only this computer can reach.
-    pub listen: String,
+    /// The address and the port to listen on, such as `127.0.0.1:4127` in
+    /// the file. The default is [`DEFAULT_PORT`] on the address that only
+    /// this computer can reach.
+    pub listen: SocketAddr,
     /// The secret that a browser must give. An address that other
     /// computers can reach needs it. The default is an empty text, which is
     /// no token.
@@ -93,7 +87,7 @@ pub struct Serve {
 impl Default for Serve {
     fn default() -> Serve {
         Serve {
-            listen: DEFAULT_LISTEN.to_string(),
+            listen: SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)),
             token: String::new(),
             theme: cairn_serve::Theme::default(),
             mode: cairn_serve::Mode::default(),
@@ -204,17 +198,6 @@ impl Config {
         self.editor.line_arg.trim().to_string()
     }
 
-    /// Returns the address that `cairn serve` listens on.
-    pub fn listen(&self) -> CliResult<SocketAddr> {
-        let text = self.serve.listen.trim();
-        text.parse().map_err(|_| {
-            CliError::Message(format!(
-                "{LISTEN_SETTING} in [serve] is not an address and a port: {text:?}. \
-                 Write it as {DEFAULT_LISTEN}."
-            ))
-        })
-    }
-
     /// Returns the token of `cairn serve`. Returns `None` if neither the
     /// environment nor the config file sets a token.
     ///
@@ -227,18 +210,8 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> CliResult<Config> {
-        let moved = moved_settings(text);
-        if !moved.is_empty() {
-            return fail(format!(
-                "the config file is not valid: {} belong in {SETTINGS_FILE} in the vault folder \
-                 now, so that every device shares them. Move them there.",
-                moved.join(", ")
-            ));
-        }
-        let config: Config = toml::from_str(text)
-            .map_err(|error| CliError::Message(format!("the config file is not valid: {error}")))?;
+        let config: Config = toml::from_str(text).map_err(|error| invalid(&error))?;
         line_arg_words(&config.editor.line_arg)?;
-        config.listen()?;
         Ok(config)
     }
 
@@ -248,39 +221,20 @@ impl Config {
     }
 }
 
-/// Returns the settings in the text of a config file that belong in the
-/// settings file of the vault, such as `[next]` or `work in [pomo]`. The
-/// names come from the two types of settings, so this list cannot go out of
-/// date. Returns an empty list for a text that is not TOML, because the
-/// parser of the config file then reports the error.
-fn moved_settings(text: &str) -> Vec<String> {
-    let table = |value: Option<toml::Value>| value.and_then(|value| value.as_table().cloned());
-    let (Ok(found), Some(vault), Some(device)) = (
-        text.parse::<toml::Table>(),
-        table(toml::Value::try_from(Settings::default().with_defaults()).ok()),
-        table(toml::Value::try_from(Config::default()).ok()),
-    ) else {
-        return Vec::new();
-    };
-    let mut moved = Vec::new();
-    for (name, value) in &vault {
-        let Some(here) = found.get(name) else {
-            continue;
-        };
-        match (device.get(name), value.as_table(), here.as_table()) {
-            // The whole table moved.
-            (None, _, _) => moved.push(format!("[{name}]")),
-            // The table is in both files, and some of its settings moved.
-            (Some(_), Some(settings), Some(here)) => {
-                for setting in settings.keys().filter(|key| here.contains_key(*key)) {
-                    moved.push(format!("{setting} in [{name}]"));
-                }
-            }
-            _ => {}
-        }
+/// Returns the error for a config file that the parser refuses. A setting
+/// that this file does not have can be a setting of the vault, such as
+/// `[next]` or `work` in `[pomo]`, so that error also says where those
+/// settings are.
+fn invalid(error: &toml::de::Error) -> CliError {
+    let mut message = format!("the config file is not valid: {error}");
+    if message.contains(UNKNOWN_SETTING) {
+        message = format!(
+            "{}\nThe settings that every device shares are in {SETTINGS_FILE} in the vault \
+             folder.",
+            message.trim_end()
+        );
     }
-    moved.sort();
-    moved
+    CliError::Message(message)
 }
 
 /// Returns the path of the config file. Returns `None` if the platform has
@@ -296,7 +250,7 @@ pub fn load(path: &Path) -> CliResult<Config> {
 }
 
 /// Returns the text of a file, or an empty text if the file does not exist.
-fn read_or_empty(path: &Path) -> CliResult<String> {
+pub fn read_or_empty(path: &Path) -> CliResult<String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -322,131 +276,10 @@ pub fn resolve_vault(option: Option<PathBuf>, config: &Config) -> CliResult<Path
     Ok(vault)
 }
 
-/// Creates the files and the folders of a vault in `folder`: the three todo
-/// lists, `notes/`, `journal/`, and `notes/templates/`. Keeps every file
-/// that already exists. Returns the names of the files and the folders that
-/// this call created.
-pub fn create_vault(folder: &Path) -> CliResult<Vec<String>> {
-    let created = cairn_core::vault::create_vault(&mut DirStorage::new(folder))?;
-    // Show each path with the separator of this platform.
-    Ok(created
-        .into_iter()
-        .map(|path| path.replace(SEPARATOR, MAIN_SEPARATOR_STR))
-        .collect())
-}
-
-/// Copies into `target` each setting of `defaults` that `target` does not
-/// have. A setting that `target` has keeps its value, its comments, and its
-/// place.
-fn add_missing(target: &mut Table, defaults: &Table) {
-    for (key, item) in defaults.iter() {
-        if !target.contains_key(key) {
-            target.insert(key, item.clone());
-            continue;
-        }
-        let existing = target.get_mut(key).and_then(Item::as_table_mut);
-        if let (Some(existing), Some(table)) = (existing, item.as_table()) {
-            add_missing(existing, table);
-        }
-    }
-}
-
-/// Returns `text` with each setting of `complete` that `text` does not
-/// have. The function edits `text` and does not write a new file from the
-/// parsed settings, so the comments, the order, and the values in `text`
-/// stay. `name` names the file in an error message.
-fn completed(text: &str, complete: &str, name: &str) -> CliResult<DocumentMut> {
-    let invalid = |error| CliError::Message(format!("{name} is not valid: {error}"));
-    let complete: DocumentMut = complete.parse().map_err(invalid)?;
-    let mut document: DocumentMut = text.parse().map_err(invalid)?;
-    add_missing(document.as_table_mut(), complete.as_table());
-    Ok(document)
-}
-
-/// Returns the text of the config file for the vault in `folder`. `text` is
-/// the config file as it is now, or an empty text if there is none. The
-/// result has the path of the folder and every setting with its value.
-fn config_text(text: &str, folder: &Path) -> CliResult<String> {
-    let folder_text = utf8(folder)?;
-    let complete = Config::parse(text)?.to_text()?;
-    let mut document = completed(text, &complete, "the config file")?;
-    document[VAULT_SETTING] = toml_edit::value(folder_text);
-    Ok(document.to_string())
-}
-
-/// Returns a path as text. The config file holds text, so a path that is
-/// not valid UTF-8 is an error.
-fn utf8(path: &Path) -> CliResult<&str> {
-    path.to_str().ok_or_else(|| {
-        CliError::Message(format!(
-            "the path {} is not valid UTF-8, so the config file cannot hold it",
-            path.display()
-        ))
-    })
-}
-
-/// Returns the text of the settings file of a vault. `text` is the file as
-/// it is now, or an empty text if there is none. The result has every
-/// setting with its value.
-fn settings_text(text: &str) -> CliResult<String> {
-    let complete = Settings::parse(text)?.with_defaults().to_text()?;
-    Ok(completed(text, &complete, SETTINGS_FILE)?.to_string())
-}
-
-/// Creates the vault in a folder and writes the config file. The config
-/// file gets the path of the folder and every setting with its value, and
-/// so does the settings file of the vault. A setting that a file already
-/// has keeps its value and its comments.
-pub fn init(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
-    let folder = match path {
-        Some(path) => path,
-        None => std::env::current_dir()?,
-    };
-    // Do every check before the first change, so that a typo in a settings
-    // file or a folder name that the config file cannot hold does not leave
-    // a vault behind without a config file that names it.
-    let Some(config_file) = config_path() else {
-        return fail(format!(
-            "this platform has no config directory. Set {VAULT_VARIABLE}."
-        ));
-    };
-    let text = read_or_empty(&config_file)?;
-    Config::parse(&text)?;
-    utf8(&folder)?;
-    let settings_file = folder.join(SETTINGS_FILE);
-    let settings_exists = settings_file.exists();
-    let settings_before = read_or_empty(&settings_file)?;
-    let settings_after = settings_text(&settings_before)?;
-
-    let mut created = create_vault(&folder)?;
-    let folder = folder.canonicalize()?;
-    let text = config_text(&text, &folder)?;
-    if let Some(parent) = config_file.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&config_file, text)?;
-    // A file that has every setting stays as it is, so that a sync tool
-    // sees no change.
-    if settings_after != settings_before {
-        fs::write(&settings_file, settings_after)?;
-    }
-    if !settings_exists {
-        created.push(SETTINGS_FILE.to_string());
-    }
-
-    writeln!(out, "vault: {}", folder.display())?;
-    for name in &created {
-        writeln!(out, "created: {name}")?;
-    }
-    writeln!(out, "config: {}", config_file.display())?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::theme::{Palette, Preset};
-    use std::path::MAIN_SEPARATOR;
+    use crate::tui::theme::Palette;
 
     #[test]
     fn the_config_text_round_trips() {
@@ -487,18 +320,15 @@ mod tests {
     }
 
     #[test]
-    fn a_setting_of_the_vault_in_the_config_file_says_where_it_goes() {
-        let text = "vault = \"/v\"\n\
-                    [calendar]\nganzhi = true\n\
-                    [pomo]\nwork = 50\non_finish = \"notify-send\"\n\
-                    [next]\nhide_contexts = []\n";
-        let error = Config::parse(text).unwrap_err().to_string();
-        assert_eq!(
-            error,
-            "the config file is not valid: [calendar], [next], work in [pomo] belong in \
-             cairn.toml in the vault folder now, so that every device shares them. Move them \
-             there."
-        );
+    fn an_unknown_setting_says_where_the_settings_of_the_vault_are() {
+        let hint = "The settings that every device shares are in cairn.toml in the vault folder.";
+        for text in ["[next]\nhide_contexts = []\n", "[pomo]\nwork = 50\n"] {
+            let error = Config::parse(text).unwrap_err().to_string();
+            assert!(error.ends_with(hint), "{error}");
+        }
+        // An error of another kind does not get the hint.
+        let error = Config::parse("[tui]\nmouse = 1\n").unwrap_err().to_string();
+        assert!(!error.contains(hint), "{error}");
         // The settings of this device in the same tables are valid.
         assert!(Config::parse("[pomo]\non_finish = \"notify-send\"\n").is_ok());
     }
@@ -528,9 +358,8 @@ mod tests {
         assert_eq!(theme("[tui]\ncolor = false\n", false), plain);
         assert_eq!(theme("", true), plain);
 
-        // Each color can change alone. A person can also give a setting
-        // the color of another one. Light green is the default color of
-        // the timer in a break.
+        // The `[tui.theme]` table reaches the theme. The tests of the theme
+        // cover the presets and the forms of a color.
         let custom = theme(
             "[tui.theme]\nproject = \"lightgreen\"\npriority_a = \"#ff0080\"\n",
             false,
@@ -558,47 +387,6 @@ mod tests {
             .unwrap();
         assert!(text.contains("project = \"LightGreen\""), "{text}");
         assert!(!text.contains("weekday"), "{text}");
-    }
-
-    #[test]
-    fn the_preset_gives_the_colors_and_a_setting_changes_one() {
-        let theme = |text: &str| Config::parse(text).unwrap().theme(false);
-        for (name, preset) in [
-            ("catppuccin-latte", Preset::CatppuccinLatte),
-            ("catppuccin-frappe", Preset::CatppuccinFrappe),
-            ("catppuccin-macchiato", Preset::CatppuccinMacchiato),
-            ("catppuccin-mocha", Preset::CatppuccinMocha),
-            ("solarized-dark", Preset::SolarizedDark),
-            ("solarized-light", Preset::SolarizedLight),
-            ("gruvbox-dark", Preset::GruvboxDark),
-            ("gruvbox-light", Preset::GruvboxLight),
-            ("nord", Preset::Nord),
-            ("dracula", Preset::Dracula),
-        ] {
-            let text = format!("[tui.theme]\npreset = \"{name}\"\n");
-            assert_eq!(theme(&text), Theme::new(true, preset.palette()), "{name}");
-        }
-        // A color of the table wins over the color of the preset.
-        let custom = theme("[tui.theme]\npreset = \"nord\"\nproject = \"red\"\n");
-        let palette = Palette {
-            project: ratatui::style::Color::Red,
-            ..Preset::Nord.palette()
-        };
-        assert_eq!(custom, Theme::new(true, palette));
-        // Without colors, a preset changes nothing.
-        let plain = Config::parse("[tui]\ncolor = false\n[tui.theme]\npreset = \"nord\"\n")
-            .unwrap()
-            .theme(false);
-        assert_eq!(plain, Theme::new(false, Preset::Nord.palette()));
-        // A preset that does not exist is an error, and it names the
-        // presets.
-        let error = Config::parse("[tui.theme]\npreset = \"solarized\"\n")
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("solarized-dark") && error.contains("dracula"),
-            "{error}"
-        );
     }
 
     #[test]
@@ -656,41 +444,14 @@ mod tests {
     }
 
     #[test]
-    fn init_keeps_the_comments_and_the_values_of_the_config_file() {
-        let before = "# My settings.\n\
-                      vault = \"/old/vault\"\n\
-                      \n\
-                      [tui]\n\
-                      # No mouse over ssh.\n\
-                      mouse = false\n";
-        let after = config_text(before, Path::new("/new/vault")).unwrap();
-        for part in [
-            "# My settings.\nvault = \"/new/vault\"\n",
-            "[tui]\n# No mouse over ssh.\nmouse = false\n",
-            // The settings that the file did not have get their defaults.
-            "color = true\n",
-            "on_finish = \"\"\n",
-        ] {
-            assert!(after.contains(part), "{part:?} is not in:\n{after}");
-        }
-        assert!(!after.contains("/old/vault"), "{after}");
-        // The new text is a valid config file with the same values.
-        let config = Config::parse(&after).unwrap();
-        assert_eq!(config.vault, Some(PathBuf::from("/new/vault")));
-        assert!(!config.tui.mouse);
-        // A second run changes nothing.
-        assert_eq!(config_text(&after, Path::new("/new/vault")).unwrap(), after);
-    }
-
-    #[test]
     fn serve_reads_its_address_and_its_token() {
         let config = Config::default();
-        assert_eq!(config.listen().unwrap().to_string(), DEFAULT_LISTEN);
+        assert_eq!(config.serve.listen.to_string(), "127.0.0.1:4127");
         assert_eq!(config.token(None), None);
 
         let config =
-            Config::parse("[serve]\nlisten = \" 0.0.0.0:8080 \"\ntoken = \" s3cret \"\n").unwrap();
-        assert_eq!(config.listen().unwrap().to_string(), "0.0.0.0:8080");
+            Config::parse("[serve]\nlisten = \"0.0.0.0:8080\"\ntoken = \" s3cret \"\n").unwrap();
+        assert_eq!(config.serve.listen.to_string(), "0.0.0.0:8080");
         assert_eq!(config.token(None), Some("s3cret".to_string()));
         // The environment wins over the config file, unless it is blank.
         assert_eq!(config.token(Some("other")), Some("other".to_string()));
@@ -700,12 +461,15 @@ mod tests {
             Some("from-a-file".to_string())
         );
 
-        // An address without a port is an error that names the setting.
+        // An address without a port is an error of the config file. The
+        // error shows the line with the setting.
         let error = Config::parse("[serve]\nlisten = \"localhost\"\n").unwrap_err();
+        let message = error.to_string();
         assert!(
-            error.to_string().starts_with("listen in [serve]"),
-            "{error}"
+            message.starts_with("the config file is not valid"),
+            "{message}"
         );
+        assert!(message.contains("listen = \"localhost\""), "{message}");
         // A blank token is no token.
         assert_eq!(
             Config::parse("[serve]\ntoken = \"  \"\n")
@@ -729,79 +493,10 @@ mod tests {
     }
 
     #[test]
-    fn init_writes_every_setting_when_no_config_file_exists() {
-        let text = config_text("", Path::new("/home/you/vault")).unwrap();
-        let expected = Config {
-            vault: Some(PathBuf::from("/home/you/vault")),
-            ..Config::default()
-        };
-        assert_eq!(Config::parse(&text).unwrap(), expected);
-        assert!(text.starts_with("vault = \"/home/you/vault\"\n"), "{text}");
-    }
-
-    #[test]
-    fn init_completes_the_settings_file_of_the_vault_and_keeps_its_comments() {
-        let before = "[pomo]\n# Long sessions.\nwork = 50\n";
-        let after = settings_text(before).unwrap();
-        for part in [
-            "[pomo]\n# Long sessions.\nwork = 50\n",
-            "short_break = 5\n",
-            "[next]\nhide_contexts = [\"waiting\", \"someday\"]\n",
-            "[calendar]\nganzhi = false\n",
-        ] {
-            assert!(after.contains(part), "{part:?} is not in:\n{after}");
-        }
-        assert_eq!(Settings::parse(&after).unwrap().pomo.work, 50);
-        // A second run changes nothing.
-        assert_eq!(settings_text(&after).unwrap(), after);
-        // A new vault gets every setting with its default.
-        let new = settings_text("").unwrap();
-        assert_eq!(
-            Settings::parse(&new).unwrap(),
-            Settings::default().with_defaults()
-        );
-        // A settings file that is not valid stops init.
-        assert!(settings_text("[pomo]\nwork = 0\n").is_err());
-    }
-
-    #[test]
     fn the_tag_keys_are_not_a_setting() {
         // The format fixes the keys, so a `[tags]` table is an unknown
         // setting.
         assert!(Config::parse("[tags]\ndue = [\"截止\"]\n").is_err());
-    }
-
-    #[test]
-    fn creates_the_lists_and_the_note_folders_once() {
-        let parent = tempfile::tempdir().unwrap();
-        let folder = parent.path().join("vault");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("todo.txt"), "Keep me\n").unwrap();
-
-        let created = create_vault(&folder).unwrap();
-        assert_eq!(
-            created,
-            vec![
-                "inbox.txt".to_string(),
-                "done.txt".to_string(),
-                format!("notes{MAIN_SEPARATOR}"),
-                format!("journal{MAIN_SEPARATOR}"),
-                format!("notes{MAIN_SEPARATOR}templates{MAIN_SEPARATOR}"),
-            ]
-        );
-        for name in ["inbox.txt", "done.txt"] {
-            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), "");
-        }
-        assert!(folder.join("notes").is_dir());
-        assert!(folder.join("journal").is_dir());
-        assert!(folder.join("notes").join("templates").is_dir());
-        // A file that exists keeps its contents.
-        assert_eq!(
-            std::fs::read_to_string(folder.join("todo.txt")).unwrap(),
-            "Keep me\n"
-        );
-        // A second call creates nothing.
-        assert!(create_vault(&folder).unwrap().is_empty());
     }
 
     #[test]

@@ -6,27 +6,13 @@
 // answers with the short lines of the terminal, and the app knows which
 // action the person took.
 
-import {
-  completeTask,
-  deleteTask,
-  editTask,
-  moveTask,
-  reopenTask,
-  type Changed,
-  type ListName,
-  type Task,
-} from "./api";
+import { completeTask, deleteTask, editTask, moveTask, reopenTask, type ListName, type Task } from "./api";
 import { shortDate } from "./dates";
-import { busy, errorText, h, icon, replace } from "./dom";
+import { confirmDelete } from "./dialogs";
+import { busy, button, errorText, h, replace } from "./dom";
+import { LIST_LABELS } from "./labels";
 import { syntaxHint } from "./tasks";
 import type { Context } from "./views/common";
-
-/** The names of the lists, as the views call them. */
-export const LIST_LABELS: Record<ListName, string> = {
-  inbox: "Inbox",
-  todo: "Todo",
-  done: "Archive",
-};
 
 /** An action that a message offers, such as Undo. */
 export interface MessageAction {
@@ -34,64 +20,98 @@ export interface MessageAction {
   run: () => void;
 }
 
+/** What follows a change that the server made. */
+export interface RunOptions<T> {
+  /** An action for the message, such as Undo. */
+  undo?: (result: T) => MessageAction | null;
+  /** What happens in place of drawing the view again, such as opening another place. */
+  then?: (result: T) => void;
+}
+
 /**
  * Runs a change, shows a message or the error, and draws the view again.
  * A refused change, such as one on a line that another program changed,
  * also draws again, so the person sees the files as they are.
  */
-export async function run(
+export async function run<T>(
   ctx: Context,
-  change: () => Promise<Changed>,
-  message: (result: Changed) => string,
-  undo?: (result: Changed) => MessageAction | null,
+  change: () => Promise<T>,
+  message: (result: T) => string,
+  options: RunOptions<T> = {},
 ): Promise<void> {
+  let result: T;
   try {
-    const result = await change();
-    ctx.notify(message(result), false, undo?.(result) ?? null);
+    result = await change();
   } catch (error) {
     ctx.notify(errorText(error), true);
+    ctx.refresh();
+    return;
   }
-  ctx.refresh();
+  ctx.notify(message(result), false, options.undo?.(result) ?? null);
+  if (options.then === undefined) {
+    ctx.refresh();
+  } else {
+    options.then(result);
+  }
 }
 
 /** Marks a task done, with Undo in the message, or reopens a completed task. */
-export function toggle(ctx: Context, task: Task, control?: HTMLElement): void {
-  const work = (): Promise<void> =>
-    task.completed
-      ? run(ctx, () => reopenTask(task.ref), (result) => `Reopened in ${LIST_LABELS[result.task?.list ?? "todo"]}`)
-      : run(
-          ctx,
-          () => completeTask(task.ref),
-          (result) =>
-            result.next === null
-              ? "Marked done"
-              : `Marked done. The next one is added${result.next.due === null ? "" : `, due ${shortDate(result.next.due)}`}.`,
-          (result) =>
-            result.task === null
-              ? null
-              : {
-                  label: "Undo",
-                  run: () => {
-                    const done = result.task;
-                    if (done !== null) {
-                      void run(ctx, () => reopenTask(done.ref), () => "Reopened");
-                    }
-                  },
-                },
-        );
-  void (control === undefined ? work() : busy(control, work));
+export function toggle(ctx: Context, task: Task): Promise<void> {
+  if (task.completed) {
+    return run(
+      ctx,
+      () => reopenTask(task.ref),
+      (result) => `Reopened in ${LIST_LABELS[result.task?.list ?? "todo"]}`,
+    );
+  }
+  return run(
+    ctx,
+    () => completeTask(task.ref),
+    (result) =>
+      result.next === null
+        ? "Marked done"
+        : `Marked done. The next one is added${result.next.due === null ? "" : `, due ${shortDate(result.next.due)}`}.`,
+    {
+      undo: (result) => {
+        const done = result.task;
+        return done === null
+          ? null
+          : { label: "Undo", run: () => void run(ctx, () => reopenTask(done.ref), () => "Reopened") };
+      },
+    },
+  );
 }
 
-/** The form that edits the whole line of a task. */
-function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
-  const input = h("input", {
+/** The field with the whole line of a task, as it is in the file. */
+function lineField(task: Task, look: string): HTMLInputElement {
+  return h("input", {
     type: "text",
-    class: "field",
+    class: look,
     value: task.text,
     "aria-label": "Task line",
     autocomplete: "off",
     spellcheck: "false",
   });
+}
+
+/** Gives the field the keys, with the cursor at the end of the line. */
+function focusEnd(input: HTMLInputElement): void {
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+/** Saves the line of a field. Returns `null` for an empty line or a line without a change. */
+function saveLine(ctx: Context, task: Task, input: HTMLInputElement): Promise<void> | null {
+  const text = input.value.trim();
+  if (text === "" || text === task.text) {
+    return null;
+  }
+  return run(ctx, () => editTask(task.ref, text), () => "Saved");
+}
+
+/** The form that edits the line of a task in its details, with the words that a line understands. */
+function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
+  const input = lineField(task, "field");
   const back = (): void => {
     replace(bar, buttons(ctx, task, bar));
   };
@@ -99,17 +119,17 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
     "form",
     {
       class: "edit-line",
-      onsubmit: (event: Event) => {
+      onsubmit: (event: SubmitEvent) => {
         event.preventDefault();
-        const text = input.value.trim();
-        if (text === "" || text === task.text) {
+        const saving = saveLine(ctx, task, input);
+        if (saving === null) {
           back();
-          return;
+        } else {
+          void busy(form, () => saving);
         }
-        void busy(form, () => run(ctx, () => editTask(task.ref, text), () => "Saved"));
       },
-      onkeydown: (event: Event) => {
-        if (event instanceof KeyboardEvent && event.key === "Escape") {
+      onkeydown: (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
           event.stopPropagation();
           back();
         }
@@ -120,15 +140,11 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
     h(
       "div",
       { class: "button-row" },
-      h("button", { type: "button", class: "button text", onclick: back }, "Cancel"),
-      h("button", { type: "submit", class: "button filled" }, "Save"),
+      button("Cancel", { class: "button text", press: back }),
+      button("Save", { type: "submit", class: "button filled" }),
     ),
   );
-  // The field takes the keys at once, with the cursor at the end.
-  queueMicrotask(() => {
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-  });
+  queueMicrotask(() => focusEnd(input));
   return form;
 }
 
@@ -141,14 +157,7 @@ export function inlineEdit(ctx: Context, task: Task, item: HTMLElement): void {
   if (main === null) {
     return;
   }
-  const input = h("input", {
-    type: "text",
-    class: "field inline-edit",
-    value: task.text,
-    "aria-label": "Task line",
-    autocomplete: "off",
-    spellcheck: "false",
-  });
+  const input = lineField(task, "field inline-edit");
   let finished = false;
   const finish = (keep: boolean): void => {
     if (finished) {
@@ -156,19 +165,18 @@ export function inlineEdit(ctx: Context, task: Task, item: HTMLElement): void {
     }
     finished = true;
     item.setAttribute("draggable", item.classList.contains("draggable") ? "true" : "false");
-    const text = input.value.trim();
-    if (!keep || text === "" || text === task.text) {
+    if (keep && saveLine(ctx, task, input) !== null) {
+      // The view is drawn again after the save.
+      input.disabled = true;
+    } else {
       form.replaceWith(main);
-      return;
     }
-    input.disabled = true;
-    void run(ctx, () => editTask(task.ref, text), () => "Saved");
   };
   const form = h(
     "form",
     {
       class: "row-edit",
-      onsubmit: (event: Event) => {
+      onsubmit: (event: SubmitEvent) => {
         event.preventDefault();
         finish(true);
       },
@@ -186,41 +194,14 @@ export function inlineEdit(ctx: Context, task: Task, item: HTMLElement): void {
   // A row that is being edited cannot be dragged, so the mouse selects text.
   item.setAttribute("draggable", "false");
   main.replaceWith(form);
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-}
-
-/** Asks before a task line is deleted, in place of the buttons. */
-function deleteConfirm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
-  const remove: HTMLButtonElement = h(
-    "button",
-    {
-      type: "button",
-      class: "button danger",
-      onclick: () =>
-        void busy(remove, () =>
-          run(ctx, () => deleteTask(task.ref), () => `Deleted from ${task.list}.txt`),
-        ),
-    },
-    icon("trash", 16),
-    "Delete",
-  );
-  queueMicrotask(() => remove.focus());
-  return h(
-    "div",
-    { class: "confirm", role: "group", "aria-label": "Delete task" },
-    h("p", {}, `Delete this line from ${task.list}.txt? This can't be undone.`),
-    h(
-      "div",
-      { class: "button-row" },
-      h("button", { type: "button", class: "button text", onclick: () => replace(bar, buttons(ctx, task, bar)) }, "Cancel"),
-      remove,
-    ),
-  );
+  focusEnd(input);
 }
 
 /** The buttons of the actions of a task. */
 function buttons(ctx: Context, task: Task, bar: HTMLElement): (HTMLElement | null)[] {
+  const back = (): void => {
+    replace(bar, buttons(ctx, task, bar));
+  };
   const move = h(
     "select",
     { class: "button", "aria-label": "Move to list" },
@@ -233,39 +214,31 @@ function buttons(ctx: Context, task: Task, bar: HTMLElement): (HTMLElement | nul
     const list = move.value as ListName;
     void busy(move, () => run(ctx, () => moveTask(task.ref, list), () => `Moved to ${LIST_LABELS[list]}`));
   });
-  const done: HTMLButtonElement = h(
-    "button",
-    { type: "button", class: "button filled", onclick: () => toggle(ctx, task, done) },
-    icon("check", 16),
-    task.completed ? "Reopen" : "Mark done",
-  );
   return [
-    done,
-    task.completed
-      ? null
-      : h(
-          "button",
-          { type: "button", class: "button", onclick: () => ctx.startTimer(task.ref) },
-          icon("timer", 16),
-          "Start timer",
-        ),
-    h(
-      "button",
-      { type: "button", class: "button", onclick: () => replace(bar, editForm(ctx, task, bar)) },
-      "Edit line",
-    ),
+    button(task.completed ? "Reopen" : "Mark done", {
+      class: "button filled",
+      icon: "check",
+      press: () => toggle(ctx, task),
+    }),
+    task.completed ? null : button("Start timer", { icon: "timer", press: () => ctx.startTimer(task.ref) }),
+    button("Edit line", { press: () => replace(bar, editForm(ctx, task, bar)) }),
     move,
-    h(
-      "button",
-      {
-        type: "button",
-        class: "icon-button danger",
-        "aria-label": "Delete task",
-        title: "Delete task",
-        onclick: () => replace(bar, deleteConfirm(ctx, task, bar)),
-      },
-      icon("trash", 18),
-    ),
+    button(null, {
+      class: "icon-button danger",
+      icon: "trash",
+      iconSize: 18,
+      name: "Delete task",
+      press: () =>
+        replace(
+          bar,
+          confirmDelete(
+            "Delete task",
+            `Delete this task from ${LIST_LABELS[task.list]}? This can't be undone.`,
+            () => run(ctx, () => deleteTask(task.ref), () => `Deleted from ${LIST_LABELS[task.list]}`),
+            back,
+          ),
+        ),
+    }),
   ];
 }
 

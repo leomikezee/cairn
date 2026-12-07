@@ -200,6 +200,7 @@ impl App {
             rows.push(indented(Row {
                 text: journal_text(note),
                 kind: RowKind::Note(index),
+                lead: 0,
             }));
         }
         rows.push(title(format!("Pomodoro: {}", session_count(&day.sessions))));
@@ -226,6 +227,7 @@ impl App {
                 rows.push(indented(Row {
                     text: format!("{NOTE_ITEM_MARK}{}", journal_text(note)),
                     kind: RowKind::Note(index),
+                    lead: 0,
                 }));
             }
             if !day.sessions.is_empty() {
@@ -303,6 +305,9 @@ impl App {
                         entry.task.body()
                     ),
                     kind: RowKind::Task(entry.list, entry.index),
+                    // The whole line has the styles of a task. Its date is
+                    // plain, as a date at the start of a task is.
+                    lead: 0,
                 }
             })
             .collect()

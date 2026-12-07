@@ -225,6 +225,7 @@ the views hide.
 |---|---|
 | `GET /api/status` | The version of Cairn and the name of the vault folder |
 | `GET /api/settings` | The date of the server, the 干支 setting, and the pomodoro lengths |
+| `GET /api/counts` | The counts of the navigation: `{"inbox", "next", "projects", "contexts"}`, with the contexts of the next actions |
 | `GET /api/lists/LIST?show=open\|completed\|all` | The tasks of `inbox`, `todo`, or `done` |
 | `GET /api/next` | The next actions |
 | `GET /api/tasks?q=QUERY&show=...` | The tasks that a query such as `@home +kitchen tiles` matches |
@@ -232,20 +233,26 @@ the views hide.
 | `GET /api/projects/NAME` | The open tasks and the notes of a project |
 | `GET /api/agenda?until=DATE` | The due tasks up to the date, overdue tasks included. The default is one year ahead. |
 | `GET /api/days/DATE` | The tasks due and done on a day, its journal note, and its pomodoro sessions |
+| `GET /api/week?date=DATE` | The seven days of the week of a date, from Monday, each one as `GET /api/days/DATE` answers it. The default is the week of today. |
 | `GET /api/month?date=DATE` | The weeks of a month and the counts of its days |
 | `GET /api/year?date=DATE` | The months of a year and the counts of its days |
 | `GET /api/review` | The weekly review |
-| `GET /api/notes/folder?path=PATH` | The folders and the notes in a folder. The default is `notes`. |
-| `GET /api/notes/note?path=PATH` | A note with its text, its links, its backlinks, its projects, and its tasks |
+| `GET /api/notes/folder?path=PATH` | The folders and the notes in a folder. The default is `notes`. `new_in` is the folder for `POST /api/notes/new` here, or `null` where a new note cannot go. |
+| `GET /api/notes/note?path=PATH` | A note with its text, its links, its backlinks, its projects, and its tasks. `lines` has each line after the front matter as parts: `{"kind": "text" \| "link" \| "broken", "text", "path"}`. |
 | `GET /api/notes/search?q=WORDS` | The notes that contain every word |
+| `POST /api/notes/preview` | The body is `{"text": "the whole text"}`. Answers `{"lines"}`, the lines of a text that is not saved, as a note has them. Changes nothing. |
 | `GET /api/templates` | The names of the templates in `notes/templates/` |
+| `GET /api/templates/files` | The templates, each one as `{"name", "path"}` |
 | `GET /api/templates/template?name=NAME` | One template: `{"name", "path", "text"}` |
 | `GET /api/timer` | The timer of the vault with the seconds that remain, the work sessions of today, and the pomodoro lengths |
 | `GET /api/events` | A stream of Server-Sent Events: a `change` event after each change of a file of the vault |
 
 Each task in an answer has `ref`, its reference with the code of its line,
-such as `todo:3:k7q`, and `parts`, the parts of its line. An error is
-`{"error": "MESSAGE"}` with a status of 400, 404, 409, or 500.
+such as `todo:3:k7q`, and `parts`, the parts of its line. `overdue` is
+true for an open task after its due date, and `recurrence` says how a task
+with `rec:` repeats: `{"interval": "1w", "text": "every 1w, from the due
+date"}`. An error is `{"error": "MESSAGE"}` with a status of 400, 404, 409,
+or 500. A list, a task, a note, or a template that does not exist is 404.
 
 A change is a `POST` with a JSON body. Each one does what the command in
 the last column does, with the same rules.

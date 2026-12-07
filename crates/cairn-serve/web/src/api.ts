@@ -1,6 +1,7 @@
 // The JSON API of `cairn serve`. Each type matches a type in
-// crates/cairn-serve/src/model.rs, and each function matches one route in
-// crates/cairn-serve/src/api.rs. A date is a text in the form YYYY-MM-DD.
+// crates/cairn-serve/src/model.rs, and each function matches one route of
+// the server: the reads in api.rs, the changes in write.rs, and the timer in
+// timer.rs. A date is a text in the form YYYY-MM-DD.
 
 /** The answer of `/api/status`. */
 export interface Status {
@@ -50,6 +51,10 @@ export interface Task {
   created: string | null;
   completed_on: string | null;
   due: string | null;
+  /** True if the task is open and its due date is before the date of the server. */
+  overdue: boolean;
+  /** How the task repeats. `null` for a task that does not repeat. */
+  recurrence: Recurrence | null;
   projects: string[];
   contexts: string[];
   tags: [string, string][];
@@ -57,6 +62,14 @@ export interface Task {
   note: string | null;
   /** The parts of the line. Their texts, joined, are the line. */
   parts: Part[];
+}
+
+/** How a task repeats. */
+export interface Recurrence {
+  /** The interval, such as `1w`. */
+  interval: string;
+  /** The words for a person, such as `every 1w, from the due date`. */
+  text: string;
 }
 
 export interface Lengths {
@@ -84,11 +97,27 @@ export interface Project {
   next: number;
 }
 
+/** A context with the number of next actions that have it. */
+export interface ContextCount {
+  /** The name, without the `@`. */
+  name: string;
+  count: number;
+}
+
+/** The counts that the navigation shows. */
+export interface Counts {
+  inbox: number;
+  next: number;
+  projects: Project[];
+  /** The contexts of the next actions, the one with the most first. */
+  contexts: ContextCount[];
+}
+
 export interface NoteSummary {
   path: string;
   id: string;
   title: string;
-  /** The title, or the first line of a journal note named after its date. */
+  /** The title, or the first line of a journal note named after its date. Never empty. */
   label: string;
   kind: string | null;
   tags: string[];
@@ -112,23 +141,27 @@ export interface Link {
   broken: string | null;
 }
 
-/** The target of one wikilink as it is in the text, with the note that it names. */
-export interface WikiLink {
-  target: string;
-  /** The path of the note. `null` for a broken link. */
+/** One part of a line of a note: text, a wikilink to a note, or a wikilink that names no note. */
+export interface BodyPart {
+  kind: "text" | "link" | "broken";
+  /** The text that the line shows. */
+  text: string;
+  /** The vault path of the note of a `link`. */
   path: string | null;
 }
 
+/**
+ * One note. The server also sends `body` and `wikilinks`, which the app
+ * does not read: `lines` has both.
+ */
 export interface NoteDetail extends NoteSummary {
   aliases: string[];
   /** The whole text of the file. */
   text: string;
-  /** The lines after the front matter. */
-  body: string;
+  /** The lines after the front matter, each one as its parts. A blank line has no part. */
+  lines: BodyPart[][];
   /** The notes that the note links to, each one time, and the broken links. */
   links: Link[];
-  /** Each wikilink target of the text, for the links in the text. */
-  wikilinks: WikiLink[];
   backlinks: NoteSummary[];
   projects: string[];
   /** The open tasks that refer to the note. */
@@ -143,6 +176,15 @@ export interface FolderItem {
 
 export interface Folder {
   path: string;
+  /** The folders at the top that hold notes. */
+  roots: string[];
+  /** True for a folder of journal notes. */
+  journal: boolean;
+  /**
+   * The folder that `createNote` and `createFolder` take for a new note or
+   * a new folder here. `null` for a folder that takes none.
+   */
+  new_in: string | null;
   parent: string | null;
   folders: FolderItem[];
   notes: NoteSummary[];
@@ -216,9 +258,6 @@ export interface Review {
   done: Section;
 }
 
-/** What a list shows: open tasks, completed tasks, or both. */
-export type Show = "open" | "completed" | "all";
-
 /** An answer that is not a success, with the message of the server. */
 export class ApiError extends Error {
   constructor(
@@ -286,17 +325,16 @@ export function getSettings(): Promise<Settings> {
   return getJson("/api/settings");
 }
 
-export function getList(name: ListName, show?: Show): Promise<TaskList> {
-  return getJson(withQuery(`/api/lists/${name}`, { show }));
+export function getCounts(): Promise<Counts> {
+  return getJson("/api/counts");
+}
+
+export function getList(name: ListName): Promise<TaskList> {
+  return getJson(`/api/lists/${name}`);
 }
 
 export function getNext(): Promise<TaskList> {
   return getJson("/api/next");
-}
-
-/** The tasks that a query such as `@home +kitchen tiles` matches. */
-export function getTasks(query: string, show?: Show): Promise<Task[]> {
-  return getJson(withQuery("/api/tasks", { q: query, show }));
 }
 
 export function getProjects(): Promise<Project[]> {
@@ -315,6 +353,14 @@ export function getAgenda(until?: string): Promise<DueTask[]> {
 
 export function getDay(date: string): Promise<Day> {
   return getJson(`/api/days/${date}`);
+}
+
+/**
+ * The days of the week of a date, from Monday to Sunday. Without a date,
+ * the week of today. The week at an end of the calendar can be shorter.
+ */
+export function getWeek(date?: string): Promise<Day[]> {
+  return getJson(withQuery("/api/week", { date }));
 }
 
 /** The month of a date. Without a date, the month of today. */
@@ -338,6 +384,14 @@ export function getFolder(path?: string): Promise<Folder> {
 
 export function getNote(path: string): Promise<NoteDetail> {
   return getJson(withQuery("/api/notes/note", { path }));
+}
+
+/**
+ * The lines of a text that the editor has not saved, as its note would
+ * show them. The request changes nothing.
+ */
+export function previewNote(text: string): Promise<{ lines: BodyPart[][] }> {
+  return postJson("/api/notes/preview", { text });
 }
 
 export function searchNotes(query: string): Promise<NoteSummary[]> {
@@ -459,9 +513,15 @@ export function journalNote(date?: string): Promise<NoteSummary> {
   return postJson("/api/notes/journal", { date });
 }
 
-/** The names of the templates in `notes/templates/`. */
-export function getTemplates(): Promise<string[]> {
-  return getJson("/api/templates");
+/** A template in a list: its name, such as `work/standup`, and its vault path. */
+export interface TemplateFile {
+  name: string;
+  path: string;
+}
+
+/** The templates, sorted by name. */
+export function getTemplateFiles(): Promise<TemplateFile[]> {
+  return getJson("/api/templates/files");
 }
 
 /** The timer of the vault, as the server shows it at the time of the answer. */

@@ -49,7 +49,10 @@ async fn a_work_session_on_a_task_runs_and_goes_to_the_log_at_its_end() {
         answer["messages"],
         json!(["work 25:00  Order the tiles +kitchen @phone due:2026-11-30"])
     );
-    assert!(file(dir.path(), "pomodoro.state").contains("phase=work"));
+    assert_eq!(
+        file(dir.path(), "pomodoro.state"),
+        "phase = \"work\"\nstarted_at = 1795775400\nseconds = 1500\nstarted_local = \"2026-11-27 10:30\"\ntask = \"Order the tiles +kitchen @phone due:2026-11-30\"\n"
+    );
 
     // Six minutes later the timer has 19 minutes left.
     let (_, answer) = send_at(dir.path(), "GET", "/api/timer", None, minutes(6)).await;
@@ -117,13 +120,7 @@ async fn the_events_are_a_stream_of_server_sent_events() {
         use axum::body::Body;
         use axum::http::Request;
         use tower::ServiceExt;
-        let state = crate::AppState::new(
-            dir.path().to_path_buf(),
-            None,
-            crate::Theme::default(),
-            crate::Mode::default(),
-        );
-        crate::router(std::sync::Arc::new(state))
+        crate::testing::app(crate::testing::options(dir.path()), 0)
             .oneshot(
                 Request::builder()
                     .uri("/api/events")

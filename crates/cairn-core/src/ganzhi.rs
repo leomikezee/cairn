@@ -175,12 +175,9 @@ pub struct GanZhiMonth {
     pub year_pillar: StemBranch,
     /// The pillar of the month.
     pub month_pillar: StemBranch,
-    /// The first day of the month.
-    pub first: Date,
-    /// The last day of the month.
-    pub last: Date,
-    /// Every day of the month, from the first day.
-    pub days: Vec<Date>,
+    /// Every day of the month, from the first day. A month always has a
+    /// day, because [`GanZhiMonth::at`] returns no month without one.
+    days: Vec<Date>,
 }
 
 impl GanZhiMonth {
@@ -196,18 +193,40 @@ impl GanZhiMonth {
         let first = to_date(month.get_first_day().get_solar_day())?;
         let next = to_date(month.next(1).get_first_day().get_solar_day())?;
         let last = next.add_days(-1)?;
-        let days = (0..=first.days_until(last))
+        let days: Vec<Date> = (0..=first.days_until(last))
             .filter_map(|offset| first.add_days(offset))
             .collect();
+        if days.is_empty() {
+            return None;
+        }
         Some(GanZhiMonth {
             year,
             index,
             year_pillar: stem_branch(month.get_sixty_cycle_year().get_sixty_cycle())?,
             month_pillar: stem_branch(month.get_sixty_cycle())?,
-            first,
-            last,
             days,
         })
+    }
+
+    /// Returns the first day of the month, the day of its 节.
+    pub fn first(&self) -> Date {
+        self.days[0]
+    }
+
+    /// Returns the last day of the month, the day before the next 节.
+    pub fn last(&self) -> Date {
+        self.days[self.days.len() - 1]
+    }
+
+    /// Returns every day of the month, from the first day.
+    pub fn days(&self) -> &[Date] {
+        &self.days
+    }
+
+    /// Returns the days of the month and ends the month, so that a caller
+    /// keeps the days without a copy.
+    pub fn into_days(self) -> Vec<Date> {
+        self.days
     }
 
     /// Returns the 干支 month of a day. Returns `None` for a date outside
@@ -229,7 +248,7 @@ impl GanZhiMonth {
 
     /// Returns true if the day is in this month.
     pub fn contains(&self, date: Date) -> bool {
-        self.first <= date && date <= self.last
+        self.first() <= date && date <= self.last()
     }
 
     /// Returns the title of the month, such as `丙午年 己亥月`.
@@ -248,10 +267,6 @@ impl GanZhiMonth {
 pub struct GanZhiYear {
     /// The Gregorian year of the 立春 that starts the year.
     pub year: i32,
-    /// The first day of the year.
-    pub first: Date,
-    /// The last day of the year.
-    pub last: Date,
     /// The 12 months of the year, from the month of 立春.
     pub months: Vec<GanZhiMonth>,
 }
@@ -263,20 +278,10 @@ impl GanZhiYear {
         if !supported(year) {
             return None;
         }
-        let months: Vec<GanZhiMonth> = (0..MONTHS_IN_YEAR as u8)
-            .filter_map(|index| GanZhiMonth::at(year, index))
-            .collect();
-        if months.len() != MONTHS_IN_YEAR as usize {
-            return None;
-        }
-        let first = months.first()?.first;
-        let last = months.last()?.last;
-        Some(GanZhiYear {
-            year,
-            first,
-            last,
-            months,
-        })
+        let months = (0..MONTHS_IN_YEAR as u8)
+            .map(|index| GanZhiMonth::at(year, index))
+            .collect::<Option<Vec<GanZhiMonth>>>()?;
+        Some(GanZhiYear { year, months })
     }
 
     /// Returns the 干支 year of a day. Returns `None` for a date outside
@@ -396,11 +401,11 @@ mod tests {
         let month = GanZhiMonth::of(d("2026-11-27")).unwrap();
         assert_eq!(month.title(), "丙午年 己亥月");
         assert_eq!(month.short_title(), "己亥月");
-        assert_eq!(month.first, d("2026-11-07"));
-        assert_eq!(month.last, d("2026-12-06"));
-        assert_eq!(month.days.len(), 30);
-        assert_eq!(month.days.first(), Some(&d("2026-11-07")));
-        assert_eq!(month.days.last(), Some(&d("2026-12-06")));
+        assert_eq!(month.first(), d("2026-11-07"));
+        assert_eq!(month.last(), d("2026-12-06"));
+        assert_eq!(month.days().len(), 30);
+        assert_eq!(month.days().first(), Some(&d("2026-11-07")));
+        assert_eq!(month.days().last(), Some(&d("2026-12-06")));
         assert!(month.contains(d("2026-11-07")));
         assert!(month.contains(d("2026-12-06")));
         assert!(!month.contains(d("2026-11-06")));
@@ -408,19 +413,21 @@ mod tests {
 
         // The month before and the month after are next to it.
         let before = month.shift(-1).unwrap();
-        assert_eq!(before.first, d("2026-10-08"));
-        assert_eq!(before.last, d("2026-11-06"));
+        assert_eq!(before.first(), d("2026-10-08"));
+        assert_eq!(before.last(), d("2026-11-06"));
         let after = month.shift(1).unwrap();
-        assert_eq!(after.first, d("2026-12-07"));
-        assert_eq!(after.last, d("2027-01-04"));
+        assert_eq!(after.first(), d("2026-12-07"));
+        assert_eq!(after.last(), d("2027-01-04"));
+        // The days of a month go to a caller without a copy.
+        assert_eq!(after.into_days().len(), 29);
     }
 
     #[test]
     fn a_ganzhi_year_runs_from_li_chun_to_the_day_before_the_next() {
         let year = GanZhiYear::of(d("2026-11-27")).unwrap();
         assert_eq!(year.months[0].title(), "丙午年 庚寅月");
-        assert_eq!(year.first, d("2026-02-04"));
-        assert_eq!(year.last, d("2027-02-03"));
+        assert_eq!(year.months[0].first(), d("2026-02-04"));
+        assert_eq!(year.months[11].last(), d("2027-02-03"));
         assert_eq!(year.months.len(), 12);
         assert_eq!(year.months[0].short_title(), "庚寅月");
         assert_eq!(year.months[9].short_title(), "己亥月");

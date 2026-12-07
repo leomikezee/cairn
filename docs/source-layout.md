@@ -10,19 +10,24 @@ The repository has three crates. `cairn-core` is the core library,
 | `lib.rs` | The crate root and the public exports |
 | `agenda.rs` | What a calendar shows for each day |
 | `calendar.rs` | The Gregorian and 干支 months and years of a calendar, their weeks and titles, and the steps by a day, a week, a month, or a year |
-| `date.rs` | Calendar dates, built on the `jiff` crate, the steps by a day, a week, a month, or a year, and a date with a time of day (`LocalTime`) |
+| `date.rs` | Calendar dates, built on the `jiff` crate, the steps by a day, a week, a month, or a year, a date with a time of day (`LocalTime`), and one reading of a clock that a front end passes (`Clock`) |
 | `ganzhi.rs` | The 干支 calendar, the solar terms, and the lunar date, built on the `tyme4rs` crate |
 | `task.rs` | One line of a todo file |
 | `todo_file.rs` | One todo file |
 | `recur.rs` | Repeating tasks |
-| `vault.rs` | The todo lists of a vault and the operations on them, the default rules of the views (`Rules::standard`), and the task references that check the text of a line (`CheckedRef`) |
+| `refs.rs` | The names of the todo lists (`ListKind`), and the references to a task: `TaskRef`, and `CheckedRef`, which checks the text of a line |
+| `rules.rs` | The words that hide a task from a view, and the default rules of the views (`Rules::standard`) |
+| `vault.rs` | The todo lists of a vault and the operations on them, and the lines that tell a person what a delete and an archive did |
 | `query.rs` | The task filter |
 | `review.rs` | The lists of a weekly review |
 | `settings.rs` | The settings file of a vault, `cairn.toml`: the views, the pomodoro lengths, and the calendar |
-| `note.rs` | Notes, wikilinks, backlinks, search, journal notes, the things that belong to a note, the Handlebars templates, and the folders of a new vault |
+| `note.rs` | One note: its front matter, its wikilinks, the parts of its text, the save and the delete of a note that did not change, and the folders of a new vault. It also exports the items of `note_index.rs` and `template.rs`. |
+| `note_index.rs` | All the notes of a vault: the note of a wikilink, backlinks, search, journal notes, and the things that belong to a note |
+| `template.rs` | New notes, their ids and file names, the folders below `notes/`, and the Handlebars templates |
 | `browse.rs` | The folders of the notes, for a front end that shows them |
-| `pomodoro.rs` | The pomodoro timer, the log of work sessions, the totals of a group of sessions, and the rules of the cycle: which break comes next, and what a stop or a new phase does with the running timer |
-| `storage.rs` | The `Storage` trait, with storage in memory and in a directory |
+| `pomodoro.rs` | The pomodoro timer, the log of work sessions, the totals of a group of sessions, the rules of the cycle: which break comes next, and what a stop or a new phase does with the running timer, and the lines that tell a person what a start and a stop did |
+| `storage.rs` | The `Storage` trait, with storage in memory and in a directory, and the parts of a vault path |
+| `watch.rs` | The part of the vault that a changed file belongs to, for a front end that watches the vault folder |
 | `error.rs` | The error type |
 
 To list the files, run this command from the repository root:
@@ -37,7 +42,8 @@ ls crates/cairn-core/src
 |---|---|
 | `main.rs` | The entry point. It reads the arguments and the environment, and runs the command. |
 | `cli.rs` | The command-line grammar |
-| `app.rs` | The context of one run, the clock, the error type, the external commands, and the names of lists and tasks |
+| `app.rs` | The context of one run, the reader of the system clock, the error type, the skill, and the names of lists and tasks |
+| `command.rs` | The external commands that a setting or an environment variable names: the split into a program and its arguments, and the run |
 | `task.rs` | The `cairn task` commands |
 | `note.rs` | The `cairn note` commands |
 | `editor.rs` | The editor in `$VISUAL` or `$EDITOR`, and the `line_arg` setting that opens a file at a line |
@@ -58,7 +64,8 @@ ls crates/cairn-core/src
 | `tui/view.rs` | The layout and the drawing of the interface |
 | `tui/view/tests.rs` | The tests of the layout and the drawing |
 | `tui/watch.rs` | The file watcher of the interface |
-| `config.rs` | The config file of a device, the choice of the vault folder, and `cairn init` |
+| `config.rs` | The config file of a device, and the choice of the vault folder |
+| `init.rs` | `cairn init`: creates the vault, and writes the config file and the settings file of the vault with every setting |
 | `serve.rs` | `cairn serve`: reads the `[serve]` settings and starts the server of `cairn-serve` |
 
 To list the files, run this command from the repository root:
@@ -82,7 +89,6 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `src/timer/tests.rs` | The tests of the timer API and of the stream of events |
 | `src/events.rs` | The live updates: the watcher of the vault and the stream of Server-Sent Events |
 | `src/model.rs` | The JSON types of the API. `web/src/api.ts` has a twin of each one. |
-| `src/clock.rs` | The date of the server |
 | `src/theme.rs` | The theme and the mode of the web app, from the config file |
 | `src/assets.rs` | The embedded files of the web UI: the page, the bundles, the styles, the manifest, and the icons from `icons/` |
 | `src/auth.rs` | The token check, the login page, and the cookie |
@@ -98,7 +104,9 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/main.ts` | The entry point: the routes after `#`, the counts in the navigation, and the keys |
 | `web/src/api.ts` | The JSON API, with a type for each answer |
 | `web/src/shell.ts` | The frame: the top bar, the navigation, the panes, and the More sheet of a phone |
-| `web/src/dom.ts` | The helpers that build the DOM, and the icons |
+| `web/src/dom.ts` | The helpers that build the DOM, the buttons, and the icons |
+| `web/src/dialogs.ts` | The sheets over the page: a dialog, a form in a sheet, and the question before a delete |
+| `web/src/labels.ts` | The names of the lists and of the phases of the timer |
 | `web/src/editor.ts` | The markdown editor of a note, on CodeMirror 6: its own bundle, `editor.js` |
 | `web/vendor/` | The CodeMirror 6 packages, kept in the repository; see its `README.md` |
 | `web/src/dates.ts` | The counting and the formatting of dates |
@@ -107,6 +115,9 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/actions.ts` | The changes of a task: done, reopen, edit, move, and delete |
 | `web/src/timer.ts` | The timer: the chip of the top bar, the bar of a phone, and the sheet with the clock |
 | `web/src/views/*.ts` | One file for each view: the lists, the agenda, the projects, the notes, and the review |
+| `web/src/views/note-editor.ts` | The editor page of a note or a template, around the markdown editor |
+| `web/src/views/templates.ts` | The templates of the notes: the list, and the forms that make, edit, and delete one |
+| `web/src/views/common.ts` | The parts that the views share: the list of tasks, the headings, and the groups |
 | `web/tsconfig.json` | The settings of `tsc`, which checks the types |
 
 ## Other directories

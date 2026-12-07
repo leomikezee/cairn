@@ -302,7 +302,6 @@ dependencies = [
  "axum-extra",
  "cairn-core",
  "constant_time_eq",
- "jiff",
  "notify",
  "serde",
  "serde_json",

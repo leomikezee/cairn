@@ -1,20 +1,20 @@
 //! A calendar date without a time zone. The todo.txt format writes a date as
 //! `YYYY-MM-DD`.
 //!
-//! [`Date`] wraps [`jiff::civil::Date`] for two reasons:
-//!
-//! - [`Date::parse`] is strict, so a date always prints back as the text
-//!   that it was parsed from.
-//! - The bindings for other languages get one small type and not the whole
-//!   `jiff` API.
+//! [`Date`] wraps [`jiff::civil::Date`], because [`Date::parse`] is strict:
+//! a date always prints back as the text that it was parsed from.
 //!
 //! `cairn-core` does not read the clock. The caller passes the current date
-//! as an argument.
+//! as an argument, or a [`Clock`] that it read.
 
 use std::fmt;
+use std::str::FromStr;
 
 use jiff::Span;
 use jiff::civil;
+use serde::{Serialize, Serializer};
+
+use crate::error::Error;
 
 pub use jiff::civil::Weekday;
 
@@ -32,6 +32,9 @@ pub const HOURS_IN_DAY: u32 = 24;
 pub const MINUTES_IN_HOUR: u32 = 60;
 /// The character between the hour and the minute of a time of day.
 pub const TIME_SEPARATOR: char = ':';
+/// The character between a date and a time of day, as in
+/// `2026-11-27 10:30`.
+pub const DATE_TIME_SEPARATOR: char = ' ';
 
 /// The unit of a step through the calendar, and of the interval of a
 /// repeating task.
@@ -188,6 +191,22 @@ impl fmt::Display for Date {
     }
 }
 
+impl FromStr for Date {
+    type Err = Error;
+
+    /// Parses a date that a person typed, in the form `YYYY-MM-DD`.
+    fn from_str(text: &str) -> Result<Date, Error> {
+        Date::parse(text).ok_or_else(|| Error::BadDate(text.to_string()))
+    }
+}
+
+/// A date is its text `YYYY-MM-DD` in JSON, also as the key of a map.
+impl Serialize for Date {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 /// A date and a time of day in the time zone of the user. The hour and the
 /// minute are always in range, because [`LocalTime::new`] checks them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,6 +258,33 @@ impl LocalTime {
     }
 }
 
+/// Writes the date and the time of day as `YYYY-MM-DD HH:MM`. The log of
+/// the pomodoro sessions and a stored timer have a start in this form.
+impl fmt::Display for LocalTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{DATE_TIME_SEPARATOR}{}", self.date, self.time())
+    }
+}
+
+/// One reading of a clock, in the local time zone. `cairn-core` does not
+/// read the clock. A front end reads it one time for one command or one
+/// request, and passes this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    /// The date and the time of day.
+    pub local: LocalTime,
+    /// The time in seconds after 1970-01-01 00:00 UTC. The pomodoro timer
+    /// measures with it.
+    pub now: i64,
+}
+
+impl Clock {
+    /// Returns the date of the reading.
+    pub fn today(&self) -> Date {
+        self.local.date()
+    }
+}
+
 fn digits(bytes: &[u8]) -> Option<u32> {
     let mut value = 0u32;
     for b in bytes {
@@ -280,6 +326,28 @@ mod tests {
         ] {
             assert_eq!(Date::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_typed_date_parses_or_says_the_form() {
+        assert_eq!("2026-11-27".parse(), Ok(d("2026-11-27")));
+        let error = "tomorrow".parse::<Date>().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "\"tomorrow\" is not a date. Write YYYY-MM-DD, such as 2026-11-27."
+        );
+    }
+
+    #[test]
+    fn a_local_time_prints_its_date_and_its_time_of_day() {
+        let morning = LocalTime::new(d("2026-11-27"), 9, 5).unwrap();
+        assert_eq!(morning.to_string(), "2026-11-27 09:05");
+        assert_eq!(morning.time(), "09:05");
+        let clock = Clock {
+            local: morning,
+            now: 0,
+        };
+        assert_eq!(clock.today(), d("2026-11-27"));
     }
 
     #[test]

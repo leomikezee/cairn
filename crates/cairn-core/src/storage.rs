@@ -1,8 +1,8 @@
 //! Access to the files of a vault.
 //!
 //! `cairn-core` does not open files directly. Each platform supplies a
-//! [`Storage`]: a directory on a computer or server, or a folder that the
-//! user picks on a phone. Tests use [`MemoryStorage`].
+//! [`Storage`]: a directory on a computer or a server. Tests use
+//! [`MemoryStorage`].
 //!
 //! A vault path is relative to the vault root and uses `/` as the separator.
 //! A vault path does not start with `/` and does not contain `..`.
@@ -63,12 +63,49 @@ pub trait Storage {
     fn create_dir(&mut self, dir: &str) -> Result<bool>;
 }
 
-/// Joins a directory and a name into a vault path.
+/// Joins a directory and a name into a vault path. A name in
+/// [`VAULT_ROOT`] is the name alone.
 pub fn join(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
+    if dir == VAULT_ROOT {
         name.to_string()
     } else {
         format!("{dir}{SEPARATOR}{name}")
+    }
+}
+
+/// Returns the part of a vault path after a directory. Returns `None` if
+/// the path is not in the directory or below it. Every path is below
+/// [`VAULT_ROOT`]. A directory with a name that starts with the name of
+/// `dir`, such as `notes-old` for `notes`, is another directory.
+pub fn strip_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    if dir == VAULT_ROOT {
+        return Some(path);
+    }
+    path.strip_prefix(dir)?.strip_prefix(SEPARATOR)
+}
+
+/// Returns the last part of a vault path: the name of the file or of the
+/// directory, without the directories above it.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(SEPARATOR).next().unwrap_or(path)
+}
+
+/// Returns the directory above a vault path. Returns `None` for a path
+/// directly in the vault root.
+pub fn parent(path: &str) -> Option<&str> {
+    path.rsplit_once(SEPARATOR).map(|(above, _)| above)
+}
+
+/// Checks that a file still has the text `base`, which a front end read
+/// before a person changed it. Returns false if the file does not exist,
+/// and [`Error::Changed`] if the file has another text now. A front end
+/// then writes nothing, so it never writes over the change of another
+/// program.
+pub fn unchanged<S: Storage + ?Sized>(storage: &S, path: &str, base: &str) -> Result<bool> {
+    match storage.read(path)? {
+        None => Ok(false),
+        Some(text) if text == base => Ok(true),
+        Some(_) => Err(Error::Changed(path.to_string())),
     }
 }
 
@@ -144,13 +181,7 @@ impl MemoryStorage {
         self.files
             .keys()
             .chain(&self.dirs)
-            .filter_map(move |path| {
-                if dir.is_empty() {
-                    Some(path.as_str())
-                } else {
-                    path.strip_prefix(dir)?.strip_prefix(SEPARATOR)
-                }
-            })
+            .filter_map(move |path| strip_dir(path, dir))
             // The entry of `dir` itself is not below it.
             .filter(|rest| !rest.is_empty())
     }
@@ -221,7 +252,7 @@ mod dir {
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
 
-    use super::{DirEntry, SEPARATOR, Storage, check_path};
+    use super::{DirEntry, SEPARATOR, Storage, VAULT_ROOT, check_path};
     use crate::error::{Error, Result};
 
     /// The start and the end of the name of a temporary file.
@@ -244,7 +275,7 @@ mod dir {
         }
 
         fn resolve_dir(&self, dir: &str) -> Result<PathBuf> {
-            if dir.is_empty() {
+            if dir == VAULT_ROOT {
                 Ok(self.root.clone())
             } else {
                 self.resolve(dir)
@@ -264,10 +295,8 @@ mod dir {
     impl Storage for DirStorage {
         fn list(&self, dir: &str) -> Result<Vec<DirEntry>> {
             let full = self.resolve_dir(dir)?;
-            let read = match fs::read_dir(&full) {
-                Ok(read) => read,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(error) => return Err(failed("list", &full, &error)),
+            let Some(read) = or_missing(fs::read_dir(&full).map(Some), None, "list", &full)? else {
+                return Ok(Vec::new());
             };
             let mut entries = Vec::new();
             for entry in read {
@@ -290,20 +319,13 @@ mod dir {
 
         fn read(&self, path: &str) -> Result<Option<String>> {
             let full = self.resolve(path)?;
-            match fs::read_to_string(&full) {
-                Ok(text) => Ok(Some(text)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(failed("read", &full, &error)),
-            }
+            or_missing(fs::read_to_string(&full).map(Some), None, "read", &full)
         }
 
         fn exists(&self, path: &str) -> Result<bool> {
             let full = self.resolve(path)?;
-            match fs::metadata(&full) {
-                Ok(metadata) => Ok(metadata.is_file()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-                Err(error) => Err(failed("read", &full, &error)),
-            }
+            let is_file = fs::metadata(&full).map(|metadata| metadata.is_file());
+            or_missing(is_file, false, "read", &full)
         }
 
         fn write(&mut self, path: &str, contents: &str) -> Result<()> {
@@ -342,11 +364,7 @@ mod dir {
 
         fn remove(&mut self, path: &str) -> Result<()> {
             let full = self.resolve(path)?;
-            match fs::remove_file(&full) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(failed("remove", &full, &error)),
-            }
+            or_missing(fs::remove_file(&full), (), "remove", &full)
         }
 
         fn create_dir(&mut self, dir: &str) -> Result<bool> {
@@ -357,6 +375,17 @@ mod dir {
             }
             fs::create_dir_all(&full).map_err(|error| failed("create", &full, &error))?;
             Ok(true)
+        }
+    }
+
+    /// Returns the value of a file operation, or `missing` if the file or
+    /// the directory does not exist. Any other failure is an error.
+    /// `action` is the verb of the operation, for the message.
+    fn or_missing<T>(result: io::Result<T>, missing: T, action: &str, path: &Path) -> Result<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(missing),
+            Err(error) => Err(failed(action, path, &error)),
         }
     }
 
@@ -515,6 +544,33 @@ mod tests {
             ("b/a.md", ""),
         ]);
         assert_eq!(names(&storage, ""), vec!["b/", "notes/", "notes-old/"]);
+    }
+
+    #[test]
+    fn a_path_has_its_parts() {
+        assert_eq!(join("notes", "a.md"), "notes/a.md");
+        assert_eq!(join(VAULT_ROOT, "todo.txt"), "todo.txt");
+        assert_eq!(strip_dir("notes/deep/a.md", "notes"), Some("deep/a.md"));
+        assert_eq!(strip_dir("notes/a.md", VAULT_ROOT), Some("notes/a.md"));
+        // A folder with a name that starts with the name of another folder
+        // is another folder, and a folder is not below itself.
+        assert_eq!(strip_dir("notes-old/a.md", "notes"), None);
+        assert_eq!(strip_dir("notes", "notes"), None);
+        assert_eq!(file_name("notes/deep/a.md"), "a.md");
+        assert_eq!(file_name("todo.txt"), "todo.txt");
+        assert_eq!(parent("notes/deep/a.md"), Some("notes/deep"));
+        assert_eq!(parent("todo.txt"), None);
+    }
+
+    #[test]
+    fn a_file_is_unchanged_while_it_has_the_text_that_was_read() {
+        let storage = MemoryStorage::with_files(&[("notes/a.md", "one\n")]);
+        assert_eq!(unchanged(&storage, "notes/a.md", "one\n"), Ok(true));
+        assert_eq!(
+            unchanged(&storage, "notes/a.md", "two\n"),
+            Err(Error::Changed("notes/a.md".to_string()))
+        );
+        assert_eq!(unchanged(&storage, "notes/b.md", "one\n"), Ok(false));
     }
 
     #[test]

@@ -1,16 +1,15 @@
 //! The parts that the commands and the full-screen interface share: the
 //! context of one run, the error type, and the names of lists and tasks.
 
-use std::ffi::OsStr;
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use cairn_core::Clock;
 use cairn_core::date::LocalTime;
-use cairn_core::vault::{DONE_NAME, INBOX_NAME, TODO_NAME};
-use cairn_core::{CheckedRef, Date, DirStorage, Entry, ListKind, Settings, TaskRef};
+use cairn_core::vault::DONE_NAME;
+use cairn_core::{CheckedRef, Date, DirStorage, Entry, Error, ListKind, Settings, TaskRef};
 
-use crate::cli::Command;
+use crate::cli::VaultCommand;
 use crate::config::Config;
 use crate::tui::theme::Theme;
 
@@ -44,40 +43,20 @@ impl Ctx<'_> {
     }
 }
 
-/// One reading of the system clock, in the local time zone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Clock {
-    /// The date and the time of day.
-    pub local: LocalTime,
-    /// The time in seconds after 1970-01-01 00:00 UTC. The pomodoro timer
-    /// measures with it.
-    pub now: i64,
-}
-
-impl Clock {
-    /// Reads the system clock. Returns `None` if the clock has a date that
-    /// Cairn does not support.
-    pub fn read() -> Option<Clock> {
-        let local = jiff::ZonedDateTime::now();
-        let today = Date::new(
-            i32::from(local.year()),
-            local.month() as u32,
-            local.day() as u32,
-        )?;
-        // A clock before 1970 gives 0. The timer then only shows a wrong
-        // time, and no command fails.
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        Some(Clock {
-            local: LocalTime::new(today, local.hour() as u32, local.minute() as u32)?,
-            now: i64::try_from(seconds).unwrap_or(i64::MAX),
-        })
-    }
-
-    pub fn today(&self) -> Date {
-        self.local.date()
-    }
+/// Reads the system clock in the local time zone. Returns `None` if the
+/// clock has a date that Cairn does not support. `cairn-core` does not read
+/// the clock, so the commands, the full-screen interface, and the server of
+/// `cairn serve` all read it with this function.
+pub fn read_clock() -> Option<Clock> {
+    let now = jiff::ZonedDateTime::now();
+    let today = Date::new(i32::from(now.year()), now.month() as u32, now.day() as u32)?;
+    Some(Clock {
+        local: LocalTime::new(today, now.hour() as u32, now.minute() as u32)?,
+        // The seconds come from the same reading as the date. A clock
+        // before 1970 gives a negative number. The timer then only shows a
+        // wrong time, and no command fails.
+        now: now.timestamp().as_second(),
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,47 +83,6 @@ pub fn fail<T>(message: impl Into<String>) -> CliResult<T> {
     Err(CliError::Message(message.into()))
 }
 
-/// Splits a command from a setting or from an environment variable into
-/// the program and its arguments. `name` is the name of the setting, for
-/// the error message.
-///
-/// The words follow the quoting rules of a shell, so a quoted argument can
-/// contain spaces, as in `notify-send "Cairn timer"`. Cairn runs the
-/// program directly and not in a shell, so a pipe or a variable has no
-/// meaning. Returns an error for a command without a word, and for a quote
-/// that does not end.
-pub fn command_line(name: &str, command: &str) -> CliResult<(String, Vec<String>)> {
-    let mut words = shlex::split(command).unwrap_or_default().into_iter();
-    match words.next() {
-        Some(program) => Ok((program, words.collect())),
-        None => fail(format!(
-            "{name} is not a command: {command:?}. A command is a program and its arguments, \
-             and each quote needs its end."
-        )),
-    }
-}
-
-/// Runs a command from a setting or from an environment variable, with
-/// `extra` after its own arguments, and waits for it to exit. `name` names
-/// the setting in the error messages, as in [`command_line`]. Returns an
-/// error if the program fails.
-pub fn run_command<S: AsRef<OsStr>>(
-    name: &str,
-    command: &str,
-    extra: impl IntoIterator<Item = S>,
-) -> CliResult<()> {
-    let (program, arguments) = command_line(name, command)?;
-    // `Command` in this module is the command of the `cairn` command line.
-    let status = std::process::Command::new(&program)
-        .args(arguments)
-        .args(extra)
-        .status()?;
-    if !status.success() {
-        return fail(format!("{name}: {program} exited with {status}"));
-    }
-    Ok(())
-}
-
 /// The text of the skill, from `skills/cairn/SKILL.md`. The build copies the
 /// file into the command, so `cairn skill` always prints the skill for this
 /// version of the commands.
@@ -156,28 +94,28 @@ pub fn print_skill(out: &mut dyn Write) -> CliResult<()> {
     Ok(())
 }
 
-pub fn run(command: Command, ctx: &mut Ctx<'_>) -> CliResult<()> {
+/// Runs a command that works on a vault.
+pub fn run(command: VaultCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     match command {
-        Command::Init { .. } | Command::Skill => {
-            unreachable!("main runs the commands that need no vault")
-        }
-        Command::Task(command) => crate::task::run(command, ctx),
-        Command::Note(command) => crate::note::run(command, ctx),
-        Command::Pomo(command) => crate::pomo::run(command, ctx),
-        Command::Tui => crate::tui::run(ctx),
-        Command::Serve { listen } => crate::serve::run(ctx, listen),
+        VaultCommand::Task(command) => crate::task::run(command, ctx),
+        VaultCommand::Note(command) => crate::note::run(command, ctx),
+        VaultCommand::Pomo(command) => crate::pomo::run(command, ctx),
+        VaultCommand::Tui => crate::tui::run(ctx),
+        VaultCommand::Serve { listen } => crate::serve::run(ctx, listen),
     }
 }
 
 /// Returns the list for a new task: `inbox` or `todo`. The archive takes
-/// only completed tasks, and `cairn task move` completes a task that it
-/// moves there. The command-line grammar calls this function for the
-/// `--list` option of the commands that add tasks.
+/// only completed tasks, as `Vault::add` of `cairn-core` says with
+/// [`Error::NewTaskInArchive`]. The command-line grammar calls this
+/// function for the `--list` option of the commands that add tasks, so the
+/// command refuses the archive before it reads the vault, and says how to
+/// complete a task.
 pub fn parse_open_list(name: &str) -> CliResult<ListKind> {
     match name.parse::<ListKind>()? {
         ListKind::Done => fail(format!(
-            "a new task goes to {INBOX_NAME} or {TODO_NAME}, not to {DONE_NAME}. \
-             `cairn task move TASK {DONE_NAME}` completes a task."
+            "{} `cairn task move TASK {DONE_NAME}` completes a task.",
+            Error::NewTaskInArchive
         )),
         kind => Ok(kind),
     }
@@ -187,18 +125,13 @@ pub fn parse_open_list(name: &str) -> CliResult<ListKind> {
 /// `YYYY-MM-DD`. The command-line grammar calls this function for an
 /// argument that is a day.
 pub fn parse_date(text: &str) -> CliResult<Date> {
-    match Date::parse(text) {
-        Some(date) => Ok(date),
-        None => fail(format!(
-            "{text:?} is not a date. Write YYYY-MM-DD, such as 2026-11-27."
-        )),
-    }
+    Ok(text.parse::<Date>()?)
 }
 
 /// Returns the reference of a task in the form `LIST:LINE`, such as
 /// `todo:3`. [`TaskRef`] has the form.
 pub fn task_ref(list: ListKind, index: usize) -> String {
-    TaskRef { list, index }.to_string()
+    TaskRef::new(list, index).to_string()
 }
 
 /// Returns the reference of a task as a command prints it, with the code of
@@ -232,7 +165,7 @@ pub mod testing {
     use clap::Parser;
 
     use super::*;
-    use crate::cli::Cli;
+    use crate::cli::{Cli, Command};
 
     /// The time of the tests in seconds after 1970-01-01 00:00 UTC. Only the
     /// differences between times matter in the tests.
@@ -288,6 +221,9 @@ pub mod testing {
         argv.extend_from_slice(args);
         let cli =
             Cli::try_parse_from(argv).map_err(|error| CliError::Message(error.to_string()))?;
+        let Command::Vault(command) = cli.command else {
+            panic!("the tests run only the commands that work on a vault");
+        };
         let mut out = Vec::new();
         let mut ctx = Ctx {
             storage: DirStorage::new(dir),
@@ -302,7 +238,7 @@ pub mod testing {
             no_color: false,
             out: &mut out,
         };
-        run(cli.command, &mut ctx)?;
+        run(command, &mut ctx)?;
         Ok(String::from_utf8(out).unwrap())
     }
 
@@ -349,37 +285,6 @@ mod tests {
             testing::cairn(dir, &["task", "list", "-l", "todo"]).unwrap(),
             "todo:1  one\ntodo:2  two\n"
         );
-    }
-
-    #[test]
-    fn a_command_splits_into_a_program_and_arguments() {
-        let words = |command| command_line("on_finish", command).unwrap();
-        assert_eq!(words("bat"), ("bat".to_string(), Vec::new()));
-        assert_eq!(
-            words("code --wait"),
-            ("code".to_string(), vec!["--wait".to_string()])
-        );
-        // A quoted argument keeps its spaces, and so does a quoted program.
-        assert_eq!(
-            words("notify-send 'Cairn timer' \"is over\""),
-            (
-                "notify-send".to_string(),
-                vec!["Cairn timer".to_string(), "is over".to_string()]
-            )
-        );
-        assert_eq!(
-            words("'/opt/my editor/bin/edit' -w"),
-            (
-                "/opt/my editor/bin/edit".to_string(),
-                vec!["-w".to_string()]
-            )
-        );
-        // No word and a quote without its end are errors that name the
-        // setting.
-        for command in ["", "   ", "notify-send 'Cairn"] {
-            let error = command_line("on_finish", command).unwrap_err();
-            assert!(error.to_string().starts_with("on_finish is not"), "{error}");
-        }
     }
 
     #[test]

@@ -8,14 +8,14 @@
 //! answers stay the one source of what the vault holds.
 
 use std::convert::Infallible;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
-use cairn_core::storage::HIDDEN_PREFIX;
+use cairn_core::watch::classify_path;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
@@ -57,14 +57,20 @@ async fn events(
 }
 
 /// Starts to watch the vault folder and sends [`Signal::Changed`] for each
-/// change of a file that is not hidden. Returns `None` if the system cannot
-/// watch the folder. The browsers then see a change when they read again.
-/// The watcher stops when the value is dropped.
+/// change of a file that Cairn reads. `cairn_core::watch` decides which
+/// files those are, the same way for the full-screen interface: a todo
+/// file, a note, a folder of notes, the settings file, and the file of the
+/// timer. A hidden file, such as the temporary file of a write or a file
+/// of `.git`, is not one. Returns `None` if the system cannot watch the
+/// folder. The browsers then see a change when they read again. The
+/// watcher stops when the value is dropped.
 pub fn watch(vault: &Path, sender: broadcast::Sender<Signal>) -> Option<RecommendedWatcher> {
-    let root = vault.to_path_buf();
     // The system can report a path through another name of the folder, for
     // example after a symbolic link. Accept both names.
-    let real = root.canonicalize().ok();
+    let mut roots = vec![vault.to_path_buf()];
+    if let Ok(real) = vault.canonicalize() {
+        roots.push(real);
+    }
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
         let Ok(event) = result else {
             return;
@@ -76,7 +82,7 @@ pub fn watch(vault: &Path, sender: broadcast::Sender<Signal>) -> Option<Recommen
         if event
             .paths
             .iter()
-            .any(|path| visible(&root, real.as_deref(), path))
+            .any(|path| classify_path(&roots, path).is_some())
         {
             // The send fails only when no browser listens.
             let _ = sender.send(Signal::Changed);
@@ -85,45 +91,4 @@ pub fn watch(vault: &Path, sender: broadcast::Sender<Signal>) -> Option<Recommen
     .ok()?;
     watcher.watch(vault, RecursiveMode::Recursive).ok()?;
     Some(watcher)
-}
-
-/// Returns true if a path is in the vault and neither it nor a folder above
-/// it in the vault is hidden. Cairn writes a hidden temporary file before
-/// each file, and `.git` changes often, so both are left out.
-fn visible(root: &Path, real: Option<&Path>, path: &Path) -> bool {
-    let relative = path
-        .strip_prefix(root)
-        .ok()
-        .or_else(|| real.and_then(|real| path.strip_prefix(real).ok()))
-        .unwrap_or(path);
-    !relative.components().any(|component| match component {
-        Component::Normal(name) => name.to_string_lossy().starts_with(HIDDEN_PREFIX),
-        _ => false,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use super::*;
-
-    #[test]
-    fn a_hidden_file_or_folder_is_not_a_change() {
-        let root = PathBuf::from("/home/you/vault");
-        let seen = |path: &str| visible(&root, None, Path::new(path));
-        assert!(seen("/home/you/vault/todo.txt"));
-        assert!(seen("/home/you/vault/pomodoro.state"));
-        assert!(seen("/home/you/vault/notes/202611271030-tiles.md"));
-        assert!(!seen("/home/you/vault/.cairn-x1y2.tmp"));
-        assert!(!seen("/home/you/vault/.git/index"));
-        assert!(!seen("/home/you/vault/notes/.hidden/a.md"));
-        // A hidden folder above the vault does not hide the vault.
-        let hidden = PathBuf::from("/tmp/.vaults/one");
-        assert!(visible(
-            &hidden,
-            None,
-            Path::new("/tmp/.vaults/one/todo.txt")
-        ));
-    }
 }

@@ -2,13 +2,15 @@
 //!
 //! This file reads the arguments, the environment, and the config file,
 //! which `cairn-core` must not read. It also loads the settings file of
-//! the vault. [`app`] reads the clock. The modules [`task`], [`note`],
-//! [`pomo`], [`tui`], and [`serve`] run the commands.
+//! the vault. [`app`] reads the clock. The modules [`init`], [`task`],
+//! [`note`], [`pomo`], [`tui`], and [`serve`] run the commands.
 
 mod app;
 mod cli;
+mod command;
 mod config;
 mod editor;
+mod init;
 mod note;
 mod pomo;
 mod serve;
@@ -21,7 +23,7 @@ use std::process::ExitCode;
 use cairn_core::{DirStorage, Settings};
 use clap::Parser;
 
-use crate::app::{CliError, CliResult, Clock, Ctx, fail};
+use crate::app::{CliError, CliResult, Ctx, fail, read_clock};
 use crate::cli::{Cli, Command};
 
 /// The environment variables that name the editor, in the order of use.
@@ -48,17 +50,17 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> CliResult<()> {
     let mut out = io::stdout().lock();
     match cli.command {
-        Command::Init { path } => config::init(path.or(cli.vault), &mut out),
+        Command::Init { path } => init::run(path.or(cli.vault), &mut out),
         // The skill does not need a vault, so this arm finds no vault folder.
         Command::Skill => app::print_skill(&mut out),
-        command => {
+        Command::Vault(command) => {
             let config_path = config::config_path();
             let config = match &config_path {
                 Some(path) => config::load(path)?,
                 None => config::Config::default(),
             };
             let vault = config::resolve_vault(cli.vault, &config)?;
-            let Some(clock) = Clock::read() else {
+            let Some(clock) = read_clock() else {
                 return fail("the system clock has a date that Cairn does not support");
             };
             let storage = DirStorage::new(vault);

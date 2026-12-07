@@ -16,9 +16,6 @@ cairn-core = { path = "../cairn-core" }
 # Compares the token in a time that does not depend on where the texts
 # differ, so that a guess learns nothing from the time of the answer.
 constant_time_eq = "0.4"
-# The server reads the date in the local time zone, so it needs the default
-# features of jiff. cairn-core itself does not.
-jiff = "1"
 # Watches the vault, so that each browser hears about a change of a file.
 notify = "9"
 serde = { version = "1", features = ["derive"] }

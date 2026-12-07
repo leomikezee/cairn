@@ -5,7 +5,7 @@
 import { run } from "../actions";
 import { archiveTasks, getReview, type Section, type Task } from "../api";
 import { shortDate } from "../dates";
-import { busy, h, replace } from "../dom";
+import { button, h, replace } from "../dom";
 import { type Context, group, heading, taskList } from "./common";
 
 /** The checks that ask for an action when they have tasks. */
@@ -43,7 +43,7 @@ function card(title: string, count: number, state: State, anchor: string | null)
     {
       class: `card ${state}`,
       href: `#/review`,
-      onclick: (event: Event) => {
+      onclick: (event: MouseEvent) => {
         event.preventDefault();
         const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         document.getElementById(target)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
@@ -78,18 +78,10 @@ export async function reviewView(ctx: Context): Promise<void> {
   const unarchived = sections
     .filter((section) => section.kind === "unarchived")
     .reduce((count, section) => count + section.tasks.length, 0);
-  const archive: HTMLButtonElement = h(
-    "button",
-    {
-      type: "button",
-      class: "button push-right",
-      onclick: () =>
-        void busy(archive, () =>
-          run(ctx, archiveTasks, () => `Archived ${unarchived} completed ${unarchived === 1 ? "task" : "tasks"}`),
-        ),
-    },
-    `Archive completed (${unarchived})`,
-  );
+  const archive = button(`Archive completed (${unarchived})`, {
+    class: "button push-right",
+    press: () => run(ctx, archiveTasks, () => `Archived ${unarchived} completed ${unarchived === 1 ? "task" : "tasks"}`),
+  });
   const cards = h(
     "div",
     { class: "cards" },

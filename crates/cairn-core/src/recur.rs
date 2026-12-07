@@ -58,6 +58,37 @@ impl Recurrence {
     pub fn advance(&self, from: Date) -> Option<Date> {
         from.add_periods(self.unit, i64::from(self.count))
     }
+
+    /// Returns the recurrence of a task, from its `rec` tag. Returns `None`
+    /// for a task that does not repeat.
+    pub fn of(task: &Task) -> Option<Recurrence> {
+        Recurrence::parse(task.tag(RECURRENCE_KEY)?)
+    }
+
+    /// Returns the interval as the tag has it, without the mark of a
+    /// strict interval: `2w` for `rec:2w` and for `rec:+2w`.
+    pub fn interval(&self) -> String {
+        let unit = match self.unit {
+            Period::Day => UNIT_DAY,
+            Period::Week => UNIT_WEEK,
+            Period::Month => UNIT_MONTH,
+            Period::Year => UNIT_YEAR,
+        };
+        format!("{}{unit}", self.count)
+    }
+
+    /// Returns the words that tell a person how the task repeats, such as
+    /// `every 2w, from the due date` for a strict interval and
+    /// `every 2w, from completion` for the other kind. Every front end
+    /// shows these words.
+    pub fn describe(&self) -> String {
+        let from = if self.strict {
+            "from the due date"
+        } else {
+            "from completion"
+        };
+        format!("every {}, {from}", self.interval())
+    }
 }
 
 /// Builds the next task of a repeating task. Returns `None` if the task has
@@ -94,9 +125,7 @@ pub fn next_occurrence(task: &Task, completed_on: Date) -> Option<Task> {
         copy.set_due(Some(next));
     }
     if let (Some(anchor), Some(date)) = (anchor, defer) {
-        let moved = next.add_days(anchor.days_until(date));
-        // This call cannot fail, because the key is a valid tag key.
-        let _ = copy.set_date_tag(DEFER_KEY, moved);
+        copy.set_date_tag(DEFER_KEY, next.add_days(anchor.days_until(date)));
     }
     Some(copy)
 }
@@ -145,6 +174,20 @@ mod tests {
             next.to_string(),
             "Plan trip due:2027-06-10 start:2026-06-01 rec:+1y"
         );
+    }
+
+    #[test]
+    fn describes_how_a_task_repeats() {
+        let strict = Recurrence::of(&Task::parse("Pay rent due:2026-11-30 rec:+1m")).unwrap();
+        assert_eq!(strict.interval(), "1m");
+        assert_eq!(strict.describe(), "every 1m, from the due date");
+        let loose = Recurrence::of(&Task::parse("Water plants rec:3d")).unwrap();
+        assert_eq!(loose.interval(), "3d");
+        assert_eq!(loose.describe(), "every 3d, from completion");
+        // A task without the tag, or with a value that is no interval, does
+        // not repeat.
+        assert_eq!(Recurrence::of(&Task::parse("Call Bob")), None);
+        assert_eq!(Recurrence::of(&Task::parse("Call Bob rec:often")), None);
     }
 
     #[test]

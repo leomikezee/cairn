@@ -4,11 +4,19 @@
 /** A child of an element. `null`, `undefined`, and `false` add nothing. */
 export type Child = Node | string | number | null | undefined | false;
 
-/** The attributes of an element. A key that starts with `on` adds a listener. */
-export type Attrs = Record<
-  string,
-  string | number | boolean | null | undefined | ((event: Event) => void)
->;
+/** A listener of each event of an element, by the name of the event after `on`, such as `onclick`. */
+type Listeners = {
+  [K in keyof HTMLElementEventMap as `on${K}`]?: ((event: HTMLElementEventMap[K]) => void) | null;
+};
+
+/**
+ * The attributes of an element. A key that starts with `on` adds a
+ * listener, which gets the event of that name, such as a `KeyboardEvent`
+ * for `onkeydown`.
+ */
+type Attrs = Listeners & {
+  [name: string]: string | number | boolean | null | undefined | ((event: never) => void);
+};
 
 /** Builds an element with attributes and children. */
 export function h<K extends keyof HTMLElementTagNameMap>(
@@ -22,7 +30,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
       continue;
     }
     if (typeof value === "function") {
-      element.addEventListener(name.slice(2).toLowerCase(), value);
+      element.addEventListener(name.slice(2), value as unknown as EventListener);
     } else if (value === true) {
       element.setAttribute(name, "");
     } else {
@@ -34,7 +42,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** Adds children to a node, in order. */
-export function append(parent: Node, children: (Child | Child[])[]): void {
+function append(parent: Node, children: (Child | Child[])[]): void {
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) {
       continue;
@@ -94,23 +102,38 @@ export type IconName = keyof typeof ICONS;
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/** Builds an element of a drawing with attributes and children. */
+export function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string | number>,
+  ...children: SVGElement[]
+): SVGElementTagNameMap[K] {
+  const element = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    element.setAttribute(name, String(value));
+  }
+  element.append(...children);
+  return element;
+}
+
 /** Builds a stroke icon. A screen reader skips it. */
 export function icon(name: IconName, size = 20): SVGSVGElement {
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.9");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "icon");
-  const path = document.createElementNS(SVG, "path");
-  path.setAttribute("d", ICONS[name]);
-  svg.appendChild(path);
-  return svg;
+  return svg(
+    "svg",
+    {
+      width: size,
+      height: size,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.9",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+      class: "icon",
+    },
+    svg("path", { d: ICONS[name] }),
+  );
 }
 
 /**
@@ -140,27 +163,80 @@ export async function busy(control: HTMLElement, work: () => Promise<unknown>): 
   }
 }
 
+/** What a button shows and does, besides its text. */
+export interface ButtonOptions {
+  /** The classes. Without them, the button is a plain `button`. */
+  class?: string;
+  icon?: IconName;
+  iconSize?: number;
+  /** The name of a button that shows only an icon, for its label and its tooltip. */
+  name?: string;
+  /** `submit` for the button that sends its form. */
+  type?: "button" | "submit";
+  /**
+   * Called on a press. If it returns a promise, the button is disabled and
+   * marked busy until the promise ends.
+   */
+  press?: (control: HTMLButtonElement) => unknown;
+}
+
+/** Builds a button with an optional icon before its text. */
+export function button(text: string | null, options: ButtonOptions = {}): HTMLButtonElement {
+  const control = h(
+    "button",
+    {
+      type: options.type ?? "button",
+      class: options.class ?? "button",
+      "aria-label": options.name,
+      title: options.name,
+    },
+    options.icon === undefined ? null : icon(options.icon, options.iconSize ?? 16),
+    text,
+  );
+  const press = options.press;
+  if (press !== undefined) {
+    control.addEventListener("click", () => {
+      const result = press(control);
+      if (result instanceof Promise) {
+        void busy(control, () => result);
+      }
+    });
+  }
+  return control;
+}
+
 /** A message in place of a list that has nothing to show, with an optional next step. */
 export function empty(text: string, action: Node | null = null): HTMLElement {
   return h("div", { class: "empty" }, h("p", {}, text), action);
 }
 
-/** Returns an error as one sentence for a message: the text of the server, with a capital letter. */
-export function errorText(error: unknown): string {
-  if (error instanceof TypeError) {
-    return "Can't reach cairn serve. Check the connection and try again.";
-  }
-  const text = error instanceof Error ? error.message : String(error);
+/** Returns a text with a capital first letter, such as `In 4 days`. */
+export function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** A message for an error of the API. */
+/**
+ * True for the error of a request that never reached the server, such as
+ * in an installed app without a connection.
+ */
+function unreachable(error: unknown): boolean {
+  return error instanceof TypeError;
+}
+
+const UNREACHABLE = "Can't reach cairn serve.";
+
+/** Returns an error as one sentence for a message: the text of the server, with a capital letter. */
+export function errorText(error: unknown): string {
+  if (unreachable(error)) {
+    return `${UNREACHABLE} Check the connection and try again.`;
+  }
+  return capitalized(error instanceof Error ? error.message : String(error));
+}
+
+/** A message for an error of the API, in place of a view. */
 export function failure(error: unknown): HTMLElement {
-  // A request that never reached the server fails with a TypeError, such as
-  // in an installed app without a connection.
-  const text =
-    error instanceof TypeError
-      ? "Can't reach cairn serve. This view loads again when the connection is back."
-      : errorText(error);
+  const text = unreachable(error)
+    ? `${UNREACHABLE} This view loads again when the connection is back.`
+    : errorText(error);
   return h("p", { class: "failure", role: "alert" }, text);
 }

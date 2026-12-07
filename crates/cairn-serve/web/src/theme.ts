@@ -79,7 +79,13 @@ function paintSystemBar(): void {
   if (meta === null) {
     return;
   }
-  const color = getComputedStyle(document.documentElement).getPropertyValue("--bg-rail").trim();
+  // The value of the variable names a light color and a dark color, so an
+  // element takes it as its color and the browser answers the one that shows.
+  const probe = document.createElement("span");
+  probe.style.color = "var(--bg-rail)";
+  document.documentElement.appendChild(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
   if (color !== "") {
     meta.content = color;
   }

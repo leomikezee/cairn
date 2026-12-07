@@ -2,26 +2,32 @@
 //! Notes tab of the full-screen interface. Cairn does not prescribe how a
 //! person files notes, so a note can be in any folder below `notes/` and
 //! `journal/`. This module builds the contents of one folder from the
-//! paths of the notes.
+//! paths of the notes and from the folders on disk.
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use crate::Result;
-use crate::note::{NOTE_DIRS, NOTES_DIR, Note, TEMPLATES_DIR};
-use crate::storage::{HIDDEN_PREFIX, SEPARATOR, Storage, VAULT_ROOT};
+use crate::note::{JOURNAL_DIR, NOTE_DIRS, NOTES_DIR, Note, TEMPLATES_DIR};
+use crate::storage::{HIDDEN_PREFIX, SEPARATOR, Storage, VAULT_ROOT, file_name, join, strip_dir};
+
+/// A folder in a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Folder {
+    /// The name of the folder, without the folders above it.
+    pub name: String,
+    /// The path of the folder from the vault folder.
+    pub path: String,
+    /// The number of notes in the folder and below it.
+    pub notes: usize,
+}
 
 /// One thing in a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
-    /// A folder that has notes in it or below it.
-    Folder {
-        /// The name of the folder, without the folders above it.
-        name: String,
-        /// The path of the folder from the vault folder.
-        path: String,
-        /// The number of notes in the folder and below it.
-        notes: usize,
-    },
+    /// A folder that has notes in it or below it, or that is on disk.
+    Folder(Folder),
     /// A note, by its position in the note index.
     Note(usize),
 }
@@ -29,26 +35,39 @@ pub enum Item {
 /// Returns the contents of a folder: the folders in the order of their
 /// names, and then the notes in the order of the note index. `folder` is a
 /// path from the vault folder, and [`VAULT_ROOT`] is the vault folder
-/// itself. A folder without notes below it does not appear, because the
-/// note index holds only notes.
-pub fn items(notes: &[Note], folder: &str) -> Vec<Item> {
-    let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
+/// itself.
+///
+/// `folders` holds the vault paths of folders on disk, from [`folders_in`]
+/// or [`note_folders`]. The ones directly in `folder` show too, with no
+/// notes, so that a folder that a person just made is there to open.
+/// Hidden folders and `notes/templates/` stay out, as they stay out of the
+/// note index. With no `folders`, only a folder with notes below it shows.
+pub fn items(notes: &[Note], folder: &str, folders: &[String]) -> Vec<Item> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut files = Vec::new();
     for (index, note) in notes.iter().enumerate() {
-        let Some(rest) = inside(&note.path, folder) else {
+        let Some(rest) = strip_dir(&note.path, folder) else {
             continue;
         };
         match rest.split_once(SEPARATOR) {
-            Some((name, _)) => *folders.entry(name).or_default() += 1,
+            Some((name, _)) => *counts.entry(name).or_default() += 1,
             None => files.push(Item::Note(index)),
         }
     }
-    let mut items: Vec<Item> = folders
+    for path in folders {
+        let name = strip_dir(path, folder).unwrap_or_default();
+        if !name.is_empty() && !name.contains(SEPARATOR) && holds_notes(name, path) {
+            counts.entry(name).or_default();
+        }
+    }
+    let mut items: Vec<Item> = counts
         .into_iter()
-        .map(|(name, notes)| Item::Folder {
-            name: name.to_string(),
-            path: join(folder, name),
-            notes,
+        .map(|(name, notes)| {
+            Item::Folder(Folder {
+                name: name.to_string(),
+                path: join(folder, name),
+                notes,
+            })
         })
         .collect();
     items.extend(files);
@@ -62,7 +81,7 @@ fn holds_notes(name: &str, path: &str) -> bool {
 }
 
 /// Returns the folders that are directly in a folder on disk, as vault
-/// paths, for [`items_with_folders`].
+/// paths, for [`items`].
 pub fn folders_in<S: Storage + ?Sized>(storage: &S, folder: &str) -> Result<Vec<String>> {
     Ok(storage
         .list(folder)?
@@ -73,8 +92,8 @@ pub fn folders_in<S: Storage + ?Sized>(storage: &S, folder: &str) -> Result<Vec<
 }
 
 /// Returns every folder of notes on disk, `notes/` and `journal/` with all
-/// the folders below them, as vault paths, for [`items_with_folders`]. A
-/// front end that keeps the note index in memory keeps this list beside it.
+/// the folders below them, as vault paths, for [`items`]. A front end that
+/// keeps the note index in memory keeps this list beside it.
 pub fn note_folders<S: Storage + ?Sized>(storage: &S) -> Result<Vec<String>> {
     let mut found = Vec::new();
     // Only the folders of notes that exist: a vault can lack `journal/`.
@@ -84,8 +103,7 @@ pub fn note_folders<S: Storage + ?Sized>(storage: &S) -> Result<Vec<String>> {
         .collect();
     while let Some(folder) = pending.pop() {
         for path in folders_in(storage, &folder)? {
-            let name = path.rsplit(SEPARATOR).next().unwrap_or_default();
-            if holds_notes(name, &path) {
+            if holds_notes(file_name(&path), &path) {
                 pending.push(path);
             }
         }
@@ -93,60 +111,6 @@ pub fn note_folders<S: Storage + ?Sized>(storage: &S) -> Result<Vec<String>> {
     }
     found.sort();
     Ok(found)
-}
-
-/// Returns the contents of a folder as [`items`] does, with the folders on
-/// disk that have no note yet, such as a folder that a person just made.
-/// `folders` holds vault paths of folders on disk, from [`folders_in`] or
-/// [`note_folders`]; the ones directly in `folder` count. Hidden folders and
-/// `notes/templates/` stay out, as they stay out of the note index.
-pub fn items_with_folders(notes: &[Note], folder: &str, folders: &[String]) -> Vec<Item> {
-    let mut found = items(notes, folder);
-    let split = found
-        .iter()
-        .position(|item| matches!(item, Item::Note(_)))
-        .unwrap_or(found.len());
-    let mut shown: Vec<Item> = found.drain(..split).collect();
-    for path in folders {
-        let Some(name) = inside(path, folder).filter(|rest| !rest.contains(SEPARATOR)) else {
-            continue;
-        };
-        let known = shown
-            .iter()
-            .any(|item| matches!(item, Item::Folder { path: other, .. } if other == path));
-        if !name.is_empty() && holds_notes(name, path) && !known {
-            shown.push(Item::Folder {
-                name: name.to_string(),
-                path: path.clone(),
-                notes: 0,
-            });
-        }
-    }
-    shown.sort_by(|a, b| folder_name(a).cmp(folder_name(b)));
-    shown.extend(found);
-    shown
-}
-
-/// Returns the contents of a folder with its empty folders, reading the
-/// folders from the storage. See [`items_with_folders`].
-pub fn items_with_empty_folders<S: Storage + ?Sized>(
-    storage: &S,
-    notes: &[Note],
-    folder: &str,
-) -> Result<Vec<Item>> {
-    Ok(items_with_folders(
-        notes,
-        folder,
-        &folders_in(storage, folder)?,
-    ))
-}
-
-/// Returns the name of a folder item, for the order of the folders.
-fn folder_name(item: &Item) -> &str {
-    match item {
-        Item::Folder { name, .. } => name,
-        Item::Note(_) => "",
-    }
 }
 
 /// The folder that the Notes tab opens in. It is the top of the folders of
@@ -158,23 +122,48 @@ pub const HOME: &str = NOTES_DIR;
 /// `journal`. The tab does not show the vault folder, because the vault
 /// folder has the todo files and no notes of its own.
 pub fn parent(folder: &str) -> Option<&str> {
-    folder.rsplit_once(SEPARATOR).map(|(above, _)| above)
+    crate::storage::parent(folder)
 }
 
-/// Returns the part of a path after a folder. Returns `None` if the path
-/// is not in the folder or below it.
-fn inside<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
-    if folder == VAULT_ROOT {
-        return Some(path);
+/// Returns the folder below `notes/` that a new note or a new folder gets
+/// when a front end shows `folder`, as [`crate::note::NewNote`] and
+/// [`crate::note::create_folder`] take it: an empty text for `notes`
+/// itself, and `projects/kitchen` for `notes/projects/kitchen`. Returns
+/// `None` for a folder that takes no new note, which is `journal/`, a
+/// folder below it, and `notes/templates/`.
+pub fn below_notes(folder: &str) -> Option<&str> {
+    if folder == NOTES_DIR {
+        return Some("");
     }
-    path.strip_prefix(folder)?.strip_prefix(SEPARATOR)
+    let templates = folder == TEMPLATES_DIR || strip_dir(folder, TEMPLATES_DIR).is_some();
+    strip_dir(folder, NOTES_DIR).filter(|_| !templates)
 }
 
-fn join(folder: &str, name: &str) -> String {
-    if folder == VAULT_ROOT {
-        name.to_string()
-    } else {
-        format!("{folder}{SEPARATOR}{name}")
+/// Returns true for `journal` and the folders below it. A front end names
+/// the notes of these folders journal notes.
+pub fn in_journal(folder: &str) -> bool {
+    folder == JOURNAL_DIR || strip_dir(folder, JOURNAL_DIR).is_some()
+}
+
+/// Returns `folder` if it is on disk or has notes below it. Otherwise
+/// returns the nearest folder above it that is, or [`HOME`]. A reload of
+/// the vault can remove the folder that a front end shows, and the front
+/// end then shows this folder. `folders` holds the folders on disk, from
+/// [`note_folders`].
+pub fn nearest_existing<'a>(notes: &[Note], folders: &[String], folder: &'a str) -> &'a str {
+    let mut current = folder;
+    loop {
+        let exists = folders.iter().any(|known| known == current)
+            || notes
+                .iter()
+                .any(|note| strip_dir(&note.path, current).is_some());
+        if exists {
+            return current;
+        }
+        match parent(current) {
+            Some(above) => current = above,
+            None => return HOME,
+        }
     }
 }
 
@@ -198,18 +187,35 @@ mod tests {
     }
 
     fn folder(name: &str, path: &str, notes: usize) -> Item {
-        Item::Folder {
+        Item::Folder(Folder {
             name: name.to_string(),
             path: path.to_string(),
             notes,
+        })
+    }
+
+    #[test]
+    fn a_new_note_goes_below_notes_and_the_journal_has_its_own_notes() {
+        assert_eq!(below_notes("notes"), Some(""));
+        assert_eq!(
+            below_notes("notes/projects/kitchen"),
+            Some("projects/kitchen")
+        );
+        // The journal, the templates, and another folder take no new note.
+        for folder in ["journal", "journal/old", "notes/templates", "notes-old"] {
+            assert_eq!(below_notes(folder), None, "{folder}");
         }
+        assert!(in_journal("journal"));
+        assert!(in_journal("journal/old"));
+        assert!(!in_journal("notes"));
+        assert!(!in_journal("journal-old"));
     }
 
     #[test]
     fn a_folder_has_its_folders_and_then_its_notes() {
         let notes = notes();
         assert_eq!(
-            items(&notes, VAULT_ROOT),
+            items(&notes, VAULT_ROOT, &[]),
             vec![
                 folder("journal", "journal", 1),
                 folder("notes", "notes", 5),
@@ -219,7 +225,7 @@ mod tests {
         // A folder with a name that starts with the name of another folder
         // is another folder.
         assert_eq!(
-            items(&notes, "notes"),
+            items(&notes, "notes", &[]),
             vec![
                 folder("projects", "notes/projects", 2),
                 folder("reading", "notes/reading", 1),
@@ -228,14 +234,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            items(&notes, "notes/projects"),
+            items(&notes, "notes/projects", &[]),
             vec![
                 folder("kitchen", "notes/projects/kitchen", 1),
                 Item::Note(3),
             ]
         );
-        assert_eq!(items(&notes, "journal"), vec![Item::Note(0)]);
-        assert!(items(&notes, "no-such-folder").is_empty());
+        assert_eq!(items(&notes, "journal", &[]), vec![Item::Note(0)]);
+        assert!(items(&notes, "no-such-folder", &[]).is_empty());
     }
 
     #[test]
@@ -249,8 +255,19 @@ mod tests {
         ]);
         storage.create_dir("notes/ideas").unwrap();
         storage.create_dir("notes/zz").unwrap();
+        let on_disk = folders_in(&storage, "notes").unwrap();
         assert_eq!(
-            items_with_empty_folders(&storage, &notes, "notes").unwrap(),
+            on_disk,
+            [
+                "notes/.obsidian",
+                "notes/ideas",
+                "notes/projects",
+                "notes/templates",
+                "notes/zz",
+            ]
+        );
+        assert_eq!(
+            items(&notes, "notes", &on_disk),
             vec![
                 folder("ideas", "notes/ideas", 0),
                 folder("projects", "notes/projects", 2),
@@ -261,11 +278,8 @@ mod tests {
             ]
         );
         // A folder that does not exist has nothing in it.
-        assert!(
-            items_with_empty_folders(&storage, &notes, "no-such-folder")
-                .unwrap()
-                .is_empty()
-        );
+        let missing = folders_in(&storage, "no-such-folder").unwrap();
+        assert!(items(&notes, "no-such-folder", &missing).is_empty());
     }
 
     #[test]
@@ -296,7 +310,7 @@ mod tests {
         // directly in it.
         let notes = vec![Note::parse("notes/a.md", "text\n")];
         assert_eq!(
-            items_with_folders(&notes, "notes", &folders),
+            items(&notes, "notes", &folders),
             vec![
                 folder("ideas", "notes/ideas", 0),
                 folder("projects", "notes/projects", 0),
@@ -313,5 +327,21 @@ mod tests {
         assert_eq!(parent("notes"), None);
         assert_eq!(parent("journal"), None);
         assert_eq!(parent(VAULT_ROOT), None);
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_gives_the_nearest_folder_that_is_there() {
+        let notes = vec![Note::parse("notes/projects/plan.md", "text\n")];
+        let folders = vec!["notes".to_string(), "notes/ideas".to_string()];
+        let nearest = |folder| nearest_existing(&notes, &folders, folder);
+        // A folder with notes and an empty folder on disk stay.
+        assert_eq!(nearest("notes/projects"), "notes/projects");
+        assert_eq!(nearest("notes/ideas"), "notes/ideas");
+        // A folder that is gone gives the nearest folder above it.
+        assert_eq!(nearest("notes/projects/kitchen/old"), "notes/projects");
+        assert_eq!(nearest("notes/gone"), "notes");
+        // A folder outside the notes gives the home folder.
+        assert_eq!(nearest("journal"), HOME);
+        assert_eq!(nearest("journal/2025"), HOME);
     }
 }

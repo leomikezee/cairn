@@ -12,12 +12,13 @@ self:
 let
   cfg = config.programs.cairn;
   serve = cfg.serve;
+  common = import ./common.nix self { inherit lib pkgs; };
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   toml = pkgs.formats.toml { };
   # Cairn reads `cairn/config.toml` in the config directory of the
   # platform: `~/.config` on Linux, and `~/Library/Application Support` on
   # macOS.
-  configFile = "cairn/config.toml";
+  configDir = if isDarwin then "Library/Application Support" else config.xdg.configHome;
   file = toml.generate "cairn-config.toml" cfg.settings;
 
   # The arguments of `cairn serve`. Without them, the vault and the address
@@ -33,27 +34,17 @@ let
       serve.listen
     ];
 
-  # Starts `cairn serve`. The token goes from its file to the environment
-  # variable CAIRN_TOKEN when the service starts, so it is never in the Nix
-  # store and never on a command line.
-  serveScript = pkgs.writeShellScript "cairn-serve" ''
-    ${lib.optionalString (serve.tokenFile != null) ''
-      CAIRN_TOKEN="$(< ${lib.escapeShellArg serve.tokenFile})"
-      export CAIRN_TOKEN
-    ''}
-    exec ${lib.getExe cfg.package} ${lib.escapeShellArgs serveArgs}
-  '';
+  serveScript = common.serveScript {
+    inherit (cfg) package;
+    args = serveArgs;
+    tokenFile = lib.mapNullable lib.escapeShellArg serve.tokenFile;
+  };
 in
 {
   options.programs.cairn = {
     enable = lib.mkEnableOption "Cairn, a plain-text tool for GTD, a Zettelkasten, and the pomodoro technique";
 
-    package = lib.mkOption {
-      type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "cairn.packages.\${pkgs.stdenv.hostPlatform.system}.default";
-      description = "The package that provides the `cairn` command.";
-    };
+    package = common.packageOption;
 
     settings = lib.mkOption {
       inherit (toml) type;
@@ -124,11 +115,8 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       { home.packages = [ cfg.package ]; }
-      (lib.mkIf (cfg.settings != { } && !isDarwin) {
-        xdg.configFile.${configFile}.source = file;
-      })
-      (lib.mkIf (cfg.settings != { } && isDarwin) {
-        home.file."Library/Application Support/${configFile}".source = file;
+      (lib.mkIf (cfg.settings != { }) {
+        home.file."${configDir}/cairn/config.toml".source = file;
       })
       (lib.mkIf (serve.enable && !isDarwin) {
         systemd.user.services.cairn-serve = {

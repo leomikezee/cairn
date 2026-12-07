@@ -17,16 +17,15 @@ use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cairn_core::note::{
-    NOTE_EXTENSION, NewNote, TEMPLATES_DIR, create_folder, create_template, list_templates,
-    read_template, remove_template,
+    NewNote, Template, TemplateFile, create_folder, create_template, list_templates, read_template,
+    remove_note, remove_template, save_note, save_template, template_files,
 };
-use cairn_core::storage::SEPARATOR;
-use cairn_core::vault::{DONE_NAME, INBOX_NAME, TODO_NAME};
-use cairn_core::{CheckedRef, Entry, Error, ListKind, Note, Position, Storage, TaskRef, Vault};
+use cairn_core::vault::{archived_message, removed_message};
+use cairn_core::{CheckedRef, Error, ListKind, Position, TaskRef};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-use crate::api::{ApiError, Loaded, answer, change, parse_date};
+use crate::api::{ApiError, DateQuery, Loaded, answer, change, date_or};
 use crate::model::{NoteSummary, TaskView};
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -41,13 +40,14 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/tasks/reorder", post(reorder))
         .route("/api/notes/new", post(new_note))
         .route("/api/notes/folders/new", post(new_folder))
-        .route("/api/notes/save", post(save_note))
+        .route("/api/notes/save", post(save_note_text))
         .route("/api/notes/delete", post(delete_note))
         .route("/api/notes/journal", post(journal))
         .route("/api/templates", get(templates))
+        .route("/api/templates/files", get(template_list))
         .route("/api/templates/template", get(template))
         .route("/api/templates/new", post(new_template))
-        .route("/api/templates/save", post(save_template))
+        .route("/api/templates/save", post(save_template_text))
         .route("/api/templates/delete", post(delete_template))
 }
 
@@ -60,6 +60,22 @@ pub struct Changed {
     pub task: Option<TaskView>,
     /// The next task of a repeating task that was completed.
     pub next: Option<TaskView>,
+}
+
+impl Changed {
+    /// The answer of a change that leaves no task to show.
+    fn message(message: String) -> Changed {
+        Changed::task(message, None)
+    }
+
+    /// The answer of a change with the task after it.
+    fn task(message: String, task: Option<TaskView>) -> Changed {
+        Changed {
+            message,
+            task,
+            next: None,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,43 +166,15 @@ struct NewNoteBody {
     tags: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct JournalBody {
-    /// The day. The default is today.
-    date: Option<String>,
-}
-
-fn parse_list(name: &str) -> Result<ListKind, ApiError> {
-    name.parse()
-        .map_err(|error: Error| ApiError::BadRequest(error.to_string()))
-}
-
 /// Reads a reference and checks that its line has not changed.
-fn checked(vault: &Vault, text: &str) -> Result<TaskRef, ApiError> {
-    let reference: CheckedRef = text
-        .parse()
-        .map_err(|error: Error| ApiError::BadRequest(error.to_string()))?;
-    Ok(vault.check(&reference)?)
-}
-
-fn position(top: bool) -> Position {
-    if top { Position::Top } else { Position::Bottom }
+fn checked(loaded: &Loaded, text: &str) -> Result<TaskRef, ApiError> {
+    Ok(loaded.vault.check(&text.parse::<CheckedRef>()?)?)
 }
 
 /// Returns the task on a line of a list, as the API shows it.
-fn view_at(vault: &Vault, list: ListKind, index: usize) -> Option<TaskView> {
-    vault
-        .list(list)
-        .file()
-        .get(index)
-        .filter(|task| !task.is_blank())
-        .map(|task| TaskView::of(&Entry { list, index, task }))
-}
-
-/// Writes the lists that changed.
-fn save(loaded: &mut Loaded) -> Result<(), ApiError> {
-    loaded.vault.save(&mut loaded.storage)?;
-    Ok(())
+fn view_at(loaded: &Loaded, list: ListKind, index: usize) -> Option<TaskView> {
+    let entry = loaded.vault.entry(TaskRef::new(list, index))?;
+    Some(TaskView::of(&entry, loaded.today))
 }
 
 /// Adds a task, with today as its creation date if the text has none.
@@ -194,25 +182,29 @@ async fn add(
     State(state): State<Arc<AppState>>,
     Json(body): Json<AddBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
+    change(state, move |loaded| {
         let list = match body.list.as_deref() {
-            Some(name) => parse_list(name)?,
+            Some(name) => name.parse::<ListKind>()?,
             None => ListKind::Inbox,
         };
-        if list == ListKind::Done {
-            return Err(ApiError::BadRequest(format!(
-                "a new task goes to {INBOX_NAME} or {TODO_NAME}, not to {DONE_NAME}. Mark a task done instead."
-            )));
-        }
+        let position = Position::at_top(body.top);
         let index = loaded
             .vault
-            .add(list, &body.text, Some(loaded.today), position(body.top))?;
-        save(loaded)?;
-        Ok(Changed {
-            message: format!("added to {}", list.name()),
-            task: view_at(&loaded.vault, list, index),
-            next: None,
-        })
+            .add(list, &body.text, Some(loaded.today), position)
+            .map_err(|error| match error {
+                // `cairn-core` refuses the archive. The web app has a
+                // button that completes a task, so the hint names it.
+                Error::NewTaskInArchive => ApiError::BadRequest(format!(
+                    "{} Mark a task done instead.",
+                    Error::NewTaskInArchive
+                )),
+                other => other.into(),
+            })?;
+        loaded.vault.save(&mut loaded.storage)?;
+        Ok(Changed::task(
+            format!("added to {}", list.name()),
+            view_at(loaded, list, index),
+        ))
     })
     .await
 }
@@ -223,16 +215,14 @@ async fn done(
     State(state): State<Arc<AppState>>,
     Json(body): Json<RefBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        let task = checked(&loaded.vault, &body.reference)?;
-        let moved = loaded.vault.complete(task.list, task.index, loaded.today)?;
-        save(loaded)?;
+    change(state, move |loaded| {
+        let task = checked(loaded, &body.reference)?;
+        let moved = loaded.vault.complete(task, loaded.today)?;
+        loaded.vault.save(&mut loaded.storage)?;
         Ok(Changed {
             message: "done".to_string(),
-            task: view_at(&loaded.vault, ListKind::Done, moved.index),
-            next: moved
-                .next
-                .and_then(|next| view_at(&loaded.vault, task.list, next)),
+            task: view_at(loaded, ListKind::Done, moved.index),
+            next: moved.next.and_then(|next| view_at(loaded, task.list, next)),
         })
     })
     .await
@@ -243,15 +233,14 @@ async fn reopen(
     State(state): State<Arc<AppState>>,
     Json(body): Json<RefBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        let task = checked(&loaded.vault, &body.reference)?;
-        let now = loaded.vault.uncomplete(task.list, task.index)?;
-        save(loaded)?;
-        Ok(Changed {
-            message: format!("reopened in {}", now.list.name()),
-            task: view_at(&loaded.vault, now.list, now.index),
-            next: None,
-        })
+    change(state, move |loaded| {
+        let task = checked(loaded, &body.reference)?;
+        let now = loaded.vault.uncomplete(task)?;
+        loaded.vault.save(&mut loaded.storage)?;
+        Ok(Changed::task(
+            format!("reopened in {}", now.list.name()),
+            view_at(loaded, now.list, now.index),
+        ))
     })
     .await
 }
@@ -261,15 +250,14 @@ async fn edit(
     State(state): State<Arc<AppState>>,
     Json(body): Json<EditBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        let task = checked(&loaded.vault, &body.reference)?;
-        loaded.vault.replace(task.list, task.index, &body.text)?;
-        save(loaded)?;
-        Ok(Changed {
-            message: "saved".to_string(),
-            task: view_at(&loaded.vault, task.list, task.index),
-            next: None,
-        })
+    change(state, move |loaded| {
+        let task = checked(loaded, &body.reference)?;
+        loaded.vault.replace(task, &body.text)?;
+        loaded.vault.save(&mut loaded.storage)?;
+        Ok(Changed::task(
+            "saved".to_string(),
+            view_at(loaded, task.list, task.index),
+        ))
     })
     .await
 }
@@ -280,20 +268,16 @@ async fn move_task(
     State(state): State<Arc<AppState>>,
     Json(body): Json<MoveBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        let task = checked(&loaded.vault, &body.reference)?;
-        let to = parse_list(&body.list)?;
-        let moved =
-            loaded
-                .vault
-                .move_to(task.list, task.index, to, position(body.top), loaded.today)?;
-        save(loaded)?;
+    change(state, move |loaded| {
+        let task = checked(loaded, &body.reference)?;
+        let to: ListKind = body.list.parse()?;
+        let position = Position::at_top(body.top);
+        let moved = loaded.vault.move_to(task, to, position, loaded.today)?;
+        loaded.vault.save(&mut loaded.storage)?;
         Ok(Changed {
             message: format!("moved to {}", to.name()),
-            task: view_at(&loaded.vault, to, moved.index),
-            next: moved
-                .next
-                .and_then(|next| view_at(&loaded.vault, task.list, next)),
+            task: view_at(loaded, to, moved.index),
+            next: moved.next.and_then(|next| view_at(loaded, task.list, next)),
         })
     })
     .await
@@ -304,15 +288,11 @@ async fn delete(
     State(state): State<Arc<AppState>>,
     Json(body): Json<RefBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        let task = checked(&loaded.vault, &body.reference)?;
-        let removed = loaded.vault.remove(task.list, task.index)?;
-        save(loaded)?;
-        Ok(Changed {
-            message: format!("removed  {removed}"),
-            task: None,
-            next: None,
-        })
+    change(state, move |loaded| {
+        let task = checked(loaded, &body.reference)?;
+        let removed = loaded.vault.remove(task)?;
+        loaded.vault.save(&mut loaded.storage)?;
+        Ok(Changed::message(removed_message(removed)))
     })
     .await
 }
@@ -320,14 +300,10 @@ async fn delete(
 /// Moves every completed task of the inbox and the todo list to the end of
 /// the archive.
 async fn archive(State(state): State<Arc<AppState>>) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
+    change(state, move |loaded| {
         let count = loaded.vault.archive();
-        save(loaded)?;
-        Ok(Changed {
-            message: format!("archived {count} completed tasks"),
-            task: None,
-            next: None,
-        })
+        loaded.vault.save(&mut loaded.storage)?;
+        Ok(Changed::message(archived_message(count)))
     })
     .await
 }
@@ -338,22 +314,21 @@ async fn reorder(
     State(state): State<Arc<AppState>>,
     Json(body): Json<ReorderBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        let task = checked(&loaded.vault, &body.reference)?;
-        let target = checked(&loaded.vault, &body.to)?;
+    change(state, move |loaded| {
+        let task = checked(loaded, &body.reference)?;
+        let target = checked(loaded, &body.to)?;
         if task.list != target.list {
             return Err(ApiError::BadRequest(format!(
                 "{task} and {target} are in different lists. Move the task to {} first.",
                 target.list.name()
             )));
         }
-        loaded.vault.reorder(task.list, task.index, target.index)?;
-        save(loaded)?;
-        Ok(Changed {
-            message: format!("moved to line {}", target.index + 1),
-            task: view_at(&loaded.vault, task.list, target.index),
-            next: None,
-        })
+        loaded.vault.reorder(task, target.index)?;
+        loaded.vault.save(&mut loaded.storage)?;
+        Ok(Changed::task(
+            format!("moved to line {}", target.index + 1),
+            view_at(loaded, task.list, target.index),
+        ))
     })
     .await
 }
@@ -363,40 +338,23 @@ async fn new_folder(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NewFolderBody>,
 ) -> Result<Json<FolderCreated>, ApiError> {
-    change(state, move |loaded, _| {
+    change(state, move |loaded| {
         let path = create_folder(&mut loaded.storage, &body.folder)?;
         Ok(FolderCreated { path })
     })
     .await
 }
 
-/// Checks that the path is a note of the vault and that the file still has
-/// the text that the browser read.
-fn check_note(loaded: &Loaded, path: &str, base: &str) -> Result<(), ApiError> {
-    let index = loaded.notes()?;
-    if !index.notes().iter().any(|note| note.path == path) {
-        return Err(ApiError::NotFound(format!("no note at {path}")));
-    }
-    let text = loaded
-        .storage
-        .read(path)?
-        .ok_or_else(|| ApiError::NotFound(format!("no note at {path}")))?;
-    if text != base {
-        return Err(Error::Changed(path.to_string()).into());
-    }
-    Ok(())
-}
-
 /// Replaces the whole text of a note. A note that another program changed
-/// after the browser read it is not saved.
-async fn save_note(
+/// after the browser read it is not saved: `cairn-core` checks the path
+/// and the text that the browser read.
+async fn save_note_text(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SaveNoteBody>,
 ) -> Result<Json<NoteSummary>, ApiError> {
-    change(state, move |loaded, _| {
-        check_note(loaded, &body.path, &body.base)?;
-        loaded.storage.write(&body.path, &body.text)?;
-        Ok(NoteSummary::of(&Note::parse(&body.path, &body.text)))
+    change(state, move |loaded| {
+        let note = save_note(&mut loaded.storage, &body.path, &body.base, &body.text)?;
+        Ok(NoteSummary::of(&note))
     })
     .await
 }
@@ -407,14 +365,9 @@ async fn delete_note(
     State(state): State<Arc<AppState>>,
     Json(body): Json<DeleteNoteBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        check_note(loaded, &body.path, &body.base)?;
-        loaded.storage.remove(&body.path)?;
-        Ok(Changed {
-            message: format!("removed  {}", body.path),
-            task: None,
-            next: None,
-        })
+    change(state, move |loaded| {
+        remove_note(&mut loaded.storage, &body.path, &body.base)?;
+        Ok(Changed::message(removed_message(&body.path)))
     })
     .await
 }
@@ -424,9 +377,8 @@ async fn new_note(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NewNoteBody>,
 ) -> Result<Json<NoteSummary>, ApiError> {
-    change(state, move |loaded, now| {
+    change(state, move |loaded| {
         let mut index = loaded.notes()?;
-        let id = index.free_id(now)?;
         let tags: Vec<&str> = body.tags.iter().map(String::as_str).collect();
         let new = NewNote {
             title: body.title.trim(),
@@ -434,25 +386,22 @@ async fn new_note(
             tags: &tags,
             folder: body.folder.trim(),
         };
-        let note = match body.template.as_deref().filter(|name| !name.is_empty()) {
-            Some(name) => index.create_from_template(&mut loaded.storage, &id, &new, name, now)?,
-            None => index.create(&mut loaded.storage, &id, &new)?,
-        };
+        // A form sends an empty text for no template.
+        let template = body.template.as_deref().filter(|name| !name.is_empty());
+        let note = index.add(&mut loaded.storage, &new, template, loaded.clock.local)?;
         Ok(NoteSummary::of(&note))
     })
     .await
 }
 
 /// Returns the journal note of a day, and creates it if the day has none.
+/// The body is `{"date": ...}`, and the day is today by default.
 async fn journal(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<JournalBody>,
+    Json(body): Json<DateQuery>,
 ) -> Result<Json<NoteSummary>, ApiError> {
-    change(state, move |loaded, _| {
-        let day = match body.date.as_deref() {
-            Some(text) => parse_date(text)?,
-            None => loaded.today,
-        };
+    change(state, move |loaded| {
+        let day = date_or(body.date.as_deref(), loaded.today)?;
         let mut index = loaded.notes()?;
         let note = index.journal(&mut loaded.storage, day)?;
         Ok(NoteSummary::of(&note))
@@ -465,14 +414,18 @@ async fn templates(State(state): State<Arc<AppState>>) -> Result<Json<Vec<String
     answer(state, |loaded| Ok(list_templates(&loaded.storage)?)).await
 }
 
-#[derive(Debug, Deserialize)]
-struct TemplateQuery {
-    /// The name of the template, such as `meeting` or `work/standup`.
-    name: String,
+/// The templates in `notes/templates/`, each with its name and its vault
+/// path, so that the browser builds no path from a name.
+async fn template_list(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<TemplateFile>>, ApiError> {
+    answer(state, |loaded| Ok(template_files(&loaded.storage)?)).await
 }
 
+/// The name of a template, such as `meeting` or `work/standup`, as a
+/// parameter or in a JSON body.
 #[derive(Debug, Deserialize)]
-struct TemplateBody {
+struct TemplateName {
     name: String,
 }
 
@@ -493,49 +446,14 @@ struct DeleteTemplateBody {
     base: String,
 }
 
-/// A template with its text, as the web app edits it.
-#[derive(Debug, Serialize)]
-struct TemplateView {
-    name: String,
-    /// The vault path, such as `notes/templates/meeting.md`.
-    path: String,
-    text: String,
-}
-
-impl TemplateView {
-    /// The template at a vault path, with its name from the path: the part
-    /// below `notes/templates/` without `.md`.
-    fn of(path: String, text: String) -> TemplateView {
-        let below = path
-            .strip_prefix(TEMPLATES_DIR)
-            .and_then(|rest| rest.strip_prefix(SEPARATOR))
-            .unwrap_or(&path);
-        let name = below
-            .strip_suffix(NOTE_EXTENSION)
-            .unwrap_or(below)
-            .to_string();
-        TemplateView { name, path, text }
-    }
-}
-
-/// Reads a template and checks that it still has the text that the
-/// browser read. Returns its vault path.
-fn check_template(loaded: &Loaded, name: &str, base: &str) -> Result<String, ApiError> {
-    let (path, text) = read_template(&loaded.storage, name)?;
-    if text != base {
-        return Err(Error::Changed(path).into());
-    }
-    Ok(path)
-}
-
-/// One template with its text.
+/// One template with its text. The answer is the template of `cairn-core`:
+/// its name, its vault path, and its text.
 async fn template(
     State(state): State<Arc<AppState>>,
-    Query(query): Query<TemplateQuery>,
-) -> Result<Json<TemplateView>, ApiError> {
+    Query(query): Query<TemplateName>,
+) -> Result<Json<Template>, ApiError> {
     answer(state, move |loaded| {
-        let (path, text) = read_template(&loaded.storage, &query.name)?;
-        Ok(TemplateView::of(path, text))
+        Ok(read_template(&loaded.storage, &query.name)?)
     })
     .await
 }
@@ -544,26 +462,27 @@ async fn template(
 /// does for a missing template. A template that exists is an error.
 async fn new_template(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<TemplateBody>,
-) -> Result<Json<TemplateView>, ApiError> {
-    change(state, move |loaded, _| {
-        create_template(&mut loaded.storage, &body.name)?;
-        let (path, text) = read_template(&loaded.storage, &body.name)?;
-        Ok(TemplateView::of(path, text))
+    Json(body): Json<TemplateName>,
+) -> Result<Json<Template>, ApiError> {
+    change(state, move |loaded| {
+        Ok(create_template(&mut loaded.storage, &body.name)?)
     })
     .await
 }
 
 /// Replaces the whole text of a template that did not change since the
 /// browser read it.
-async fn save_template(
+async fn save_template_text(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SaveTemplateBody>,
-) -> Result<Json<TemplateView>, ApiError> {
-    change(state, move |loaded, _| {
-        let path = check_template(loaded, &body.name, &body.base)?;
-        loaded.storage.write(&path, &body.text)?;
-        Ok(TemplateView::of(path, body.text))
+) -> Result<Json<Template>, ApiError> {
+    change(state, move |loaded| {
+        Ok(save_template(
+            &mut loaded.storage,
+            &body.name,
+            &body.base,
+            &body.text,
+        )?)
     })
     .await
 }
@@ -573,14 +492,9 @@ async fn delete_template(
     State(state): State<Arc<AppState>>,
     Json(body): Json<DeleteTemplateBody>,
 ) -> Result<Json<Changed>, ApiError> {
-    change(state, move |loaded, _| {
-        check_template(loaded, &body.name, &body.base)?;
-        let path = remove_template(&mut loaded.storage, &body.name)?;
-        Ok(Changed {
-            message: format!("removed  {path}"),
-            task: None,
-            next: None,
-        })
+    change(state, move |loaded| {
+        let path = remove_template(&mut loaded.storage, &body.name, &body.base)?;
+        Ok(Changed::message(removed_message(path)))
     })
     .await
 }

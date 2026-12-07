@@ -6,6 +6,8 @@
 //! a key press, for the bottom rows, and for a click on the bottom rows.
 //! A key therefore cannot act in one way and show in another.
 
+use std::sync::LazyLock;
+
 // `j` and `k` move the selected day in a grid of days by one week.
 use cairn_core::ListKind;
 use cairn_core::agenda::DAYS_IN_WEEK;
@@ -279,6 +281,9 @@ struct Situation {
     /// The list of the selected task. `None` if the selected row is not a
     /// task.
     task: Option<ListKind>,
+    /// The list has the focus, and its tasks are in the order of their
+    /// file.
+    file_order: bool,
     more_panes: bool,
     /// A pane that can have the focus is at the left of the pane that has
     /// it.
@@ -301,9 +306,6 @@ impl Situation {
         let focus = app.focus();
         let in_list = focus == Focus::List;
         let selected = app.current().map(|row| row.kind);
-        // Each build of the panes builds the rows of the details, so build
-        // them once for the three fields that need them.
-        let panes = app.panes();
         Situation {
             input: matches!(app.mode(), Mode::Input { .. }),
             confirm: matches!(app.mode(), Mode::ConfirmDelete(..)),
@@ -329,9 +331,10 @@ impl Situation {
                 Some(RowKind::Task(kind, _)) => Some(kind),
                 _ => None,
             },
-            more_panes: panes.len() > 1,
-            pane_left: app.side_pane_in(&panes, -1).is_some(),
-            pane_right: app.side_pane_in(&panes, 1).is_some(),
+            file_order: app.in_file_order(),
+            more_panes: app.panes().len() > 1,
+            pane_left: app.side_pane(-1).is_some(),
+            pane_right: app.side_pane(1).is_some(),
             archivable: app.unarchived() > 0,
             many_rows: app.rows().len() > 1,
             filtered: !app.filter().is_empty(),
@@ -389,6 +392,10 @@ fn period_word(period: Period) -> &'static str {
         Period::Year => "year",
     }
 }
+
+/// The table of the keys. It never changes, so the interface builds it one
+/// time, at the first key or the first drawing.
+static TABLE: LazyLock<Vec<Binding>> = LazyLock::new(table);
 
 /// Returns the table of the keys. The order of the rows is the order of the
 /// bottom rows.
@@ -662,10 +669,9 @@ fn table() -> Vec<Binding> {
         bind(
             vec![letter('J', MoveTask(1)), letter('K', MoveTask(-1))],
             |s| {
-                // Only the Inbox tab and the Next tab are in the order of
-                // the file.
-                let in_file_order = matches!(s.tab, Tab::Inbox | Tab::Next);
-                let useful = s.task.is_some() && s.in_list && in_file_order && s.many_rows;
+                // A task moves only where the list is in the order of the
+                // file.
+                let useful = s.task.is_some() && s.file_order && s.many_rows;
                 When::shown_if(useful, "move task").when(s.normal())
             },
         ),
@@ -758,10 +764,10 @@ pub fn action_for_event(app: &App, key: KeyEvent) -> Option<Action> {
         return None;
     };
     let situation = Situation::of(app);
-    table()
-        .into_iter()
+    TABLE
+        .iter()
         .filter(|binding| (binding.when)(&situation) != When::Off)
-        .flat_map(|binding| binding.keys)
+        .flat_map(|binding| &binding.keys)
         .find(|entry| entry.control == want_control && entry.code == key.code)
         .map(|entry| entry.action)
 }
@@ -902,15 +908,15 @@ impl Hint {
 /// and the same place in every pane where it does the same thing.
 pub fn hints(app: &App) -> Vec<Hint> {
     let situation = Situation::of(app);
-    table()
-        .into_iter()
+    TABLE
+        .iter()
         .filter_map(|binding| {
             let When::Shown(action) = (binding.when)(&situation) else {
                 return None;
             };
             let shown = binding.keys.iter().filter(|key| key.shown);
             let mut keys: Vec<HintKey> = shown.map(|key| HintKey::of(*key)).collect();
-            keys.extend(binding.extra);
+            keys.extend(binding.extra.clone());
             Some(Hint { keys, action })
         })
         .collect()
@@ -939,14 +945,14 @@ pub fn help(app: &App) -> Vec<HelpEntry> {
     let situation = Situation::of(app);
     let mut entries: Vec<(Vec<Action>, Vec<String>, &'static str)> = Vec::new();
     let mut unnamed: Vec<Key> = Vec::new();
-    for binding in table() {
+    for binding in TABLE.iter() {
         match (binding.when)(&situation) {
             When::Off => {}
-            When::Hidden => unnamed.extend(binding.keys),
+            When::Hidden => unnamed.extend(binding.keys.iter().copied()),
             When::Shown(action) | When::Help(action) => {
                 let shown = binding.keys.iter().filter(|key| key.shown);
                 let mut labels: Vec<String> = shown.map(|key| key.label()).collect();
-                labels.extend(binding.extra.map(|extra| extra.label));
+                labels.extend(binding.extra.iter().map(|extra| extra.label.clone()));
                 let left_out = binding
                     .keys
                     .iter()

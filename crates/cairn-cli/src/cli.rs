@@ -37,6 +37,14 @@ pub enum Command {
     },
     /// Print the skill that teaches an LLM the vault format and the commands
     Skill,
+    #[command(flatten)]
+    Vault(VaultCommand),
+}
+
+// The commands that work on a vault. `main.rs` finds the vault folder and
+// reads the config file only for these commands.
+#[derive(Debug, Subcommand)]
+pub enum VaultCommand {
     /// Work with tasks
     #[command(subcommand)]
     Task(TaskCommand),

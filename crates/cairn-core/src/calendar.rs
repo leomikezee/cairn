@@ -1,6 +1,6 @@
 //! The months and the years that a calendar shows, and the steps between
 //! them. Every front end draws its calendar from these values, so the
-//! terminal, the web app, and the phone apps show the same days.
+//! terminal and the web app show the same days.
 //!
 //! A month and a year are either Gregorian or 干支. A 干支 month runs from
 //! a 节 to the day before the next 节, and a 干支 year runs from 立春 to
@@ -32,20 +32,17 @@ pub type Week = [Option<Date>; WEEK];
 /// from one 节 to the day before the next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Month {
-    /// The first day of the month.
-    first: Date,
-    /// The last day of the month.
-    last: Date,
-    /// Every day of the month, from the first day.
+    /// Every day of the month, from the first day. A month always has a
+    /// day, because no function of this module makes a month without one.
     days: Vec<Date>,
     /// The title of the month, such as `November 2026` or
     /// `丙午年 己亥月 · 2026-11-07 – 2026-12-06`.
-    title: String,
+    pub title: String,
     /// The short title of the month, for a month of a year: `November
     /// 2026`, or `己亥月`.
-    short_title: String,
+    pub short_title: String,
     /// True for a 干支 month.
-    ganzhi: bool,
+    pub ganzhi: bool,
 }
 
 impl Month {
@@ -53,11 +50,11 @@ impl Month {
     pub fn gregorian(date: Date) -> Option<Month> {
         let first = date.month_start();
         let days = first.month_days();
-        let last = *days.last()?;
+        if days.is_empty() {
+            return None;
+        }
         let title = first.format(MONTH_TITLE_PATTERN);
         Some(Month {
-            first,
-            last,
             days,
             short_title: title.clone(),
             title,
@@ -68,47 +65,32 @@ impl Month {
     /// Returns the 干支 month of a date. Returns `None` outside the years
     /// of the 干支 calendar.
     pub fn ganzhi(date: Date) -> Option<Month> {
-        GanZhiMonth::of(date).map(|month| Month::from_ganzhi(&month))
+        GanZhiMonth::of(date).map(Month::from_ganzhi)
     }
 
-    fn from_ganzhi(month: &GanZhiMonth) -> Month {
-        let title = format!("{} · {} – {}", month.title(), month.first, month.last);
+    /// Makes the month of the calendar from a 干支 month. The month takes
+    /// the days and does not copy them.
+    fn from_ganzhi(month: GanZhiMonth) -> Month {
+        let title = format!("{} · {} – {}", month.title(), month.first(), month.last());
         Month {
-            first: month.first,
-            last: month.last,
-            days: month.days.clone(),
             title,
             short_title: month.short_title(),
             ganzhi: true,
+            days: month.into_days(),
         }
-    }
-
-    /// Returns true for a 干支 month.
-    pub fn is_ganzhi(&self) -> bool {
-        self.ganzhi
     }
 
     /// Returns the first day of the month.
     pub fn first(&self) -> Date {
-        self.first
+        self.days[0]
     }
 
     /// Returns the last day of the month.
     pub fn last(&self) -> Date {
-        self.last
+        self.days[self.days.len() - 1]
     }
 
-    /// Returns the title of the month, such as `November 2026`.
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// Returns the short title of the month, for a month of a year.
-    pub fn short_title(&self) -> &str {
-        &self.short_title
-    }
-
-    /// Returns the days of the month, from the first day.
+    /// Returns every day of the month, from the first day.
     pub fn days(&self) -> &[Date] {
         &self.days
     }
@@ -144,12 +126,9 @@ impl Year {
     /// year is outside the supported years.
     pub fn gregorian(date: Date) -> Option<Year> {
         let year = date.year();
-        let months: Vec<Month> = (1..=MONTHS_IN_YEAR as u32)
-            .filter_map(|month| Date::new(year, month, 1).and_then(Month::gregorian))
-            .collect();
-        if months.len() != MONTHS_IN_YEAR as usize {
-            return None;
-        }
+        let months = (1..=MONTHS_IN_YEAR as u32)
+            .map(|month| Date::new(year, month, 1).and_then(Month::gregorian))
+            .collect::<Option<Vec<Month>>>()?;
         let selected = usize::try_from(date.month().saturating_sub(1)).ok()?;
         Some(Year { months, selected })
     }
@@ -158,8 +137,8 @@ impl Year {
     /// the 干支 calendar.
     pub fn ganzhi(date: Date) -> Option<Year> {
         let year = GanZhiYear::of(date)?;
-        let months: Vec<Month> = year.months.iter().map(Month::from_ganzhi).collect();
         let selected = year.month_index(date)?;
+        let months: Vec<Month> = year.months.into_iter().map(Month::from_ganzhi).collect();
         Some(Year { months, selected })
     }
 
@@ -240,8 +219,10 @@ fn ganzhi_year_shift(day: Date, steps: i64) -> Option<Date> {
 /// Returns the day of `target` that has the place of `day` in `month`. A
 /// place past the end of `target` gives its last day.
 fn same_place(day: Date, month: &GanZhiMonth, target: &GanZhiMonth) -> Option<Date> {
-    let last = i64::try_from(target.days.len().saturating_sub(1)).ok()?;
-    target.first.add_days(month.first.days_until(day).min(last))
+    let last = i64::try_from(target.days().len().saturating_sub(1)).ok()?;
+    target
+        .first()
+        .add_days(month.first().days_until(day).min(last))
 }
 
 /// Returns a date in words, such as `Friday 27 November 2026`.
@@ -261,7 +242,7 @@ mod tests {
     fn a_month_has_its_days_in_weeks_from_monday() {
         // November 2026 starts on a Sunday and has 30 days.
         let month = Month::gregorian(date(2026, 11, 27)).unwrap();
-        assert_eq!(month.title(), "November 2026");
+        assert_eq!(month.title, "November 2026");
         assert_eq!(month.days().len(), 30);
         let weeks = month.weeks();
         assert_eq!(weeks.len(), 6);
@@ -277,15 +258,16 @@ mod tests {
         assert_eq!(february.weeks().len(), 4);
         assert_eq!(february.days().len(), 28);
         // A leap year has one day more.
-        assert_eq!(Month::gregorian(date(2028, 2, 1)).unwrap().days().len(), 29);
+        let leap = Month::gregorian(date(2028, 2, 1)).unwrap();
+        assert_eq!(leap.days().len(), 29);
     }
 
     #[test]
     fn a_ganzhi_month_runs_from_one_jie_to_the_day_before_the_next() {
         let month = Month::ganzhi(date(2026, 11, 27)).unwrap();
-        assert!(month.is_ganzhi());
-        assert_eq!(month.short_title(), "己亥月");
-        assert_eq!(month.title(), "丙午年 己亥月 · 2026-11-07 – 2026-12-06");
+        assert!(month.ganzhi);
+        assert_eq!(month.short_title, "己亥月");
+        assert_eq!(month.title, "丙午年 己亥月 · 2026-11-07 – 2026-12-06");
         assert_eq!(month.first(), date(2026, 11, 7));
         assert_eq!(month.last(), date(2026, 12, 6));
         assert_eq!(month.days().len(), 30);
@@ -294,25 +276,25 @@ mod tests {
         assert!(!month.days().contains(&date(2026, 11, 6)));
         // A Gregorian month of the same date has other days.
         let gregorian = Month::gregorian(date(2026, 11, 27)).unwrap();
-        assert!(!gregorian.is_ganzhi());
+        assert!(!gregorian.ganzhi);
         assert_eq!(gregorian.first(), date(2026, 11, 1));
         assert_eq!(gregorian.last(), date(2026, 11, 30));
         // A date outside the 干支 years has no 干支 month, and `month`
         // falls back to the Gregorian month.
         assert!(Month::ganzhi(date(1582, 1, 1)).is_none());
-        assert!(!super::month(true, date(1582, 1, 1)).unwrap().is_ganzhi());
+        assert!(!super::month(true, date(1582, 1, 1)).unwrap().ganzhi);
     }
 
     #[test]
     fn a_ganzhi_year_has_its_twelve_jie_months() {
         let year = Year::ganzhi(date(2026, 11, 27)).unwrap();
-        assert!(year.months()[0].is_ganzhi());
+        assert!(year.months()[0].ganzhi);
         assert_eq!(year.first(), Some(date(2026, 2, 4)));
         assert_eq!(year.last(), Some(date(2027, 2, 3)));
         assert_eq!(year.months().len(), 12);
-        assert_eq!(year.months()[0].short_title(), "庚寅月");
-        assert_eq!(year.months()[9].short_title(), "己亥月");
-        assert_eq!(year.months()[11].short_title(), "辛丑月");
+        assert_eq!(year.months()[0].short_title, "庚寅月");
+        assert_eq!(year.months()[9].short_title, "己亥月");
+        assert_eq!(year.months()[11].short_title, "辛丑月");
         assert_eq!(year.selected_index(), 9);
         assert!(Year::ganzhi(date(1582, 1, 1)).is_none());
         // A Gregorian year starts in January.

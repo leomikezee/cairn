@@ -30,7 +30,7 @@ use super::calendar::{
     year_date_at,
 };
 use super::keys::{Hint, help, hints};
-use super::state::{AgendaView, App, Bar, Divider, Focus, Mode, Splits, Tab};
+use super::state::{AgendaView, App, Bar, Divider, Focus, Mode, Splits, Tab, Viewport};
 use super::theme::Theme;
 
 /// The details pane appears from this width of the terminal.
@@ -141,7 +141,89 @@ pub struct Areas {
     pub status: Rect,
 }
 
+/// The facts about the state that decide the layout. The default is a tab
+/// with a list and a details pane, and no bottom row with keys.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shape {
+    /// The number of bottom rows with keys.
+    key_rows: usize,
+    /// The places of the lines between the panes.
+    splits: Splits,
+    /// The Agenda tab shows a grid of days.
+    grid: bool,
+    /// The Notes tab shows the folders, in three columns.
+    browser: bool,
+    /// The list shows a note, which has a preview.
+    preview: bool,
+    /// The Agenda tab shows the bar with the names of its views.
+    views: bool,
+}
+
+/// The thing at a place of the screen that a click of the mouse acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    /// The name of a tab.
+    Tab(Tab),
+    /// A scrollbar.
+    Bar(Bar),
+    /// A line between two panes.
+    Divider(Divider),
+    /// The name of a view of the Agenda tab.
+    View(AgendaView),
+    /// A row of a pane, by its position.
+    Row(Focus, usize),
+    /// A day of a grid of days.
+    Day(Date),
+    /// A pane, at a place of it without a row: its border, or the space
+    /// below its last row. The preview of a note has no rows, so every
+    /// place of it is this.
+    Pane(Focus),
+}
+
 impl Areas {
+    /// Returns the thing at a place of the screen. `offset` is the first
+    /// row that the list shows. Where two things share a place, the first
+    /// of this order wins:
+    ///
+    /// 1. The name of a tab.
+    /// 2. A scrollbar. It is on the right border of its pane, which is
+    ///    also a part of the line between two panes.
+    /// 3. A line between two panes.
+    /// 4. The name of a view of the Agenda tab.
+    /// 5. The preview of a note.
+    /// 6. A row of the details pane, a day of a grid of days, a row of
+    ///    the first column of the Notes tab, and a row of the list.
+    /// 7. The pane at that place.
+    pub fn hit(&self, column: u16, row: u16, offset: usize, app: &App) -> Option<Hit> {
+        // The day of a grid of days. Another place of the grid, such as
+        // its border or the space next to the days, is a place of the pane.
+        let day = || {
+            let (selected, view) = app.grid_day().zip(app.agenda_view())?;
+            self.day_at(column, row, view, selected, app.ganzhi())
+        };
+        if let Some(tab) = self.tab_at(column, row) {
+            Some(Hit::Tab(tab))
+        } else if let Some(bar) = self.bar_at(column, row, app) {
+            Some(Hit::Bar(bar))
+        } else if let Some(divider) = self.divider_at(column, row) {
+            Some(Hit::Divider(divider))
+        } else if let Some(view) = self.view_at(column, row) {
+            Some(Hit::View(view))
+        } else if self.in_preview(column, row) {
+            Some(Hit::Pane(Focus::Preview))
+        } else if let Some(index) = self.detail_row_at(column, row, app) {
+            Some(Hit::Row(Focus::Detail, index))
+        } else if let Some(date) = day() {
+            Some(Hit::Day(date))
+        } else if let Some(index) = self.parent_row_at(column, row, app) {
+            Some(Hit::Row(Focus::Parent, index))
+        } else if let Some(index) = self.row_at(column, row, offset, app.rows().len()) {
+            Some(Hit::Row(Focus::List, index))
+        } else {
+            self.pane_at(column, row).map(Hit::Pane)
+        }
+    }
+
     /// Returns the parts of the screen for the tab that an app shows.
     ///
     /// - The Notes tab has three columns while it shows the folders: the
@@ -150,7 +232,23 @@ impl Areas {
     ///   list. A grid of days gets more of the width than a list.
     /// - The bottom rows grow to show every key of the tab.
     pub fn for_app(screen: Rect, app: &App) -> Areas {
-        Areas::build(screen, Some(app))
+        Areas::with_keys(screen, app).0
+    }
+
+    /// Returns the parts of the screen for an app, with the entries of the
+    /// bottom rows. The number of those rows is a part of the layout, so
+    /// the drawing gets both from one look at the keys.
+    fn with_keys(screen: Rect, app: &App) -> (Areas, Vec<Vec<Hint>>) {
+        let keys = key_rows(app, screen.width);
+        let shape = Shape {
+            key_rows: keys.len(),
+            splits: app.splits(),
+            grid: app.grid_day().is_some(),
+            browser: app.browser(),
+            preview: app.preview_note().is_some(),
+            views: app.agenda_view().is_some(),
+        };
+        (Areas::build(screen, shape), keys)
     }
 
     /// Returns the parts of the screen with a list and, in a wide terminal,
@@ -158,21 +256,23 @@ impl Areas {
     /// does not depend on an app.
     #[cfg(test)]
     pub fn new(screen: Rect) -> Areas {
-        Areas::build(screen, None)
+        Areas::build(screen, Shape::default())
     }
 
-    fn build(screen: Rect, app: Option<&App>) -> Areas {
-        let key_rows = app.map_or(0, |app| key_rows(app, screen.width).len());
-        let status_rows = cells(key_rows).saturating_add(1);
+    fn build(screen: Rect, shape: Shape) -> Areas {
+        let Shape {
+            splits,
+            grid,
+            browser,
+            ..
+        } = shape;
+        let status_rows = cells(shape.key_rows).saturating_add(1);
         let [tabs, body, status] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(MIN_BODY_ROWS),
             Constraint::Length(status_rows),
         ])
         .areas(screen);
-        let splits = app.map_or_else(Splits::default, App::splits);
-        let grid = app.is_some_and(|app| app.grid_day().is_some());
-        let browser = app.is_some_and(App::browser);
 
         let (parent_frame, list_frame, detail_frame) = if narrow(screen) {
             (None, body, None)
@@ -198,7 +298,7 @@ impl Areas {
         let mut detail_frame = detail_frame;
         let mut preview_frame = None;
         if let Some(whole) = detail_frame
-            && app.is_some_and(|app| app.preview_note().is_some())
+            && shape.preview
         {
             let [preview, related] = Layout::vertical([
                 Constraint::Percentage(PREVIEW_PERCENT),
@@ -213,7 +313,7 @@ impl Areas {
         let inner = |frame: Rect| frame.inner(Margin::new(1, 1));
         let mut list = inner(list_frame);
         let mut views = None;
-        if app.is_some_and(|app| app.agenda_view().is_some()) {
+        if shape.views {
             let [bar, below] =
                 Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(list);
             views = Some(bar);
@@ -409,17 +509,18 @@ impl Areas {
     }
 
     /// Returns the position of the row of the first column of the Notes tab
-    /// at a place of the screen. `count` is the number of rows of the
-    /// column.
-    pub fn parent_row_at(&self, column: u16, row: u16, app: &App, count: usize) -> Option<usize> {
+    /// at a place of the screen.
+    pub fn parent_row_at(&self, column: u16, row: u16, app: &App) -> Option<usize> {
         let area = self.parent?;
+        let count = app.parent_rows().len();
         row_in(area, column, row, parent_offset(app, area.height), count)
     }
 
     /// Returns the position of the row of the details pane at a place of the
-    /// screen. `count` is the number of rows of the details.
-    pub fn detail_row_at(&self, column: u16, row: u16, app: &App, count: usize) -> Option<usize> {
+    /// screen.
+    pub fn detail_row_at(&self, column: u16, row: u16, app: &App) -> Option<usize> {
         let area = self.detail?;
+        let count = app.detail_rows().len();
         row_in(area, column, row, detail_offset(app, area.height), count)
     }
 
@@ -573,17 +674,21 @@ fn draw_scrollbar(frame: &mut Frame, outer: Rect, overflow: usize, position: usi
 
 /// Draws the whole screen. `timer` is the phase of the pomodoro timer and
 /// its line.
+///
+/// Returns what the drawing measured: how far the preview of a note and
+/// the help screen can scroll. Returns `None` for a screen that is too
+/// small, which shows neither.
 pub fn draw(
     frame: &mut Frame,
     app: &App,
     list_state: &mut ListState,
     timer: Option<(Phase, &str)>,
-) {
+) -> Option<Viewport> {
     if too_small(frame.area()) {
         draw_too_small(frame);
-        return;
+        return None;
     }
-    let areas = Areas::for_app(frame.area(), app);
+    let (areas, keys) = Areas::with_keys(frame.area(), app);
     draw_bars(frame, app, &areas);
     draw_frames(frame, app, &areas);
     if let Some(day) = app.grid_day() {
@@ -598,17 +703,23 @@ pub fn draw(
     } else {
         draw_list(frame, app, &areas, list_state);
     }
-    draw_preview(frame, app, &areas);
+    let preview_limit = draw_preview(frame, app, &areas);
     if let Some(area) = areas.detail {
         draw_detail(frame, app, area);
     }
-    draw_status(frame, app, areas.status, timer);
+    draw_status(frame, app, areas.status, keys, timer);
     if matches!(app.mode(), Mode::PickTemplate { .. }) {
         draw_templates(frame, app);
     }
-    if app.help_open() {
-        draw_help(frame, app);
-    }
+    let help_limit = if app.help_open() {
+        draw_help(frame, app)
+    } else {
+        0
+    };
+    Some(Viewport {
+        preview_limit,
+        help_limit,
+    })
 }
 
 /// Draws the row of tab names at the top, and the bar with the names of the
@@ -716,12 +827,14 @@ fn draw_list(frame: &mut Frame, app: &App, areas: &Areas, list_state: &mut ListS
     );
 }
 
-/// Draws the preview of a note, while the list shows a note.
-fn draw_preview(frame: &mut Frame, app: &App, areas: &Areas) {
+/// Draws the preview of a note, while the list shows a note. Returns the
+/// number of its rows that do not fit in its pane, which is how far it can
+/// scroll down. The value is 0 without a preview.
+fn draw_preview(frame: &mut Frame, app: &App, areas: &Areas) -> usize {
     let (Some(outer), Some(area), Some(lines)) =
         (areas.preview_frame, areas.preview, preview_lines(app))
     else {
-        return;
+        return 0;
     };
     let block = Block::bordered()
         .title(PREVIEW_TITLE)
@@ -736,6 +849,7 @@ fn draw_preview(frame: &mut Frame, app: &App, areas: &Areas) {
         .scroll((cells(scroll), 0));
     frame.render_widget(text, area);
     draw_scrollbar(frame, outer, overflow, scroll);
+    overflow
 }
 
 /// Draws the details of the selected row. The details are a list, so that a
@@ -838,7 +952,9 @@ fn help_layout(app: &App, screen: Rect) -> HelpLayout {
 }
 
 /// Returns the number of rows of the help screen that do not fit on a
-/// screen. The help screen can scroll down by this number of rows.
+/// screen. The help screen can scroll down by this number of rows. The
+/// drawing measures the same number. The tests use this function.
+#[cfg(test)]
 pub fn help_overflow(app: &App, screen: Rect) -> usize {
     if app.help_open() {
         help_layout(app, screen).overflow
@@ -915,8 +1031,9 @@ fn draw_templates(frame: &mut Frame, app: &App) {
     draw_scrollbar(frame, area, overflow, state.offset());
 }
 
-/// Draws the help screen. See [`help_layout`].
-fn draw_help(frame: &mut Frame, app: &App) {
+/// Draws the help screen. See [`help_layout`]. Returns the number of its
+/// rows that do not fit, which is how far it can scroll down.
+fn draw_help(frame: &mut Frame, app: &App) -> usize {
     let layout = help_layout(app, frame.area());
     let area = layout.area;
     let block = panel_block(app, HELP_TITLE, layout.bottom);
@@ -931,6 +1048,7 @@ fn draw_help(frame: &mut Frame, app: &App) {
     // A help screen that scrolls has a scrollbar on its right border, as a
     // pane has.
     draw_scrollbar(frame, area, layout.overflow, scroll);
+    layout.overflow
 }
 
 /// Returns true if a screen is too narrow for the panes beside the list.
@@ -1020,7 +1138,9 @@ fn overflow_rows(lines: &[Line], pane: Rect) -> usize {
 /// Returns the number of rows of the preview of a note that do not fit in
 /// its pane. The preview can scroll down by this number of rows. The value
 /// is 0 if the whole preview is in view, and then the preview has no
-/// scrollbar and does not scroll.
+/// scrollbar and does not scroll. The drawing measures the same number. The
+/// tests use this function.
+#[cfg(test)]
 pub fn preview_overflow(app: &App, areas: &Areas) -> usize {
     let (Some(area), Some(lines)) = (areas.preview, preview_lines(app)) else {
         return 0;
@@ -1079,22 +1199,18 @@ fn draw_calendar(
     let Some(month) = calendar::month(app.ganzhi(), day) else {
         return;
     };
-    let days = month.days();
-    let items = match (days.first(), days.last()) {
-        (Some(first), Some(last)) => app.month_items(*first, *last),
-        _ => BTreeMap::new(),
-    };
+    let items = app.month_items(month.first(), month.last());
     let weeks = month.weeks();
     let grid = Grid::for_month(&month, area.width, area.height);
     if grid.is_compact() {
-        let mut lines = vec![Line::styled(month.title().to_string(), Theme::bold())];
+        let mut lines = vec![Line::styled(month.title.clone(), Theme::bold())];
         lines.extend(month_lines(
             app,
             day,
             &month,
             &items,
             grid.cell_width,
-            month.is_ganzhi(),
+            month.ganzhi,
         ));
         if let Some(below) = below {
             lines.push(Line::default());
@@ -1105,7 +1221,7 @@ fn draw_calendar(
     }
 
     frame.render_widget(
-        Paragraph::new(month.title().to_string()).style(Theme::bold()),
+        Paragraph::new(month.title.clone()).style(Theme::bold()),
         area,
     );
     let label_row = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
@@ -1139,7 +1255,7 @@ fn draw_calendar(
     cells.sort_by_key(|(date, _)| *date == day);
     for (date, cell_area) in cells {
         // The number of the day is in the top border.
-        let label = match (month.is_ganzhi(), GanZhi::of(date)) {
+        let label = match (month.ganzhi, GanZhi::of(date)) {
             (true, Some(ganzhi)) => format!(" {} {} ", date.day(), ganzhi.day),
             _ => format!(" {} ", date.day()),
         };
@@ -1272,7 +1388,7 @@ fn draw_year(frame: &mut Frame, app: &App, day: Date, area: Rect) {
         let place = area.intersection(place);
         let selected = index == year.selected_index();
         let border = Block::bordered()
-            .title(format!(" {} ", month.short_title()))
+            .title(format!(" {} ", month.short_title))
             .title_style(if selected {
                 Theme::bold()
             } else {
@@ -1397,13 +1513,20 @@ pub fn key_at(app: &App, areas: &Areas, column: u16, row: u16) -> Option<KeyEven
 /// Draws the bottom rows. The first row has the timer, the filter, and the
 /// message about the last action, or the input line, or the question
 /// before the interface deletes a task. The rows below it have every key
-/// that works now.
-fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<(Phase, &str)>) {
+/// that works now. `keys` has the entries of those rows, as the layout
+/// counted them.
+fn draw_status(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    keys: Vec<Vec<Hint>>,
+    timer: Option<(Phase, &str)>,
+) {
     let theme = app.theme();
     let dim = Theme::dim();
     let [first, below] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     // Each key stands out from the word for its action.
-    let lines: Vec<Line> = key_rows(app, area.width)
+    let lines: Vec<Line> = keys
         .into_iter()
         .map(|row| {
             let mut spans = vec![Span::raw(KEY_INDENT)];
@@ -1419,7 +1542,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect, timer: Option<(Phase, &
         .collect();
     frame.render_widget(Paragraph::new(lines), below);
     match app.mode() {
-        Mode::Input { prompt, input } => {
+        Mode::Input { prompt, input, .. } => {
             let label = format!(" {}: ", app.prompt_label(*prompt));
             let [label_area, text_area] = Layout::horizontal([
                 Constraint::Length(cells(text_width(&label))),

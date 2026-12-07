@@ -1,6 +1,7 @@
 //! The `cairn task` commands.
 
-use cairn_core::{Entry, Filter, ListKind, Position, Section, Show, Vault};
+use cairn_core::vault::{archived_message, removed_message};
+use cairn_core::{Entry, Filter, ListKind, Position, Section, Show, TaskRef, Vault};
 
 use crate::app::{CliResult, Ctx, entry_line, fail, join_words, print_entries};
 use crate::cli::TaskCommand;
@@ -24,9 +25,9 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
                 list,
                 &join_words(&text),
                 Some(ctx.clock.today()),
-                position(top),
+                Position::at_top(top),
             )?;
-            report.extend(task_line(&vault, list, index));
+            report.extend(task_line(&vault, TaskRef::new(list, index)));
         }
         TaskCommand::List { lists, query } => {
             let mut filter = Filter::from_query(&join_words(&query));
@@ -54,19 +55,13 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
             let task = vault.check(&task)?;
             // A move to done completes the task, and a move out of done
             // reopens it.
-            let moved = vault.move_to(
-                task.list,
-                task.index,
-                list,
-                position(top),
-                ctx.clock.today(),
-            )?;
-            report.extend(task_line(&vault, list, moved.index));
+            let moved = vault.move_to(task, list, Position::at_top(top), ctx.clock.today())?;
+            report.extend(task_line(&vault, TaskRef::new(list, moved.index)));
             // The next task of a repeating task is on the line that the
             // completed task left.
             let next = moved
                 .next
-                .and_then(|next| task_line(&vault, task.list, next));
+                .and_then(|next| task_line(&vault, TaskRef::new(task.list, next)));
             report.extend(next.map(|line| format!("{NEXT_LABEL}  {line}")));
         }
         TaskCommand::Edit { task } => {
@@ -79,13 +74,9 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
         }
         TaskCommand::Rm { task } => {
             let task = vault.check(&task)?;
-            let removed = vault.remove(task.list, task.index)?;
-            report.push(format!("removed  {removed}"));
+            report.push(removed_message(vault.remove(task)?));
         }
-        TaskCommand::Archive => {
-            let count = vault.archive();
-            report.push(format!("archived {count} completed tasks"));
-        }
+        TaskCommand::Archive => report.push(archived_message(vault.archive())),
         TaskCommand::Agenda { days } => {
             let Some(until) = ctx.clock.today().add_days(i64::from(days)) else {
                 return fail("the number of days is too large");
@@ -116,19 +107,10 @@ pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     Ok(())
 }
 
-fn position(top: bool) -> Position {
-    if top { Position::Top } else { Position::Bottom }
-}
-
-/// Returns the reference and the text of one line. Returns `None` if the
-/// list has no such line.
-fn task_line(vault: &Vault, kind: ListKind, index: usize) -> Option<String> {
-    let task = vault.list(kind).file().get(index)?;
-    Some(entry_line(&Entry {
-        list: kind,
-        index,
-        task,
-    }))
+/// Returns the reference and the text of one task. Returns `None` if the
+/// list has no task on that line.
+fn task_line(vault: &Vault, task: TaskRef) -> Option<String> {
+    vault.entry(task).map(|entry| entry_line(&entry))
 }
 
 /// Prints the lists that a weekly review goes through.

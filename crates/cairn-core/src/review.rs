@@ -34,6 +34,21 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    /// Returns the name of the kind, without its value, for a front end
+    /// that sends the review to another program, such as the JSON of the
+    /// web app.
+    pub fn name(&self) -> &'static str {
+        match self {
+            SectionKind::Inbox => "inbox",
+            SectionKind::Unarchived => "unarchived",
+            SectionKind::Overdue => "overdue",
+            SectionKind::DueSoon(_) => "due_soon",
+            SectionKind::Context(_) => "context",
+            SectionKind::Tag(_) => "tag",
+            SectionKind::Done(_) => "done",
+        }
+    }
+
     /// Returns the title of the section for a person.
     pub fn title(&self) -> String {
         match self {
@@ -88,11 +103,6 @@ impl Vault {
             show: Show::Completed,
             ..Filter::default()
         });
-        let unarchived = completed
-            .iter()
-            .filter(|entry| entry.list != ListKind::Done)
-            .copied()
-            .collect();
         let mut done: Vec<Entry<'_>> = completed
             .iter()
             .filter(|entry| {
@@ -123,7 +133,7 @@ impl Vault {
             },
             Section {
                 kind: SectionKind::Unarchived,
-                entries: unarchived,
+                entries: self.unarchived(),
             },
             Section {
                 kind: SectionKind::Overdue,
@@ -245,6 +255,24 @@ mod tests {
         // The last week, the latest first, also from the archive. A task
         // without a completion date has no day to be in.
         assert_eq!(review.done.kind.title(), "Done in the last 7 days");
+        let names: Vec<&str> = review
+            .sections
+            .iter()
+            .map(|section| section.kind.name())
+            .chain([review.done.kind.name()])
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "inbox",
+                "unarchived",
+                "overdue",
+                "due_soon",
+                "context",
+                "tag",
+                "done"
+            ]
+        );
         assert_eq!(
             lines(&review.done),
             vec![(inbox, 1), (todo, 1), (ListKind::Done, 0)]
