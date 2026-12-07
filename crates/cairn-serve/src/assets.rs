@@ -69,11 +69,11 @@ static VERSIONED_WORKER: LazyLock<String> = LazyLock::new(|| {
     WORKER.replace(VERSION_SLOT, &version)
 });
 
-/// Returns a hash of the files of the app. It only has to change when a
-/// file changes, and to stay the same while one binary runs and runs again.
-/// The hasher of the standard library does both, because a new one always
-/// starts with the same keys. Another version of Rust can give another
-/// hash, and then the browsers load the files one more time.
+/// Returns a hash of the files of the app. The hash must change when a file
+/// changes, and it must stay the same each time one binary runs. The hasher
+/// of the standard library does both, because a new one always starts with
+/// the same keys. Another version of Rust can give another hash, and then
+/// the browsers load the files one more time.
 fn files_hash() -> u64 {
     let mut hasher = DefaultHasher::new();
     for file in [

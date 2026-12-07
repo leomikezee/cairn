@@ -76,7 +76,7 @@
             rustfmt
             rust-analyzer
             git
-            # The web UI: esbuild bundles it, and tsc checks its types.
+            # esbuild bundles the web UI, and tsc checks its types.
             esbuild
             typescript
           ];

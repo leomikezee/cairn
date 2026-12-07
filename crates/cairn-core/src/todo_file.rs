@@ -1,7 +1,7 @@
 //! A [`TodoFile`] is one todo.txt file, an ordered list of lines.
 //!
 //! The order of lines belongs to the user. Only [`TodoFile::move_task`]
-//! changes the position of an existing line. When a caller parses a file
+//! changes the order of the existing lines. When a caller parses a file
 //! and prints it, the file keeps every byte. That includes blank lines,
 //! line endings, and a last line that has no line ending.
 

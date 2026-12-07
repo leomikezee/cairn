@@ -1,9 +1,9 @@
 //! The `cairn` command.
 //!
 //! This file reads the arguments, the environment, and the config file,
-//! which `cairn-core` must not read. It also loads the settings file of
-//! the vault. [`app`] reads the clock. The modules [`init`], [`task`],
-//! [`note`], [`pomo`], [`tui`], and [`serve`] run the commands.
+//! because `cairn-core` must not read them. It also loads the settings
+//! file of the vault. [`app`] reads the clock. The modules [`init`],
+//! [`task`], [`note`], [`pomo`], [`tui`], and [`serve`] run the commands.
 
 mod app;
 mod cli;

@@ -3,8 +3,8 @@
 // its tasks. The editor page is in note-editor.ts, and the templates are in
 // templates.ts.
 //
-// The server reads the notes: it sends the lines of a note as parts, with
-// each wikilink as a link, and it says which folders hold notes and where a
+// The server reads the notes. It sends the lines of a note as parts, with
+// each wikilink as a link. It says which folders hold notes and where a
 // new note can go. This module only gives each part its look.
 
 import { run } from "../actions";

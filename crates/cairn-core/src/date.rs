@@ -1,8 +1,8 @@
 //! A calendar date without a time zone. The todo.txt format writes a date as
 //! `YYYY-MM-DD`.
 //!
-//! [`Date`] wraps [`jiff::civil::Date`], because [`Date::parse`] is strict:
-//! a date always prints back as the text that it was parsed from.
+//! [`Date`] wraps [`jiff::civil::Date`], because [`Date::parse`] is strict.
+//! A date that [`Date::parse`] reads always prints back as the same text.
 //!
 //! `cairn-core` does not read the clock. The caller passes the current date
 //! as an argument, or a [`Clock`] that it read.
@@ -148,8 +148,7 @@ impl Date {
     /// Returns the date `count` periods later. A negative number gives an
     /// earlier date. A step of a month or a year keeps the day of the month,
     /// or uses the last day of a shorter month, as [`Date::add_months`] does.
-    /// Returns `None` if the result is outside
-    /// the supported years.
+    /// Returns `None` if the result is outside the supported years.
     pub fn add_periods(&self, period: Period, count: i64) -> Option<Date> {
         match period {
             Period::Day => self.add_days(count),

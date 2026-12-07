@@ -56,10 +56,7 @@ in
             preview_command = "bat --color=always --style=plain --paging=never";
             theme.preset = "catppuccin-mocha";
           };
-          pomo = {
-            work = 50;
-            on_finish = "notify-send Cairn";
-          };
+          pomo.on_finish = "notify-send Cairn";
           serve = {
             theme = "material";
             mode = "auto";

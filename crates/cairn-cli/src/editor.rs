@@ -23,7 +23,7 @@ const PLACEHOLDER_MARKS: [char; 2] = ['{', '}'];
 /// The name of the editor setting in error messages.
 const EDITOR_SETTING: &str = "the editor in $VISUAL or $EDITOR";
 
-/// The line that a command prints in place of opening the editor when no
+/// The line that a command prints when it cannot open a file because no
 /// editor is set.
 const NO_EDITOR_HINT: &str = "Set $EDITOR to open files from cairn.";
 
@@ -87,8 +87,8 @@ fn line_arguments(line_arg: &str, line: usize, file: &Path) -> CliResult<Vec<OsS
     let mut has_file = false;
     for word in line_arg_words(line_arg)? {
         let word = word.replace(LINE_PLACEHOLDER, &line.to_string());
-        // The path can be text that is not valid UTF-8, so the argument is
-        // built from parts and not with `replace`.
+        // The path can be text that is not valid UTF-8, so the loop builds
+        // the argument from parts and not with `replace`.
         let mut parts = word.split(FILE_PLACEHOLDER);
         let mut argument = OsString::from(parts.next().unwrap_or_default());
         for part in parts {

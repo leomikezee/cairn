@@ -1,9 +1,9 @@
 # Note format
 
 A note is a Markdown file in `notes/` or `journal/`. Cairn writes a note
-file only when you create that note. Your editor writes every later
-change. You can use the same files in any Markdown editor, including
-Obsidian.
+file when you create that note, and when you save or delete the note in
+the web app. Cairn makes no other change to a note. You can use the same
+files in any Markdown editor, including Obsidian.
 
 ## File names
 
@@ -182,7 +182,8 @@ can use these variables:
 - If the rendered template starts with YAML front matter, Cairn writes the
   rendered text as the note file. If that front matter is not valid YAML,
   Cairn writes no note and reports an error.
-- Otherwise, Cairn puts the standard front matter (`id`, `title`, and
-  optional `type` and `tags`) above the rendered text.
+- Otherwise, Cairn puts the standard front matter above the rendered
+  text. The standard front matter has `id`, `title`, and the optional
+  `type` and `tags`.
 - When Cairn creates a new template, the file starts with front matter
   for `id` and `title: {{yaml title}}`, and a `# {{title}}` heading.

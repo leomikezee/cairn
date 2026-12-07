@@ -1,4 +1,4 @@
-//! The web app of Cairn: an HTTP server that reads and writes a vault
+//! The web app of Cairn. It is an HTTP server that reads and writes a vault
 //! through `cairn-core`, and serves the web UI.
 //!
 //! `cairn serve` in `cairn-cli` reads the config file and calls [`run`].
@@ -7,7 +7,7 @@
 //! whole app.
 //!
 //! The server listens on a loopback address by default. Another address
-//! needs a token, see [`Options::check`] and the module [`auth`].
+//! needs a token. See [`Options::check`] and the module [`auth`].
 
 mod api;
 mod assets;
@@ -98,8 +98,9 @@ pub(crate) struct AppState {
     /// Reads the clock. Each request reads it one time, so the views follow
     /// the date while the server runs. The tests pass a fixed time.
     clock: Box<dyn Fn() -> Option<Clock> + Send + Sync>,
-    /// Held while a request changes the vault, so that two changes from
-    /// two browsers do not read the same files and write over each other.
+    /// A request holds this lock while it changes the vault, so that two
+    /// changes from two browsers do not read the same files and write over
+    /// each other.
     writes: Mutex<()>,
     /// The channel of the live updates. See [`events`].
     events: broadcast::Sender<Signal>,

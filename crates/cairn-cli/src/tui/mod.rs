@@ -3,12 +3,12 @@
 //! - [`state`] holds the tab, the rows, and the selection. It does not know
 //!   about the terminal.
 //! - [`calendar`] builds the grids of days.
-//! - [`keys`] has the table of the keys: what each key does, and when the
-//!   bottom rows show it.
+//! - [`keys`] has the table of the keys. The table says what each key
+//!   does, and when the bottom rows show it.
 //! - [`preview`] runs the program that previews a note, if the config
 //!   file names one.
 //! - [`signals`] catches the signals that end the interface from outside,
-//!   so that the terminal is given back first.
+//!   so that the interface gives the terminal back first.
 //! - [`theme`] has the colors and the styles.
 //! - [`view`] computes the layout and draws the screen.
 //! - [`watch`] reports the files that another program changed.
@@ -73,8 +73,8 @@ const WHEEL_ROWS: isize = 3;
 const LINE_SEPARATOR: &str = "  ";
 /// How long a message that is not an error stays in the status line.
 const MESSAGE_TIME: Duration = Duration::from_secs(3);
-/// The most characters that one paste adds to the input line. A longer
-/// paste is cut, and the status line says so.
+/// The most characters that one paste adds to the input line. The
+/// interface cuts a longer paste, and the status line says so.
 const MAX_PASTE: usize = 4096;
 /// The message for Esc when there is no level to go back from.
 const ESCAPE_DOES_NOT_QUIT: &str = "nothing to go back from. q quits.";
@@ -171,8 +171,9 @@ fn leave_modes(mouse: bool) {
 /// The new hook runs first and then calls the hook of ratatui, which
 /// prints the panic message on the restored screen.
 ///
-/// The hook is installed once. [`take_terminal`] takes the terminal back
-/// after the editor without a hook of its own, so the hooks do not pile up.
+/// The interface installs the hook once. [`take_terminal`] takes the
+/// terminal back after the editor without a hook of its own, so the
+/// interface never has a second hook.
 ///
 /// Only a panic of the main thread gives the terminal back. A panic of
 /// another thread, such as the program for the preview of a note, ends only
@@ -209,9 +210,10 @@ fn event_loop(
     let mut watch = Watch::start(ctx.storage.root());
     let mut previewer = Previewer::new(ctx.config.preview_command());
     let mut messages = MessageTimer::new(Instant::now());
-    // The screen is drawn again only when something on it can have
-    // changed: after an event, after a change of the files, or when the
-    // date, the timer, or the message changes. The first pass draws it.
+    // The loop draws the screen again only when something on it can have
+    // changed. That is after an event, after a change of the files, or
+    // when the date, the timer, or the message changes. The first pass
+    // draws it.
     let mut dirty = true;
     let mut timer: Option<(Phase, String)> = None;
     while !app.quit {
@@ -275,9 +277,9 @@ fn event_loop(
             let areas = Areas::for_app(screen, app);
             // If the config file names a program for the preview of a
             // note, the preview is what the program prints for the
-            // selected note. The program runs in another thread, only when
-            // the note or the width changes, and the built-in preview shows
-            // until it ends.
+            // selected note. The program runs in another thread, and only
+            // when the note or the width changes. The built-in preview
+            // shows until the program ends.
             let external = match (app.preview_note(), areas.preview) {
                 (Some(note), Some(pane)) => {
                     previewer.lines(ctx.storage.root(), &note.path, &note.text, pane.width)
@@ -287,8 +289,8 @@ fn event_loop(
             app.set_external_preview(external);
             let shown = timer.as_ref().map(|(phase, text)| (*phase, text.as_str()));
             // The preview of a note and the help screen scroll only as far
-            // as their last rows, and that depends on the size of the
-            // screen. The drawing measures it.
+            // as their last rows. The distance depends on the size of the
+            // screen, so the drawing measures it.
             let mut viewport = None;
             terminal.draw(|frame| viewport = view::draw(frame, app, &mut list_state, shown))?;
             if let Some(viewport) = viewport {
@@ -307,9 +309,10 @@ fn event_loop(
         // terminal, which `on_event` ignores.
         dirty = true;
         // Handle every event that already waits, and then draw once. The
-        // mouse wheel and a drag send many events, faster than the screen
-        // can be drawn for each one. Without this, the events would wait in
-        // a queue, and the keys after them would come late. A click ends
+        // mouse wheel and a drag send many events, faster than the loop
+        // can draw the screen for each one. Without the batch, the events
+        // would wait in a queue, and the keys after them would come late.
+        // A click ends
         // the batch, so that the events after it find the screen that the
         // click made.
         for _ in 0..MAX_BATCH {
@@ -327,7 +330,7 @@ fn event_loop(
 }
 
 /// Does what one event of the terminal asks for. `drawn_offset` is the
-/// first row of the list on the screen that was drawn last.
+/// first row of the list in the last drawing of the screen.
 fn on_event(
     event: Event,
     app: &mut App,
@@ -556,7 +559,8 @@ fn edit_config(app: &mut App, ctx: &mut Ctx<'_>, terminal: &mut DefaultTerminal)
 /// the vault again when the editor exits. The editor creates the file if
 /// the vault has none. If the file is not valid, keeps the previous
 /// settings and shows the error in the status line. The watcher sees the
-/// change too and reads the settings once more, which does no harm.
+/// change too and reads the settings once more. The second read does no
+/// harm.
 fn edit_settings(
     app: &mut App,
     ctx: &mut Ctx<'_>,
@@ -664,7 +668,8 @@ fn apply(
 
 /// Puts pasted text into the input line, at the cursor. The input line has
 /// one line, so the text becomes one line. Without an open input line, a
-/// paste does nothing and says so: its characters are text and never keys.
+/// paste does nothing, and the status line says so. The characters of a
+/// paste are text and never keys.
 fn paste(app: &mut App, text: &str) {
     let Some(input) = app.input_mut() else {
         app.message = PASTE_NEEDS_INPUT.to_string();
@@ -802,8 +807,8 @@ fn on_mouse(mouse: MouseEvent, areas: &Areas, offset: usize, app: &mut App) {
     }
 }
 
-/// Returns the largest position of the pane of a scrollbar: the number of
-/// its rows that do not fit in it.
+/// Returns the largest position of the pane of a scrollbar. It is the
+/// number of rows of the pane that do not fit in it.
 fn bar_last(bar: Bar, areas: &Areas, app: &App) -> usize {
     match bar {
         Bar::List => view::list_overflow(app, areas),
@@ -841,8 +846,8 @@ fn on_wheel(step: isize, mouse: MouseEvent, areas: &Areas, offset: usize, app: &
     if areas.in_preview(column, row) {
         // The preview scrolls only if it has more rows than its pane. It
         // has a scrollbar in that case. The last drawing counted the rows.
-        // Counting them again here would wrap every line of the note for
-        // each step of the wheel.
+        // A second count here would wrap every line of the note for each
+        // step of the wheel.
         if app.preview_limit() > 0 {
             app.scroll_preview(step * WHEEL_ROWS);
         }
@@ -908,7 +913,7 @@ mod tests {
     #[test]
     fn a_paste_goes_into_the_input_line_as_one_line() {
         let mut app = app();
-        // Without an input line, the paste is not keys: `x` and `d` do
+        // Without an input line, the paste is not keys, so `x` and `d` do
         // nothing to the tasks.
         let rows = app.rows().len();
         paste(&mut app, "xdy");
@@ -925,7 +930,7 @@ mod tests {
         assert_eq!(input.value(), "Buy grout and glue tiles");
         assert_eq!(input.cursor(), 4 + "grout and glue".len());
 
-        // A very long paste is cut.
+        // The interface cuts a very long paste.
         *app.input_mut().unwrap() = Input::new(String::new());
         paste(&mut app, &"a".repeat(MAX_PASTE + 10));
         assert_eq!(app.input_mut().unwrap().value().len(), MAX_PASTE);
@@ -1262,8 +1267,8 @@ mod tests {
         assert_eq!(app.preview_scroll(), 0);
 
         // The short note fits in the pane. It has no scrollbar, and the
-        // wheel does nothing. The drawing of the screen sets its limit, as
-        // the event loop does before each batch of events.
+        // wheel does nothing. The test sets its limit, as the event loop
+        // does after each drawing of the screen.
         app.set_focus(Focus::List);
         app.move_by(1);
         let areas = Areas::for_app(screen, &app);

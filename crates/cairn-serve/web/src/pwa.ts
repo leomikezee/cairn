@@ -3,7 +3,7 @@
 //
 // A browser installs a PWA and runs a service worker only from HTTPS or from
 // localhost. Over plain HTTP from another address, the app still works in
-// the browser, and the settings page says why it cannot be installed.
+// the browser, and the settings page says why the browser cannot install it.
 
 /** The path of the service worker, which the server serves at the root. */
 const WORKER_PATH = "/sw.js";
@@ -57,7 +57,7 @@ export function canInstall(): boolean {
   return installPrompt !== null;
 }
 
-/** True if the page can have a service worker: HTTPS or localhost. */
+/** True if the page can have a service worker. The page needs HTTPS or localhost. */
 export function secure(): boolean {
   return window.isSecureContext;
 }

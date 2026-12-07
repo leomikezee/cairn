@@ -406,8 +406,8 @@ export class Shell {
   /**
    * Draws the parts of the capture sheet that have a date, from the date of
    * the server now. A button only writes its date into the text, as the
-   * format writes a due date, so the person sees the whole line before
-   * adding it.
+   * format writes a due date. The person then sees the whole line and adds
+   * it.
    */
   private drawCaptureDates(): void {
     const today = this.options.today();

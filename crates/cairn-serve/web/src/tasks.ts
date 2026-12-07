@@ -14,7 +14,7 @@ const CHIPS: Partial<Record<Part["kind"], string>> = {
   priority: "chip priority",
 };
 
-/** The look of one part of a line. The date at the start of a line is left out of a row. */
+/** The look of one part of a line. A row leaves out the completion mark, the dates at the start, and the due tag. */
 function part(item: Part, inRow: boolean): Node | null {
   switch (item.kind) {
     case "space":

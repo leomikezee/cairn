@@ -17,15 +17,15 @@ The repository has three crates. `cairn-core` is the core library,
 | `recur.rs` | Repeating tasks |
 | `refs.rs` | The names of the todo lists (`ListKind`), and the references to a task: `TaskRef`, and `CheckedRef`, which checks the text of a line |
 | `rules.rs` | The words that hide a task from a view, and the default rules of the views (`Rules::standard`) |
-| `vault.rs` | The todo lists of a vault and the operations on them, and the lines that tell a person what a delete and an archive did |
+| `vault.rs` | The todo lists of a vault and the operations on them, the files and the folders of a new vault, and the lines that tell a person what a delete and an archive did |
 | `query.rs` | The task filter |
 | `review.rs` | The lists of a weekly review |
 | `settings.rs` | The settings file of a vault, `cairn.toml`: the views, the pomodoro lengths, and the calendar |
-| `note.rs` | One note: its front matter, its wikilinks, the parts of its text, the save and the delete of a note that did not change, and the folders of a new vault. It also exports the items of `note_index.rs` and `template.rs`. |
+| `note.rs` | One note: its front matter, its wikilinks, the parts of its text, the save and the delete of a note that did not change, and the names of the folders of a vault. It also exports the items of `note_index.rs` and `template.rs`. |
 | `note_index.rs` | All the notes of a vault: the note of a wikilink, backlinks, search, journal notes, and the things that belong to a note |
 | `template.rs` | New notes, their ids and file names, the folders below `notes/`, and the Handlebars templates |
 | `browse.rs` | The folders of the notes, for a front end that shows them |
-| `pomodoro.rs` | The pomodoro timer, the log of work sessions, the totals of a group of sessions, the rules of the cycle: which break comes next, and what a stop or a new phase does with the running timer, and the lines that tell a person what a start and a stop did |
+| `pomodoro.rs` | The pomodoro timer, the log of work sessions, and the totals of a group of sessions. The rules of the cycle say which break comes next, and what a stop or a new phase does with the running timer. The file also has the lines that tell a person what a start and a stop did. |
 | `storage.rs` | The `Storage` trait, with storage in memory and in a directory, and the parts of a vault path |
 | `watch.rs` | The part of the vault that a changed file belongs to, for a front end that watches the vault folder |
 | `error.rs` | The error type |
@@ -40,7 +40,7 @@ ls crates/cairn-core/src
 
 | File | Contents |
 |---|---|
-| `main.rs` | The entry point. It reads the arguments and the environment, and runs the command. |
+| `main.rs` | The entry point. It reads the arguments, the environment, and the config file, and runs the command. |
 | `cli.rs` | The command-line grammar |
 | `app.rs` | The context of one run, the reader of the system clock, the error type, the skill, and the names of lists and tasks |
 | `command.rs` | The external commands that a setting or an environment variable names: the split into a program and its arguments, and the run |
@@ -78,11 +78,12 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 
 | File | Contents |
 |---|---|
+| `Cargo.toml` | The manifest of the crate |
 | `build.rs` | Bundles the TypeScript of the web UI, of its markdown editor, and of its service worker with `esbuild` |
 | `src/lib.rs` | The options of the server, the routes, the run loop, and `/api/status` |
 | `src/api.rs` | The read API: the data of each view, read from the vault for each request |
 | `src/api/tests.rs` | The tests of the read API, on a vault in a temporary folder |
-| `src/write.rs` | The write API: the changes of the tasks and the new notes |
+| `src/write.rs` | The write API: the changes of the tasks, the notes, the folders, and the templates, and the reads of the templates |
 | `src/write/tests.rs` | The tests of the write API |
 | `src/testing.rs` | The test vault and the requests that the tests of the API share |
 | `src/timer.rs` | The timer API: the timer of the vault, the start of a phase, and the stop |
@@ -107,8 +108,8 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/dom.ts` | The helpers that build the DOM, the buttons, and the icons |
 | `web/src/dialogs.ts` | The sheets over the page: a dialog, a form in a sheet, and the question before a delete |
 | `web/src/labels.ts` | The names of the lists and of the phases of the timer |
-| `web/src/editor.ts` | The markdown editor of a note, on CodeMirror 6: its own bundle, `editor.js` |
-| `web/vendor/` | The CodeMirror 6 packages, kept in the repository; see its `README.md` |
+| `web/src/editor.ts` | The markdown editor of a note, built on CodeMirror 6. The build makes this file its own bundle, `editor.js`. |
+| `web/vendor/` | The CodeMirror 6 packages, kept in the repository. Its `README.md` lists them. |
 | `web/src/dates.ts` | The counting and the formatting of dates |
 | `web/src/theme.ts` | The theme and the mode of the browser |
 | `web/src/tasks.ts` | A task in a list, and the details of a task |
@@ -119,6 +120,12 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `web/src/views/templates.ts` | The templates of the notes: the list, and the forms that make, edit, and delete one |
 | `web/src/views/common.ts` | The parts that the views share: the list of tasks, the headings, and the groups |
 | `web/tsconfig.json` | The settings of `tsc`, which checks the types |
+
+To list the files, run this command from the repository root:
+
+```sh
+ls crates/cairn-serve crates/cairn-serve/src crates/cairn-serve/src/api crates/cairn-serve/src/timer crates/cairn-serve/src/write crates/cairn-serve/web crates/cairn-serve/web/src crates/cairn-serve/web/src/views crates/cairn-serve/web/worker
+```
 
 ## Other directories
 

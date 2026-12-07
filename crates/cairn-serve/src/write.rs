@@ -1,6 +1,6 @@
-//! The write API: the small edits of the web app. Each request calls the
-//! same `cairn-core` operation as the command of `cairn` that does the same
-//! thing, so the rules are the same.
+//! The write API makes the small edits of the web app. Each request calls
+//! the same `cairn-core` operation as the command of `cairn` that does the
+//! same thing, so the rules are the same.
 //!
 //! A request names a task by its reference with the code of its line, such
 //! as `todo:3:k7q`, from the answer that the browser shows. If the line
@@ -138,7 +138,7 @@ struct SaveNoteBody {
     /// The vault path of the note, such as `notes/202611271030-tiles.md`.
     path: String,
     /// The text of the file when the browser read it. If the file has
-    /// another text now, nothing is saved.
+    /// another text now, the server saves nothing.
     base: String,
     /// The new text of the whole file.
     text: String,
@@ -345,9 +345,9 @@ async fn new_folder(
     .await
 }
 
-/// Replaces the whole text of a note. A note that another program changed
-/// after the browser read it is not saved: `cairn-core` checks the path
-/// and the text that the browser read.
+/// Replaces the whole text of a note. The server does not save a note that
+/// another program changed after the browser read it. `cairn-core` checks
+/// the path and the text that the browser read.
 async fn save_note_text(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SaveNoteBody>,
@@ -359,8 +359,8 @@ async fn save_note_text(
     .await
 }
 
-/// Removes the file of a note. A note that another program changed after
-/// the browser read it is not removed.
+/// Removes the file of a note. The server does not remove a note that
+/// another program changed after the browser read it.
 async fn delete_note(
     State(state): State<Arc<AppState>>,
     Json(body): Json<DeleteNoteBody>,
@@ -433,7 +433,7 @@ struct TemplateName {
 struct SaveTemplateBody {
     name: String,
     /// The text of the file when the browser read it. If the file has
-    /// another text now, nothing is saved.
+    /// another text now, the server saves nothing.
     base: String,
     /// The new text of the whole file.
     text: String,

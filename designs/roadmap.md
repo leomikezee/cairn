@@ -41,9 +41,10 @@ The commands are in three groups:
   template commands.
 - `cairn pomo` has every pomodoro command. Phase 3 added it.
 
-Three commands are outside the groups: `cairn init` creates a vault,
+Four commands are outside the groups. `cairn init` creates a vault,
 `cairn skill` prints the skill for an LLM, and `cairn tui` opens the
-full-screen interface.
+full-screen interface. `cairn serve` serves the web app, and phase 4
+added it.
 
 `scripts/bench-index.sh` measured the commands on a large vault. Cairn does
 not need the index cache yet.
@@ -76,7 +77,9 @@ Phase 4 is complete. It delivered these parts:
   phone.
 - Capture, inbox processing, task lists, notes with wikilinks and
   backlinks, the agenda, and small edits.
-- [Architecture](architecture.md#how-cairn-serve-works) has the server.
+
+[Architecture](architecture.md#how-cairn-serve-works) explains how the
+server works.
 
 Phase 4 was built in steps. Each step ended with something that you can
 run. The [command reference](../docs/command-reference.md#web-app-settings)

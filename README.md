@@ -18,9 +18,8 @@ the vault.
 
 ## What exists now
 
-The core library, the `cairn` command, and the full-screen interface exist.
-The web app is in progress. The [roadmap](designs/roadmap.md) lists the
-phases.
+The core library, the `cairn` command, the full-screen interface, and the
+web app exist. The [roadmap](designs/roadmap.md) lists the phases.
 
 Cairn does not sync vaults itself. Use git, Syncthing, or a cloud drive to
 sync the vault folder across devices.
@@ -66,7 +65,7 @@ These documents have the details:
 | `designs/` | The architecture and the roadmap |
 | `docs/` | Guides and reference for people who work on Cairn |
 | `skills/cairn/` | A skill that teaches an LLM the vault format and the commands |
-| `scripts/` | The smoke test and the benchmark of the `cairn` command |
+| `scripts/` | The smoke test and the benchmark of the `cairn` command, and the script that fetches the CodeMirror packages |
 | `nix/` | The NixOS module and the Home Manager module |
 | `AGENTS.md` | Rules for coding agents that work in this repository |
 
@@ -108,8 +107,8 @@ cannot change it. Without `settings`, the module writes no config file,
 and `cairn init` writes one as usual.
 
 The Home Manager module can also run the web app, `cairn serve`, as a
-service of the user: a systemd user service on Linux and a launchd agent on
-macOS. The theme and the address can be in `settings`:
+service of the user. The service is a systemd user service on Linux and a
+launchd agent on macOS. The theme and the address can be in `settings`:
 
 ```nix
 programs.cairn = {
@@ -146,10 +145,11 @@ services.cairn-serve = {
 
 The token file holds the token and nothing else. Both modules read it when
 the service starts, so the token never goes into the Nix store. Give the
-path as a string, so that Nix does not copy the file into the store. To
-install the app on a phone, reach the server over HTTPS, for example with
-`tailscale serve` or a reverse proxy, because a phone installs a web app
-only from HTTPS. The
+path as a string, so that Nix does not copy the file into the store.
+
+A phone installs a web app only from HTTPS. To install the app on a phone,
+reach the server over HTTPS, for example with `tailscale serve` or a
+reverse proxy. The
 [command reference](docs/command-reference.md#web-app-settings) has the
 details.
 

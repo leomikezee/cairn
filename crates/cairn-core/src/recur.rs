@@ -131,8 +131,8 @@ pub fn next_occurrence(task: &Task, completed_on: Date) -> Option<Task> {
 }
 
 /// Returns the first date that is a whole number of intervals after
-/// `anchor` and after `completed_on`. A task completed late then keeps its
-/// rhythm, on the same weekday or the same day of the month, and the next
+/// `anchor` and after `completed_on`. A task that a person completes late
+/// then stays on the same weekday or the same day of the month. The next
 /// task is not overdue at once. Returns `None` if the date is outside the
 /// supported years.
 ///
@@ -235,8 +235,9 @@ mod tests {
 
     #[test]
     fn a_late_strict_repeat_catches_up_past_the_date_of_completion() {
-        // Three weeks late. The next date is the first Friday after the
-        // completion, so the task keeps its weekday and is not overdue.
+        // The task is three weeks late. The next date is the first Friday
+        // after the completion, so the task keeps its weekday and is not
+        // overdue.
         let task = Task::parse("Water plants due:2026-11-06 rec:+1w");
         let next = next_occurrence(&task, d("2026-11-27")).unwrap();
         assert_eq!(next.to_string(), "Water plants due:2026-12-04 rec:+1w");

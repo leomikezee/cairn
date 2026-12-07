@@ -107,9 +107,9 @@ fn find<'a>(index: &'a NoteIndex, target: &str) -> CliResult<&'a Note> {
     }
 }
 
-/// Returns the line of a note in a list: its id in a column of a width,
-/// and its label. A new journal note has no label yet, so its line is the
-/// id alone.
+/// Returns the line of a note in a list: its id in a column of `width`
+/// characters, and its label. A new journal note has no label yet, so its
+/// line is the id alone.
 fn note_line(note: &Note, width: usize) -> String {
     let line = format!("{:<width$}  {}", note.id, note.label());
     line.trim_end().to_string()
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(file(dir, "journal/2026-11-27.md"), "# Friday\n\nNotes.\n");
 
         // A date selects another day. A text that is not a date is an
-        // error, and no file is written.
+        // error, and the command writes no file.
         assert_eq!(
             cairn(dir, &["note", "journal", "2026-12-01", "--no-edit"]).unwrap(),
             "journal/2026-12-01.md\n"

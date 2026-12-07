@@ -137,7 +137,7 @@ makes the interval strict.
 | Tag | The next task is one interval after |
 |---|---|
 | `rec:2w` | The date of completion |
-| `rec:+2w` | The previous due date. If the task has no due date, the defer date. If the task has neither, the date of completion. If that date plus one interval is not after the date of completion, Cairn adds more intervals until the date is after it. A task completed late then keeps its rhythm. |
+| `rec:+2w` | The previous due date. If the task has no due date, the defer date. If the task has neither, the date of completion. If that date plus one interval is not after the date of completion, Cairn adds more intervals until the date is after it. A task that you complete late then keeps its schedule. |
 
 When you complete a repeating task, Cairn moves the completed task to
 `done.txt` and puts the next task on its line.

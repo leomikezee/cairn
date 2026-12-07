@@ -1,8 +1,8 @@
 # Vendored packages
 
 The markdown editor of the web app (`web/src/editor.ts`) uses
-[CodeMirror 6](https://codemirror.net/). Its packages are kept here in the
-layout of npm, so the build bundles them with esbuild and never runs npm.
+[CodeMirror 6](https://codemirror.net/). This folder keeps its packages in
+the layout of npm, so the build bundles them with esbuild and never runs npm.
 `build.rs` makes `editor.js` from them, a bundle of its own that the app
 loads only when a person edits a note.
 
@@ -20,7 +20,8 @@ scripts/vendor-codemirror.sh
 The script checks the SHA-256 of each file against the hash that jsDelivr
 lists for the npm package.
 
-All the packages are under the MIT license; each has its `LICENSE` file.
+All the packages are under the MIT license. Each package has its `LICENSE`
+file.
 
 | Package | Version |
 |---|---|

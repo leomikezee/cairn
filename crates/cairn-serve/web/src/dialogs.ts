@@ -4,7 +4,7 @@
 import { busy, button, errorText, h, replace, type Child } from "./dom";
 
 /**
- * Builds a sheet: a dialog that opens over the page. A press outside the
+ * Builds a sheet, a dialog that opens over the page. A press outside the
  * sheet closes it, as Esc does.
  */
 export function sheet(kind: string, label: string, ...children: (Child | Child[])[]): HTMLDialogElement {
@@ -25,7 +25,7 @@ export function sheet(kind: string, label: string, ...children: (Child | Child[]
   return dialog;
 }
 
-/** Opens a sheet that is made for one use: it leaves the page when it closes. */
+/** Opens a sheet that is made for one use. The sheet leaves the page when it closes. */
 export function openSheet(dialog: HTMLDialogElement): void {
   dialog.addEventListener("close", () => dialog.remove());
   document.body.appendChild(dialog);
@@ -51,8 +51,8 @@ export interface FormOptions {
   submitLabel: string;
   /**
    * Sends the form. The sheet closes after it. An error shows in the form
-   * and the sheet stays open: a message under the open sheet would be
-   * hidden.
+   * and the sheet stays open, because a message under the open sheet would
+   * be hidden.
    */
   submit: () => Promise<void>;
 }

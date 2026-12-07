@@ -1,6 +1,6 @@
-//! Bundles the TypeScript of the web UI with esbuild: the app and the
-//! service worker of the PWA. The server embeds the bundles, so the `cairn`
-//! binary serves the whole app.
+//! Bundles the TypeScript of the web UI with esbuild. The bundles are the
+//! app, the markdown editor, and the service worker of the PWA. The server
+//! embeds the bundles, so the `cairn` binary serves the whole app.
 //!
 //! esbuild comes from `flake.nix`. The environment variable `ESBUILD` can
 //! name another esbuild program.
@@ -24,9 +24,9 @@ const BUNDLES: [(&str, &str, &str); 3] = [
     ("web/worker/sw.ts", "sw.js", "iife"),
 ];
 /// The packages that the repository keeps, such as CodeMirror. They are in
-/// the layout of npm, so esbuild finds the imports between them, and
-/// `NODE_PATH` lets it find the imports of `web/src/` too. No npm runs in a
-/// build. `scripts/vendor-codemirror.sh` fetches them again.
+/// the layout of npm, so esbuild finds the imports between them.
+/// `NODE_PATH` lets esbuild find the imports of `web/src/` too. No npm runs
+/// in a build. `scripts/vendor-codemirror.sh` fetches them again.
 const VENDOR_DIR: &str = "web/vendor/node_modules";
 /// The environment variable that names the esbuild program.
 const ESBUILD_VARIABLE: &str = "ESBUILD";

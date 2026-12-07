@@ -2,9 +2,9 @@
 // move to another list, and delete. Each one calls the API, shows what
 // happened, and draws the view again with the files as they are now.
 //
-// The messages are written here, not taken from the server: the server
-// answers with the short lines of the terminal, and the app knows which
-// action the person took.
+// This module writes the messages and does not take them from the server.
+// The server answers with the short lines of the terminal, and the app
+// knows which action the person took.
 
 import { completeTask, deleteTask, editTask, moveTask, reopenTask, type ListName, type Task } from "./api";
 import { shortDate } from "./dates";
@@ -149,8 +149,8 @@ function editForm(ctx: Context, task: Task, bar: HTMLElement): HTMLElement {
 }
 
 /**
- * Edits the line of a task in its row: the line becomes a field. Enter, or
- * a press elsewhere, saves a changed line; Esc puts the row back.
+ * Edits the line of a task in its row. The line becomes a field. Enter, or
+ * a press elsewhere, saves a changed line. Esc puts the row back.
  */
 export function inlineEdit(ctx: Context, task: Task, item: HTMLElement): void {
   const main = item.querySelector(".row-main");

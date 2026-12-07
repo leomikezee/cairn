@@ -6,9 +6,9 @@ use crate::query::{Filter, Show};
 use crate::task::{CONTEXT_PREFIX, Task};
 use crate::vault::{Entry, ListKind, Vault};
 
-/// The number of days that a review looks at, today included: the days
-/// from today on for due dates, and the days up to today for completed
-/// tasks.
+/// The number of days that a review looks at, today included. For due
+/// dates, the days run from today on. For completed tasks, the days run up
+/// to today.
 pub const REVIEW_DAYS: i64 = 7;
 
 /// The reason that a group of tasks is in the review.
@@ -113,7 +113,7 @@ impl Vault {
             })
             .copied()
             .collect();
-        // The latest first. The sort is stable, so tasks of one day keep
+        // Put the latest first. The sort is stable, so tasks of one day keep
         // the order of the lists and the files.
         done.sort_by_key(|entry| std::cmp::Reverse(entry.task.completion_date()));
 

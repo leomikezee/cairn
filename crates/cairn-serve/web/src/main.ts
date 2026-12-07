@@ -1,7 +1,7 @@
-// The entry point of the web UI. It reads the status and the settings,
-// builds the frame and the timer, draws the view of the address after `#`,
-// such as `#/next` or `#/agenda/month?date=2026-11-01`, and listens for the
-// live updates of the server.
+// The entry point of the web UI. It reads the status and the settings, and
+// builds the frame and the timer. It draws the view of the address after
+// `#`, such as `#/next` or `#/agenda/month?date=2026-11-01`. It also
+// listens for the live updates of the server.
 
 import {
   EVENTS_PATH,
@@ -97,8 +97,8 @@ function editing(): boolean {
 
 /**
  * True while the person reads the details of something, types, or edits a
- * note. A drawing then waits, so that nothing moves under the hands of the
- * person.
+ * note, or while a sheet is open. The app then draws nothing, so that the
+ * view does not change while the person uses it.
  */
 function occupied(shell: Shell): boolean {
   return (
@@ -111,7 +111,7 @@ function occupied(shell: Shell): boolean {
 
 /**
  * Reads the settings again. The date of the server changes at midnight
- * while the app stays open; the views then show the new day.
+ * while the app stays open. The views then show the new day.
  */
 async function readSettings(app: App): Promise<void> {
   try {
@@ -150,10 +150,9 @@ function typing(target: EventTarget | null): boolean {
 }
 
 /**
- * Follows the live updates. After a change of the vault, the timer and the
- * counts are read again. The view is drawn again too, unless the person
- * reads the details of something or types: then a message says that the
- * vault changed, so that nothing moves under the hands of the person.
+ * Follows the live updates. After a change of the vault, the app reads the
+ * timer and the counts again. The app also draws the view again, unless the
+ * person is occupied with it. See `occupied`.
  */
 function listen(app: App): void {
   if (!("EventSource" in window)) {
@@ -243,7 +242,7 @@ async function start(): Promise<void> {
       try {
         await addTask(text, list);
         notify(`Added to ${LIST_LABELS[list]}`);
-        // A drawing would close the editor of a note; the counts show the new task.
+        // A drawing would close the editor of a note. The counts show the new task.
         if (app !== null && editing()) {
           void counts(app.shell);
         } else if (app !== null) {

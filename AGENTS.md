@@ -108,10 +108,10 @@ has the table of the front ends, with the UI of each one and its access to
   There are no native phone apps.
 - Write the web UI in plain TypeScript, with no framework and no npm
   packages. `esbuild` bundles it in the build script of `cairn-serve`.
-  The one exception is the markdown editor of notes: CodeMirror 6, kept in
-  `crates/cairn-serve/web/vendor/` and fetched again only with
-  `scripts/vendor-codemirror.sh`. A build never runs npm. Ask before
-  adding another package.
+  The one exception is CodeMirror 6, for the markdown editor of notes.
+  Its packages are in `crates/cairn-serve/web/vendor/`, and only
+  `scripts/vendor-codemirror.sh` fetches them again. A build never runs
+  npm. Ask before adding another package.
 - Put logic that two front ends need in `cairn-core`. The web UI shows
   what the API returns and does not repeat a rule of the vault format.
 

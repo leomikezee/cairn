@@ -115,25 +115,25 @@ pub struct Areas {
     /// The row of tab names at the top.
     pub tabs: Rect,
     /// The frame of the folder above the shown folder, in the Notes tab of
-    /// a wide terminal. `None` in every other case.
+    /// a wide terminal. It is `None` in every other case.
     pub parent_frame: Option<Rect>,
     /// The inner part of [`Areas::parent_frame`].
     pub parent: Option<Rect>,
     /// The frame of the list of the tab.
     pub list_frame: Rect,
-    /// The bar with the names of the views, in the Agenda tab. `None` in
-    /// every other tab. The bar is the first row inside the frame of the
+    /// The bar with the names of the views, in the Agenda tab. It is `None`
+    /// in every other tab. The bar is the first row inside the frame of the
     /// list.
     pub views: Option<Rect>,
     /// The inner part of [`Areas::list_frame`], below the bar of the views.
     pub list: Rect,
-    /// The frame of the details of the selected row. `None` in a narrow
-    /// terminal.
+    /// The frame of the details of the selected row. It is `None` in a
+    /// narrow terminal.
     pub detail_frame: Option<Rect>,
     /// The inner part of [`Areas::detail_frame`].
     pub detail: Option<Rect>,
-    /// The frame of the preview of a note, above the details pane. `None`
-    /// while the list shows no note, and in a narrow terminal.
+    /// The frame of the preview of a note, above the details pane. It is
+    /// `None` while the list shows no note, and in a narrow terminal.
     pub preview_frame: Option<Rect>,
     /// The inner part of [`Areas::preview_frame`].
     pub preview: Option<Rect>,
@@ -176,7 +176,7 @@ pub enum Hit {
     Day(Date),
     /// A pane, at a place of it without a row: its border, or the space
     /// below its last row. The preview of a note has no rows, so every
-    /// place of it is this.
+    /// place of the preview is its pane.
     Pane(Focus),
 }
 
@@ -554,11 +554,11 @@ fn offset_for(selected: usize, height: u16) -> usize {
 /// What a press of the mouse on a scrollbar does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarPress {
-    /// The arrow at the top: one row up.
+    /// The arrow at the top. It scrolls the pane one row up.
     Up,
-    /// The arrow at the bottom: one row down.
+    /// The arrow at the bottom. It scrolls the pane one row down.
     Down,
-    /// The track: the pane goes to this position, and a drag starts.
+    /// The track. The pane goes to this position, and a drag starts.
     To(usize),
 }
 
@@ -675,9 +675,9 @@ fn draw_scrollbar(frame: &mut Frame, outer: Rect, overflow: usize, position: usi
 /// Draws the whole screen. `timer` is the phase of the pomodoro timer and
 /// its line.
 ///
-/// Returns what the drawing measured: how far the preview of a note and
-/// the help screen can scroll. Returns `None` for a screen that is too
-/// small, which shows neither.
+/// Returns what the drawing measured. That is how far the preview of a
+/// note and the help screen can scroll. Returns `None` for a screen that
+/// is too small, which shows neither.
 pub fn draw(
     frame: &mut Frame,
     app: &App,
@@ -807,8 +807,8 @@ fn draw_list(frame: &mut Frame, app: &App, areas: &Areas, list_state: &mut ListS
     let selected = (!app.rows().is_empty()).then(|| app.selected());
     match app.list_scroll() {
         // The mouse wheel scrolled the list. The list stays where the wheel
-        // put it, and the selected row is marked only while it is in view.
-        // A list that marks a row scrolls to that row.
+        // put it, and it marks the selected row only while the row is in
+        // view. A list that marks a row scrolls to that row.
         Some(offset) => {
             let offset = offset.min(list_overflow(app, areas));
             *list_state.offset_mut() = offset;
@@ -922,8 +922,8 @@ fn help_layout(app: &App, screen: Rect) -> HelpLayout {
         lines.into_iter().map(Line::from).collect()
     };
     let content_width = |lines: &[Line]| lines.iter().map(Line::width).max().unwrap_or(0);
-    // As few columns as the height allows, and fewer while they are wider
-    // than the screen.
+    // Use as few columns as the height allows, and fewer while the columns
+    // are wider than the screen.
     let mut columns = entries.len().div_ceil(most_rows).max(1);
     let mut lines = in_columns(columns);
     while columns > 1 && content_width(&lines) > most_width {
@@ -1099,7 +1099,7 @@ fn preview_lines(app: &App) -> Option<Vec<Line<'static>>> {
     if let Some(lines) = app.external_preview() {
         return Some(app.theme().external(lines.to_vec()));
     }
-    // The lines above the text: the title is bold, and the type and the
+    // In the lines above the text, the title is bold, and the type and the
     // tags are dim.
     let mut lines: Vec<Line<'static>> = app
         .preview_header()?
@@ -1148,8 +1148,8 @@ pub fn preview_overflow(app: &App, areas: &Areas) -> usize {
     overflow_rows(&lines, area)
 }
 
-/// Draws the first column of the Notes tab: the folder above the shown
-/// folder, with the shown folder marked.
+/// Draws the first column of the Notes tab. The column shows the folder
+/// above the shown folder, with the shown folder marked.
 fn draw_parent(frame: &mut Frame, app: &App, area: Rect) {
     let rows = app.parent_rows();
     let theme = app.theme();
@@ -1250,8 +1250,8 @@ fn draw_calendar(
             cells.push((*date, area.intersection(cell_area)));
         }
     }
-    // The selected day is drawn last, so that its border stands out on
-    // every side, also on the lines that it shares.
+    // Draw the selected day last, so that its border stands out on every
+    // side, also on the lines that it shares.
     cells.sort_by_key(|(date, _)| *date == day);
     for (date, cell_area) in cells {
         // The number of the day is in the top border.
@@ -1272,7 +1272,7 @@ fn draw_calendar(
     }
 }
 
-/// Returns the style of the number of a day in a grid: today is bold and
+/// Returns the style of the number of a day in a grid. Today is bold and
 /// underlined, and the selected day is reversed.
 fn day_style(date: Date, today: Date, selected: Date) -> Style {
     let style = if date == today {

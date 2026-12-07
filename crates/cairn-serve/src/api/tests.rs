@@ -196,7 +196,7 @@ async fn a_day_has_its_tasks_its_journal_note_and_its_sessions() {
 #[tokio::test]
 async fn a_week_has_its_seven_days_from_monday() {
     let dir = vault();
-    // Without a date, the week of today, a Friday.
+    // Without a date, the answer is the week of today, a Friday.
     let (status, week) = get(dir.path(), "/api/week").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(

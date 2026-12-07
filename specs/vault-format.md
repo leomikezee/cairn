@@ -180,11 +180,11 @@ task = "Order the tiles +kitchen"
 
 | Key | Value |
 |---|---|
-| `phase` | A text: `work`, `short-break`, or `long-break` |
-| `started_at` | A whole number: the start, in seconds after 1970-01-01 00:00 UTC. Every device computes the end from this value, in any time zone. |
-| `seconds` | A whole number: the length of the phase in seconds, 1 or more |
-| `started_local` | A text: the start as `YYYY-MM-DD HH:MM` in your time zone. The line in the log gets this time. The value is a text in quotes, not a TOML date. |
-| `task` | Optional. A text: for a work session, the text of the task, as in the log. |
+| `phase` | One of the texts `work`, `short-break`, or `long-break` |
+| `started_at` | The start, as a whole number of seconds after 1970-01-01 00:00 UTC. Every device computes the end from this value, in any time zone. |
+| `seconds` | The length of the phase, as a whole number of seconds, 1 or more |
+| `started_local` | The start, as a text in the form `YYYY-MM-DD HH:MM` in your time zone. The line in the log gets this time. The value is a text in quotes, not a TOML date. |
+| `task` | Optional. A text. For a work session, the value is the text of the task, as in the log. |
 
 - The file has these keys and no other key. A key that the table does
   not list makes the file not valid.
@@ -238,8 +238,8 @@ hide_tags = []
   `[agenda]` is the agenda. [Hidden tasks](#hidden-tasks) has the rules.
 - A missing file means the defaults. A setting or a table that the file
   leaves out takes its default. An empty list hides nothing.
-- A setting or a table that the table above does not name is an error. A front
-  end then reports the error and does not guess.
+- A setting or a table that the table above does not name is an error. A
+  front end then reports the error and does not guess.
 - The settings of one device, such as the editor or the colors of a
   terminal, are not in this file. Each front end keeps them outside the
   vault.
@@ -278,8 +278,8 @@ To write a file, Cairn first writes a temporary file in the same folder.
 If the file is a symbolic link, the folder is the folder of the file that
 the link points to, which can be outside the vault. The name of the
 temporary file is `.cairn-<random>.tmp`. Cairn then renames the temporary
-file to the final name. A crash can leave a temporary file
-behind. You can delete it.
+file to the final name. A crash can leave a temporary file behind. You can
+delete it.
 
 ## State outside the vault
 

@@ -16,8 +16,8 @@ const DEFAULT_LISTS: [ListKind; 2] = [ListKind::Inbox, ListKind::Todo];
 
 pub fn run(command: TaskCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
     let mut vault = Vault::load(&ctx.storage)?.with_rules(ctx.settings.rules());
-    // The lines about a change. The command prints them after the save, so
-    // that it reports only what is in the files.
+    // `report` holds the lines about a change. The command prints them after
+    // the save, so that it reports only what is in the files.
     let mut report: Vec<String> = Vec::new();
     match command {
         TaskCommand::Add { list, top, text } => {
@@ -392,7 +392,7 @@ mod tests {
              Quote due:2026-12-25 @waiting t:2026-12-20\n",
         )
         .unwrap();
-        // With the default config, the agenda hides the task with
+        // With the default settings, the agenda hides the task with
         // `@someday`. It shows the waiting and deferred task, in the run
         // with 30 days.
         //
@@ -408,7 +408,7 @@ mod tests {
         assert!(all.contains("Quote due:2026-12-25"), "{all}");
         assert!(!all.contains("Sail"), "{all}");
 
-        // `list` hides nothing with the default config.
+        // `list` hides nothing with the default settings.
         let listed = cairn(dir, &["task", "list"]).unwrap();
         assert_eq!(listed.lines().count(), 5, "{listed}");
     }

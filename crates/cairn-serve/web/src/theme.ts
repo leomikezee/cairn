@@ -1,6 +1,6 @@
 // The look of the app. The server sends the default from its config file,
 // and this browser can choose another one and keep it. A theme changes only
-// the styles: app.css has the values of each theme.
+// the styles. The file app.css has the values of each theme.
 
 export type ThemeName = "cairn" | "material";
 export type Mode = "auto" | "light" | "dark";

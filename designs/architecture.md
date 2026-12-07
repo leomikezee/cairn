@@ -59,12 +59,13 @@ The terminal works offline on a local folder.
   starts the server. The server uses `axum` on `tokio`.
 - **The web UI.** The source is plain TypeScript in
   `crates/cairn-serve/web/`, with no framework and no npm packages, except
-  CodeMirror 6 for the markdown editor of notes. The repository keeps its
-  files in `web/vendor/`, so no build runs npm, and the app loads the
-  editor as a bundle of its own only when a person edits a note. The
-  build script of `cairn-serve` runs `esbuild` to bundle the source, and the
-  `cairn` binary embeds the bundle, the HTML, the CSS, and the icons. One
-  binary therefore serves the whole app. `tsc --noEmit` checks the types.
+  CodeMirror 6 for the markdown editor of notes. The repository keeps the
+  CodeMirror files in `web/vendor/`, so no build runs npm. The app loads
+  the editor as a bundle of its own, and only when a person edits a note.
+  The build script of `cairn-serve` runs `esbuild` to bundle the source,
+  and the `cairn` binary embeds the bundles, the HTML, the CSS, and the
+  icons. One binary therefore serves the whole app. `tsc --noEmit` checks
+  the types.
 - **The API.** The browser reads and changes the vault through a JSON API
   under `/api/`. Each request that changes the vault calls the same
   `cairn-core` operation as the command, so the rules are the same.
@@ -74,8 +75,9 @@ The terminal works offline on a local folder.
   again. The timer comes from `pomodoro.state` in the vault.
 - **Access.** The server listens on `127.0.0.1` by default, so only the
   computer that runs it can open the app. To listen on another address,
-  such as a home network or a VPN, the config file must set a secret
-  token. A browser enters the token once and keeps it in a cookie. The
+  such as a home network or a VPN, the server needs a secret token, from
+  the config file or from the `CAIRN_TOKEN` environment variable. A
+  browser enters the token once and keeps it in a cookie. The
   server does not serve HTTPS. For a phone, use a VPN or a reverse proxy
   that adds HTTPS, because a PWA needs HTTPS outside `localhost`.
 
@@ -91,11 +93,11 @@ Instead, Cairn does four things that help external sync tools:
 
 - **Atomic file writes.** Cairn writes a temporary file in the same folder
   and renames it into place. A sync tool never reads a partial file.
-- **File watching.** Long-running front ends (the full-screen terminal
-  interface and `cairn serve`) watch the vault folder and reload when
-  another program changes a file.
+- **File watching.** The front ends that run for a long time, the
+  full-screen terminal interface and `cairn serve`, watch the vault folder
+  and show the change when another program changes a file.
 - **Minimal diffs.** Lossless parsing and stable line order ensure that an
-  edit touches only the line that you changed. Git history stays readable,
+  edit changes only the line that you changed. Git history stays readable,
   and external three-way merges have fewer conflicts.
 - **No hidden database.** Every piece of vault data is in the plain-text
   files, and device state is outside the vault.
@@ -146,7 +148,7 @@ Cairn uses an existing, well-maintained crate where one fits:
 | 干支 calendar and solar terms | `tyme4rs` |
 | Markdown and wikilinks | `pulldown-cmark` |
 | Front matter | `serde_yaml_ng` |
-| The settings file of a vault | `toml` |
+| The settings file and the timer file of a vault | `toml` |
 | Note templates | `handlebars` |
 | Error types | `thiserror` |
 | Atomic file writes | `tempfile` |
@@ -213,9 +215,10 @@ needs no owner process. If you delete the cache, Cairn builds it again.
 
 Two parts of Cairn do run for a long time. The full-screen terminal
 interface keeps its index in memory and watches the vault for changes.
-`cairn serve`, which phase 4 of the [roadmap](roadmap.md) adds, does the
-same. The other commands do not keep an index in memory and do not watch
-the vault.
+`cairn serve`, which phase 4 of the [roadmap](roadmap.md) added, watches
+the vault too, but it keeps no index and reads the files again for each
+request. The other commands do not keep an index in memory and do not
+watch the vault.
 
 ## Settings that belong to the vault
 
@@ -270,11 +273,11 @@ format specifies the file.
 
 Without a daemon, nothing runs at the moment that a timer ends. A
 notification therefore needs a process that waits. In the terminal, that
-process is `cairn pomo wait`, which sleeps until the end and then runs a
-command from the config file. The full-screen interface and the web app
-show their own notifications while they are open. The
-command at the end of a timer stays in the config file of each device,
-because each device has its own programs.
+process is `cairn pomo wait`, which waits until the end and then runs a
+command from the config file. While they are open, the full-screen
+interface shows in its bottom rows that the phase is over, and the web app
+shows a notification. The command at the end of a timer stays in the
+config file of each device, because each device has its own programs.
 
 ## Planned features that affect the design now
 

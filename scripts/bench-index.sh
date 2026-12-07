@@ -54,7 +54,7 @@ export XDG_CONFIG_HOME="$work/config"
 export XDG_STATE_HOME="$work/state"
 export CAIRN_VAULT="$vault"
 
-# The same seed gives the same vault, so two runs can be compared.
+# The same seed gives the same vault, so you can compare two runs.
 RANDOM=20261127
 
 words=(

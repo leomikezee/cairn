@@ -74,8 +74,8 @@ pub fn items(notes: &[Note], folder: &str, folders: &[String]) -> Vec<Item> {
     items
 }
 
-/// True for a folder that holds notes: not hidden, and not
-/// `notes/templates/`, as the note index reads them.
+/// Returns true for a folder that holds notes. Such a folder is not hidden
+/// and is not `notes/templates/`, as the note index reads the folders.
 fn holds_notes(name: &str, path: &str) -> bool {
     !name.starts_with(HIDDEN_PREFIX) && path != TEMPLATES_DIR
 }
@@ -96,7 +96,8 @@ pub fn folders_in<S: Storage + ?Sized>(storage: &S, folder: &str) -> Result<Vec<
 /// keeps the note index in memory keeps this list beside it.
 pub fn note_folders<S: Storage + ?Sized>(storage: &S) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    // Only the folders of notes that exist: a vault can lack `journal/`.
+    // Start from the folders of notes that exist, because a vault can lack
+    // `journal/`.
     let mut pending: Vec<String> = folders_in(storage, VAULT_ROOT)?
         .into_iter()
         .filter(|path| NOTE_DIRS.contains(&path.as_str()))
@@ -126,11 +127,12 @@ pub fn parent(folder: &str) -> Option<&str> {
 }
 
 /// Returns the folder below `notes/` that a new note or a new folder gets
-/// when a front end shows `folder`, as [`crate::note::NewNote`] and
-/// [`crate::note::create_folder`] take it: an empty text for `notes`
-/// itself, and `projects/kitchen` for `notes/projects/kitchen`. Returns
-/// `None` for a folder that takes no new note, which is `journal/`, a
-/// folder below it, and `notes/templates/`.
+/// when a front end shows `folder`. [`crate::note::NewNote`] and
+/// [`crate::note::create_folder`] take the result. The result is an empty
+/// text for `notes` itself, and `projects/kitchen` for
+/// `notes/projects/kitchen`. Returns `None` for a folder that takes no new
+/// note. Such a folder is `notes/templates`, a folder below it, and every
+/// folder outside `notes`, such as `journal`.
 pub fn below_notes(folder: &str) -> Option<&str> {
     if folder == NOTES_DIR {
         return Some("");

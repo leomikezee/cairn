@@ -113,8 +113,8 @@ struct Key {
     /// True for a `Ctrl+...` key chord.
     control: bool,
     action: Action,
-    /// True if the bottom rows show the key. An arrow key that does the
-    /// same as a letter is not shown.
+    /// True if the bottom rows show the key. They do not show an arrow key
+    /// that does the same as a letter.
     shown: bool,
 }
 
@@ -263,10 +263,10 @@ struct Situation {
     focus: Focus,
     /// The list pane has the focus.
     in_list: bool,
-    /// The focus is on a grid of days: the list pane of the month view or
-    /// of the year view.
+    /// The focus is on a grid of days. That is the list pane of the month
+    /// view or of the year view.
     grid: bool,
-    /// The view of the Agenda tab. `None` in another tab.
+    /// The view of the Agenda tab. It is `None` in another tab.
     view: Option<AgendaView>,
     /// The focus is on the folders of the Notes tab, in the list pane.
     browser: bool,
@@ -278,8 +278,8 @@ struct Situation {
     target: bool,
     /// The selected row is a note.
     note: bool,
-    /// The list of the selected task. `None` if the selected row is not a
-    /// task.
+    /// The list of the selected task. It is `None` if the selected row is
+    /// not a task.
     task: Option<ListKind>,
     /// The list has the focus, and its tasks are in the order of their
     /// file.
@@ -376,8 +376,8 @@ impl Situation {
         !self.input && !self.confirm && self.moving.is_none() && !self.picking_template
     }
 
-    /// The Agenda tab shows a view with a date: every view except the
-    /// schedule.
+    /// The Agenda tab shows a view with a date. Every view except the
+    /// schedule has one.
     fn dated(&self) -> bool {
         self.view.is_some_and(AgendaView::is_dated)
     }
@@ -449,8 +449,8 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('t', MoveTo(ListKind::Todo))], |s| {
             When::Shown("todo").when(s.moving.is_some_and(|from| from != ListKind::Todo))
         }),
-        // `x` and not `d`, as `x` completes a task outside the question,
-        // and `d` deletes one.
+        // The key is `x` and not `d`, because `x` completes a task outside
+        // the question, and `d` deletes one.
         bind(vec![letter('x', MoveTo(ListKind::Done))], |s| {
             When::Shown("done").when(s.moving.is_some_and(|from| from != ListKind::Done))
         }),
@@ -566,8 +566,8 @@ fn table() -> Vec<Binding> {
         ),
         // Where no other row has them, `h` and `l` and the arrow keys give
         // the focus to the pane at the left or at the right. In a list, `l`
-        // goes to the details or to the preview of a note. This is also
-        // true on a note in the folders, where `l` has no folder to open.
+        // goes to the details or to the preview of a note. `l` does the
+        // same on a note in the folders, where it has no folder to open.
         // From the details or the preview, `h` goes back to the list.
         bind(
             vec![letter('l', FocusSide(1)), hidden(Right, FocusSide(1))],
@@ -635,8 +635,8 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('T', Ask(Prompt::NewTemplate))], |s| {
             When::shown_or_help(s.tab == Tab::Notes, "new template").when(s.normal())
         }),
-        // `N` makes a folder where `n` puts a note: in the folder that the
-        // Notes tab shows, or in `notes/` from another tab.
+        // `N` makes a folder where `n` puts a note. That is in the folder
+        // that the Notes tab shows, or in `notes/` from another tab.
         bind(vec![letter('N', Ask(Prompt::NewFolder))], |s| {
             When::shown_or_help(s.tab == Tab::Notes, "new folder").when(s.normal())
         }),
@@ -658,7 +658,7 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('e', EditNote)], |s| {
             When::Shown("edit note").when(s.normal() && s.note)
         }),
-        // The capital letter undoes the small letter: X opens a completed
+        // The capital letter undoes the small letter. X opens a completed
         // task again.
         bind(vec![letter('x', Complete), letter('X', Reopen)], |s| {
             When::shown_if(s.task.is_some(), "done").when(s.normal())
@@ -721,8 +721,9 @@ fn table() -> Vec<Binding> {
         bind(vec![letter('r', Reload)], |s| {
             When::Help("reload").when(s.normal())
         }),
-        // A plain key, not Ctrl+, as in other programs: a terminal may keep
-        // Ctrl+, for its own settings, and many terminals cannot send it.
+        // The key is a plain `,` and not Ctrl+, as it is in other programs.
+        // A terminal may keep Ctrl+, for its own settings, and many
+        // terminals cannot send it.
         bind(vec![letter(',', EditConfig)], |s| {
             When::Help("config").when(s.normal())
         }),
@@ -730,7 +731,7 @@ fn table() -> Vec<Binding> {
             When::Help("vault settings").when(s.normal())
         }),
         // Esc goes back one level, and never quits. The word says what it
-        // does now. With nothing to go back from, the key still works: it
+        // does now. With nothing to go back from, the key still works. It
         // says in the status line that q quits.
         bind(vec![key(escape, Escape)], |s| {
             if !s.normal() {
@@ -845,8 +846,8 @@ pub fn is_plain(key: KeyEvent) -> bool {
 struct HintKey {
     /// The text of the key on the screen, such as `x`, `Enter`, or `1-6`.
     label: String,
-    /// The key event that a click on the label presses. `None` for a label
-    /// that is not one key, such as `1-6`.
+    /// The key event that a click on the label presses. It is `None` for a
+    /// label that is not one key, such as `1-6`.
     key: Option<KeyEvent>,
 }
 
@@ -1031,7 +1032,7 @@ mod tests {
             other => panic!("{character} does {other:?}"),
         };
 
-        // The Next tab: the task has a project, so the details can have
+        // In the Next tab, the task has a project, so the details can have
         // the focus. l goes there, and h comes back.
         assert!(shown(&app).contains(&"right pane"));
         press(&mut app, 'l');
@@ -1041,8 +1042,8 @@ mod tests {
         assert_eq!(app.focus(), Focus::List);
         assert_eq!(action_for(&app, KeyCode::Right), Some(Action::FocusSide(1)));
 
-        // The Notes tab, on a note in the folders: l goes to the preview,
-        // and h back to the list. h in the list still goes up a folder.
+        // In the Notes tab, on a note in the folders, l goes to the preview,
+        // and h goes back to the list. h in the list still goes up a folder.
         app.set_tab(Tab::Notes);
         assert!(app.browser());
         assert!(matches!(
@@ -1065,8 +1066,8 @@ mod tests {
                 .find(|entry| entry.action == action)
                 .map(|entry| entry.keys)
         };
-        // The Next tab: the arrow keys beside j and k, and Shift+Tab beside
-        // Tab. The number keys stay a range.
+        // The Next tab has the arrow keys beside j and k, and Shift+Tab
+        // beside Tab. The number keys stay a range.
         app.set_tab(Tab::Next);
         assert_eq!(line(&app, "help").as_deref(), Some("?"));
         assert_eq!(line(&app, "move").as_deref(), Some("j/k/↓/↑"));
@@ -1076,7 +1077,7 @@ mod tests {
             help(&app).last().map(|entry| entry.keys.as_str()),
             Some("Ctrl+C")
         );
-        // The day view: h and l do what [ and ] do.
+        // In the day view, h and l do what [ and ] do.
         app.set_tab(Tab::Agenda);
         app.set_view(AgendaView::Day);
         assert_eq!(line(&app, "day").as_deref(), Some("[/]/h/l/←/→"));
@@ -1155,8 +1156,8 @@ mod tests {
     #[test]
     fn the_bottom_rows_leave_out_keys_that_another_entry_covers() {
         let mut app = app();
-        // The Next tab: the tab keys, reload, and the archive have no
-        // entry while nothing is completed.
+        // In the Next tab, the tab keys, reload, and the archive have no
+        // entry while no task is completed.
         let next = shown(&app);
         for hidden in ["tab", "reload", "archive"] {
             assert!(!next.contains(&hidden), "{hidden}");

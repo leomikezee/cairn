@@ -1,11 +1,12 @@
-// The markdown editor of a note: CodeMirror 6, from web/vendor/. The build
-// makes this file its own bundle, editor.js, which the app loads only when a
-// person edits a note, so the app itself stays small.
+// The markdown editor of a note or a template. It is CodeMirror 6, from
+// web/vendor/. The build makes this file its own bundle, editor.js. The app
+// loads the bundle only when a person edits a note or a template, so the
+// app itself stays small.
 //
-// The editor knows two parts of the note format besides markdown: the YAML
-// front matter at the top, which it shows as metadata and not as a heading,
-// and the [[wikilinks]], which it shows as links. Its colors come from the
-// CSS variables of the theme, so it follows the theme and the mode.
+// The editor knows two parts of the note format besides markdown. It shows
+// the YAML front matter at the top as metadata and not as a heading. It
+// shows the [[wikilinks]] as links. Its colors come from the CSS variables
+// of the theme, so it follows the theme and the mode.
 
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -28,9 +29,9 @@ export interface NoteEditor {
 export type FormatKind = "heading" | "bold" | "italic" | "list" | "task" | "link" | "wikilink";
 
 export interface EditorOptions {
-  /** Called on Ctrl+S or Cmd+S. */
+  /** The editor calls it on Ctrl+S or Cmd+S. */
   save: () => void;
-  /** Called after each change of the text. */
+  /** The editor calls it after each change of the text. */
   changed: () => void;
 }
 
@@ -38,8 +39,9 @@ const LEFT_BRACKET = 91;
 const RIGHT_BRACKET = 93;
 
 /**
- * The YAML front matter: a `---` line on the first line, up to the next
- * `---` or `...` line. Without it, markdown reads the block as a heading.
+ * The YAML front matter. It starts with a `---` line on the first line and
+ * ends at the next `---` or `...` line. Without this parser, markdown reads
+ * the block as a heading.
  */
 const frontMatter: MarkdownConfig = {
   defineNodes: [{ name: "FrontMatter", block: true, style: tags.meta }],

@@ -435,7 +435,7 @@ impl Palette {
 }
 
 impl Default for Palette {
-    /// The colors without a preset: the 16 colors of the terminal.
+    /// The colors without a preset. They are the 16 colors of the terminal.
     fn default() -> Palette {
         TERMINAL
     }
@@ -565,9 +565,9 @@ impl Theme {
     /// a tab and every details pane use this function, so a task, a
     /// project, a context, and a tag look the same in every place.
     ///
-    /// The row says where its lead ends: the indent and the reference of a
-    /// task, such as `todo:12`, or the label of a line of the details, such
-    /// as `contexts`. The lead is dim.
+    /// The row says where its lead ends. The lead is the indent and the
+    /// reference of a task, such as `todo:12`, or the label of a line of
+    /// the details, such as `contexts`. The lead is dim.
     pub fn row(self, row: &Row, today: Date) -> Line<'static> {
         let text = row.text.clone();
         let (lead, rest) = row
@@ -1062,7 +1062,7 @@ mod tests {
             assert_eq!(settings.preset, Some(preset), "{name}");
             assert_eq!(settings.palette(), preset.palette(), "{name}");
         }
-        // A preset that does not exist is an error, and it names the
+        // A preset that does not exist is an error, and the error names the
         // presets.
         let error = read("solarized").unwrap_err().to_string();
         assert!(
@@ -1074,8 +1074,8 @@ mod tests {
     #[test]
     fn rows_and_day_lines_have_the_style_of_their_kind() {
         let theme = Theme::default();
-        // A row whose first `lead` bytes are its indent and its reference,
-        // or its label.
+        // Returns a row whose first `lead` bytes are its indent and its
+        // reference, or its label.
         let led = |lead: usize, text: &str, kind: RowKind| Row {
             text: text.to_string(),
             kind,

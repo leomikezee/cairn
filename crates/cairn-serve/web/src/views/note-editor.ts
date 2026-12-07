@@ -10,7 +10,7 @@ import type * as EditorModule from "../editor";
 import type { FormatKind } from "../editor";
 import type { Context } from "./common";
 
-/** The address of the bundle of the editor. A variable, so esbuild leaves the import to the browser. */
+/** The address of the bundle of the editor. The `import` takes it from a constant, so esbuild leaves the import to the browser. */
 const EDITOR_URL = "/editor.js";
 
 /** How long the preview waits after a key before it draws the text again, in milliseconds. */
@@ -73,8 +73,8 @@ export function fileActions(
 
 /**
  * Opens the markdown editor of a file in the whole content area. The save
- * sends the text that the app read, so the server refuses it if the file
- * changed in the meantime, and the text in the editor stays.
+ * sends the text that the app read, so the server refuses the save if the
+ * file changed in the meantime. The text in the editor then stays.
  */
 export async function openEditor(ctx: Context, file: EditedFile): Promise<void> {
   ctx.shell.showDetail(null);
@@ -192,7 +192,7 @@ export async function openEditor(ctx: Context, file: EditedFile): Promise<void> 
           class: "icon-button",
           "aria-label": item.label,
           title: item.label,
-          // The editor keeps its selection while the button is pressed.
+          // The editor keeps its selection while a person presses the button.
           onmousedown: (event: MouseEvent) => event.preventDefault(),
           onclick: () => editor.format(item.kind),
         },
@@ -201,7 +201,7 @@ export async function openEditor(ctx: Context, file: EditedFile): Promise<void> 
     ),
   );
   previewButton.addEventListener("click", () => {
-    // `hidden` can also be "until-found" in the DOM types; the preview only uses true and false.
+    // `hidden` can also be "until-found" in the DOM types. The preview uses only true and false.
     const on = preview.hidden === true;
     preview.hidden = !on;
     previewButton.setAttribute("aria-pressed", String(on));

@@ -156,8 +156,8 @@ impl Tab {
 /// the keys for a task work on the pane that has the focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// The first column of the Notes tab: the folder above the shown
-    /// folder.
+    /// The first column of the Notes tab. It shows the folder above the
+    /// shown folder.
     Parent,
     /// The list of the tab.
     List,
@@ -200,8 +200,8 @@ pub enum Drag {
     Row { from: usize, over: usize },
 }
 
-/// What the last drawing of the screen measured. The state needs it to
-/// stop a scroll at the last row, and the numbers depend on the size of the
+/// What the last drawing of the screen measured. The state needs the
+/// numbers to stop a scroll at the last row. They depend on the size of the
 /// terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewport {
@@ -293,8 +293,8 @@ impl AgendaView {
         }
     }
 
-    /// Returns true for a view with a selected day: every view except the
-    /// schedule.
+    /// Returns true for a view with a selected day. Every view except the
+    /// schedule has one.
     pub fn is_dated(self) -> bool {
         self.period().is_some()
     }
@@ -342,8 +342,8 @@ pub struct App {
     /// for the selected day of a grid. [`App::refresh`] and
     /// [`App::select_list`] build them, as they change with the list.
     detail_rows: Vec<Row>,
-    /// The rows of the first column of the Notes tab: the folder above the
-    /// shown folder. [`App::refresh`] builds them.
+    /// The rows of the first column of the Notes tab, which shows the
+    /// folder above the shown folder. [`App::refresh`] builds them.
     parent_rows: Vec<Row>,
     mode: Mode,
     /// The words that the rows must match. An empty value shows every row.
@@ -377,11 +377,11 @@ pub struct App {
     /// The largest value of `preview_scroll`, from the size of the pane.
     preview_limit: usize,
     /// The preview of the selected note from the program that the config
-    /// file names. `None` for the built-in preview.
+    /// file names. It is `None` for the built-in preview.
     external_preview: Option<Vec<Line<'static>>>,
     /// The first row that the list shows, after the mouse wheel scrolled
-    /// the list away from the selected row. `None` while the list follows
-    /// the selection.
+    /// the list away from the selected row. It is `None` while the list
+    /// follows the selection.
     list_scroll: Option<usize>,
     /// The places of the lines between the panes.
     splits: Splits,
@@ -403,8 +403,8 @@ pub struct App {
     /// The screen is too narrow for the panes beside the list, so the
     /// list is the only pane that shows and that can have the focus.
     narrow: bool,
-    /// A pomodoro timer is stored: a phase runs, or is over and not yet
-    /// logged. The bottom rows then offer to stop it.
+    /// A pomodoro timer is stored. A phase runs, or a phase is over and not
+    /// yet logged. The bottom rows then offer to stop it.
     timer: bool,
     pub quit: bool,
 }
@@ -435,7 +435,7 @@ impl App {
             selection_lost: false,
             parent_cursor: 0,
             preview_scroll: 0,
-            // Without a screen, the text of the note is the only limit.
+            // Without a screen, the preview has no limit.
             preview_limit: usize::MAX,
             external_preview: None,
             list_scroll: None,
@@ -480,10 +480,10 @@ impl App {
             .min(self.help_limit);
     }
 
-    /// Takes what the drawing of the screen measured: how far the preview
-    /// of a note and the help screen can scroll down. The event loop sets
-    /// it after each drawing, because it depends on the size of the
-    /// terminal. A scroll that is past its limit goes back to the limit.
+    /// Takes what the drawing of the screen measured. That is how far the
+    /// preview of a note and the help screen can scroll down. The event
+    /// loop sets it after each drawing, because it depends on the size of
+    /// the terminal. A scroll that is past its limit goes back to the limit.
     pub fn set_viewport(&mut self, viewport: Viewport) {
         self.preview_limit = viewport.preview_limit;
         self.preview_scroll = self.preview_scroll.min(viewport.preview_limit);
@@ -514,16 +514,16 @@ impl App {
         {
             return format!("new note ({template})");
         }
-        // The line says where the folder goes, because that is the folder
-        // that the tab shows, or `notes/` from another tab.
+        // The line says where the folder goes. That is the folder that the
+        // tab shows, or `notes/` from another tab.
         if prompt == Prompt::NewFolder {
             return format!("new folder in {}{SEPARATOR}", self.target_note_dir());
         }
         prompt.label().to_string()
     }
 
-    /// Reads the vault again, for changes that another program made. If a
-    /// file cannot be read, the interface keeps everything that it shows.
+    /// Reads the vault again, for changes that another program made. If
+    /// the interface cannot read a file, it keeps everything that it shows.
     pub fn reload<S: Storage + ?Sized>(&mut self, storage: &S) -> CliResult<()> {
         let rules = self.vault.rules().clone();
         self.reload_with_rules(storage, rules)
@@ -554,8 +554,8 @@ impl App {
     /// report from the file watcher. `lists` is true for a change of a todo
     /// file, and `notes` is true for a change of a note. After a write of
     /// the interface itself, the lists on disk are the lists in memory.
-    /// This function then keeps the rows and says nothing. If a file cannot
-    /// be read, the interface keeps everything that it shows.
+    /// This function then keeps the rows and says nothing. If the interface
+    /// cannot read a file, it keeps everything that it shows.
     pub fn reload_changed<S: Storage + ?Sized>(
         &mut self,
         storage: &S,
@@ -670,7 +670,7 @@ impl App {
     /// Without this step, a selection would stay at its position, on
     /// another task, and the next key would act on that task.
     ///
-    /// If the selected task or note is gone, no row takes its place: the
+    /// If the selected task or note is gone, no row takes its place. The
     /// keys for a task or a note do nothing until the person selects a row
     /// again, and the status line says so. Otherwise it says `message`.
     fn refresh_after_reload(&mut self, kept: KeptSelection, message: &str) {
@@ -734,8 +734,8 @@ impl App {
     }
 
     /// Returns the selected row of the pane that has the focus: a row of
-    /// the list, or a row of the details pane. The keys for a task work on
-    /// this row.
+    /// the list, of the details pane, or of the first column of the Notes
+    /// tab. The keys for a task work on this row.
     pub fn current(&self) -> Option<Row> {
         if self.selection_lost {
             return None;
@@ -869,12 +869,13 @@ impl App {
     }
 
     /// Returns the pane at the left of the pane that has the focus, for a
-    /// step of -1, or at its right, for 1. `None` if no pane that can have
-    /// the focus is there.
+    /// step of -1, or at its right, for 1. Returns `None` if no pane that
+    /// can have the focus is there.
     ///
-    /// The panes stand in three columns: the folder above, in the Notes
-    /// tab; the list; and the preview of a note above the details. To the
-    /// right of the list, the preview comes before the details.
+    /// The panes stand in three columns. The first column has the folder
+    /// above, in the Notes tab. The second column has the list. The third
+    /// column has the preview of a note above the details. To the right of
+    /// the list, the preview comes before the details.
     pub fn side_pane(&self, step: isize) -> Option<Focus> {
         let column = |pane: Focus| -> usize {
             match pane {
@@ -904,7 +905,7 @@ impl App {
         clamp_row(self.parent_cursor, self.parent_rows.len())
     }
 
-    /// Opens the selected row of the first column of the Notes tab: a
+    /// Opens the selected row of the first column of the Notes tab. A
     /// folder becomes the shown folder, and a note becomes the selected
     /// note of the folder above. The list has the focus after it.
     fn open_parent_row(&mut self) {
@@ -930,8 +931,9 @@ impl App {
         self.preview_scroll
     }
 
-    /// Scrolls the preview of a note to a line. The preview stops at its
-    /// last line. A drag of its scrollbar uses it.
+    /// Scrolls the preview of a note to a line. The preview stops at the
+    /// limit that the last drawing of the screen measured. A drag of the
+    /// scrollbar of the preview uses this function.
     pub fn scroll_preview_to(&mut self, line: usize) {
         // The screen knows how many rows do not fit in the pane, and the
         // preview does not scroll past them.
@@ -951,7 +953,7 @@ impl App {
     }
 
     /// Sets the preview of the selected note from another program. The
-    /// screen sets it for each drawing.
+    /// event loop sets it before each drawing.
     pub fn set_external_preview(&mut self, lines: Option<Vec<Line<'static>>>) {
         self.external_preview = lines;
     }
@@ -1071,9 +1073,9 @@ impl App {
         }
     }
 
-    /// Handles a click on a row of a pane: the first click selects the row
-    /// and gives the pane the focus, and a click on the selected row of
-    /// the pane that has the focus opens it.
+    /// Handles a click on a row of a pane. The first click selects the row
+    /// and gives the pane the focus. A click on the selected row of the
+    /// pane that has the focus opens the row.
     ///
     /// - In the details pane, the pane takes the focus only if it has a
     ///   row to select.
@@ -1113,7 +1115,7 @@ impl App {
         }
     }
 
-    /// Handles a click on a day of a grid of days: the first click selects
+    /// Handles a click on a day of a grid of days. The first click selects
     /// the day, and a click on the selected day opens the view with more
     /// detail. The grid has the focus after the click.
     pub fn click_day(&mut self, clicked: Date) {

@@ -137,8 +137,8 @@ const FNV_PRIME: u64 = 0x0100_0000_01b3;
 /// Returns the code of a line: three characters made from its text, such as
 /// `k7q`. A listing prints the code in the reference, as in `todo:3:k7q`. A
 /// command that gets the reference with the code acts only if the line
-/// still has the same text, so a line that another program changed after
-/// the listing is safe.
+/// still has the same text. A line that another program changed after the
+/// listing stays as it is.
 ///
 /// The code is FNV-1a, written here and not taken from a crate. The code
 /// must stay the same in every version of Cairn and on every platform. The

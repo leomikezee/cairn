@@ -104,13 +104,14 @@ hide_contexts = ["someday"]
 hide_tags = []
 ```
 
-- `[calendar] ganzhi = true` turns on the 干支 calendar in the terminal
-  Agenda tab. It changes only the display there. It does not change the
-  todo files or the output of a command.
+- `[calendar] ganzhi = true` turns on the 干支 calendar in the Agenda tab
+  of the terminal and in the agenda of the web app. It changes only the
+  display there. It does not change the todo files or the output of a
+  command.
 - `[pomo]` holds the lengths of the pomodoro phases in minutes.
 - The user's config file, `~/.config/cairn/config.toml` on Linux, holds
   only the settings of one device: the vault folder, the terminal
-  interface, the editor, and `on_finish` in `[pomo]`.
+  interface, the editor, `on_finish` in `[pomo]`, and `cairn serve`.
 
 ## Hidden tasks
 

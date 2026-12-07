@@ -7,9 +7,10 @@
  * names a theme. The colors with a meaning keep it in every theme: teal for
  * a +project, violet for an @context, amber for a due date.
  *
- * <html> carries data-theme (cairn or material) and data-mode (auto, light,
- * or dark). theme.ts sets them. Each color is written one time, as
- * light-dark(light, dark), and data-mode chooses the side with color-scheme.
+ * <html> carries data-theme, which is cairn or material, and data-mode,
+ * which is auto, light, or dark. theme.ts sets them. Each color is in this
+ * file one time, as light-dark(light, dark). data-mode chooses the side
+ * through color-scheme.
  */
 
 /* The cairn theme. */
@@ -101,7 +102,7 @@
   color-scheme: dark;
 }
 
-/* The material theme: Material Design 3 roles from an indigo seed. */
+/* The material theme. Its colors are Material Design 3 roles from an indigo seed. */
 :root[data-theme="material"] {
   --font-sans: Roboto, system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -429,7 +430,7 @@ select.button {
   gap: 4px;
 }
 
-/* The search of the notes and the capture bar: a field with an icon before it. */
+/* The search of the notes and the capture bar. Each one is a field with an icon before it. */
 .search,
 .capture-bar {
   display: flex;
@@ -505,8 +506,8 @@ button.segment {
 /*
  * Three columns: the brand, the capture bar, and the timer. The two side
  * columns always have the same width, so the capture bar sits in the
- * middle of the window; a long vault path or timer task is cut with an
- * ellipsis instead of pushing the bar aside.
+ * middle of the window. An ellipsis cuts a long vault path or timer task,
+ * so the text does not push the bar aside.
  */
 .topbar {
   grid-area: top;
@@ -529,7 +530,7 @@ button.segment {
   text-decoration: none;
 }
 
-/* The app icon from icons/ of the repository: dark, so it keeps its own rounded square. */
+/* The app icon from icons/ of the repository. The icon is dark, so it keeps its own rounded square. */
 .brand-mark {
   flex: none;
   width: 32px;
@@ -1399,9 +1400,9 @@ button.segment {
 }
 
 /*
- * The editor page of a note or a template (note-editor.ts): it takes the
- * whole pane of the view, with the head and the toolbar at the top and the
- * editor below, and a preview beside the editor on request.
+ * The editor page of a note or a template, from note-editor.ts. The page
+ * takes the whole pane of the view, with the head and the toolbar at the
+ * top and the editor below. A preview shows beside the editor on request.
  */
 .pane:has(> .note-editor) {
   padding-bottom: 0;
@@ -1817,7 +1818,7 @@ a.card:hover {
   color: var(--overdue-fg);
 }
 
-/* The container lets presses through; an action in a message takes them. */
+/* The container lets presses through. An action in a message takes them. */
 .toast-action {
   pointer-events: auto;
   flex: none;
@@ -1878,7 +1879,7 @@ a.card:hover {
 }
 
 /*
- * A medium window: the details open as a sheet at the side. shell.ts has
+ * In a medium window, the details open as a sheet at the side. shell.ts has
  * the same width.
  */
 
@@ -1898,7 +1899,7 @@ a.card:hover {
     box-shadow: var(--shadow-sheet);
   }
 
-  /* No room for two columns: the preview takes the place of the editor. */
+  /* There is no room for two columns, so the preview takes the place of the editor. */
   .note-editor.with-preview .editor-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1908,7 +1909,7 @@ a.card:hover {
   }
 }
 
-/* A narrow window: a bar at the bottom in place of the rail. */
+/* In a narrow window, a bar at the bottom replaces the rail. */
 
 @media (max-width: 700px) {
   .frame {
@@ -2031,7 +2032,7 @@ a.card:hover {
   }
 
   /*
-   * The mark of the tab that shows: a color behind its icon, wider than
+   * The mark of the tab that shows is a color behind its icon, wider than
    * the icon. Shadows draw it, so it takes no room and every theme has the
    * same layout.
    */

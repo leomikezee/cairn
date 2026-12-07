@@ -1,7 +1,8 @@
-// The JSON API of `cairn serve`. Each type matches a type in
-// crates/cairn-serve/src/model.rs, and each function matches one route of
-// the server: the reads in api.rs, the changes in write.rs, and the timer in
-// timer.rs. A date is a text in the form YYYY-MM-DD.
+// The JSON API of `cairn serve`. Each type matches a type that the server
+// sends. Most of them are in crates/cairn-serve/src/model.rs. Each function
+// matches one route of the server. The reads are in api.rs, the changes in
+// write.rs, the timer in timer.rs, and the status in lib.rs. A date is a
+// text in the form YYYY-MM-DD.
 
 /** The answer of `/api/status`. */
 export interface Status {
@@ -151,8 +152,8 @@ export interface BodyPart {
 }
 
 /**
- * One note. The server also sends `body` and `wikilinks`, which the app
- * does not read: `lines` has both.
+ * One note. The server also sends `body` and `wikilinks`. The app does not
+ * read them, because `lines` has both.
  */
 export interface NoteDetail extends NoteSummary {
   aliases: string[];
@@ -480,7 +481,7 @@ export function createTemplate(name: string): Promise<Template> {
   return postJson("/api/templates/new", { name });
 }
 
-/** Replaces the text of a template, if it still has the text `base` (409 if not). */
+/** Replaces the text of a template, if it still has the text `base`. If not, the server answers 409. */
 export function saveTemplate(name: string, base: string, text: string): Promise<Template> {
   return postJson("/api/templates/save", { name, base, text });
 }
@@ -497,7 +498,8 @@ export function createFolder(folder: string): Promise<{ path: string }> {
 
 /**
  * Replaces the whole text of a note. `base` is the text that the browser
- * read; if the file has another text now, the server saves nothing (409).
+ * read. If the file has another text now, the server saves nothing and
+ * answers 409.
  */
 export function saveNote(path: string, base: string, text: string): Promise<NoteSummary> {
   return postJson("/api/notes/save", { path, base, text });

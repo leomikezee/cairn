@@ -1,6 +1,6 @@
 // The service worker of the PWA. It keeps a copy of the files of the app,
 // so that the installed app opens without a connection and says that it
-// cannot reach `cairn serve`. It never keeps the data of the vault: the
+// cannot reach `cairn serve`. It never keeps the data of the vault. The
 // API and the live updates always go to the server, as the architecture
 // says.
 //
@@ -36,8 +36,8 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE)
       .then((cache) => cache.addAll(APP_FILES))
-      // The new version takes over at once. The files are the same set of
-      // files, so the open pages keep working.
+      // The new version takes over at once. A new version has the same set
+      // of files, so the open pages keep working.
       .then(() => self.skipWaiting()),
   );
 });

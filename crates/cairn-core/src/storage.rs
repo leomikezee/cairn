@@ -1,8 +1,8 @@
 //! Access to the files of a vault.
 //!
 //! `cairn-core` does not open files directly. Each platform supplies a
-//! [`Storage`]: a directory on a computer or a server. Tests use
-//! [`MemoryStorage`].
+//! [`Storage`]. [`DirStorage`] is a directory on a computer or a server,
+//! and the tests use [`MemoryStorage`].
 //!
 //! A vault path is relative to the vault root and uses `/` as the separator.
 //! A vault path does not start with `/` and does not contain `..`.
@@ -58,8 +58,8 @@ pub trait Storage {
     fn remove(&mut self, path: &str) -> Result<()>;
 
     /// Creates a directory and its parent directories. Returns false if the
-    /// directory already exists. A new vault needs this, because its note
-    /// folders start empty.
+    /// directory already exists. A new vault needs this function, because
+    /// its note folders start empty.
     fn create_dir(&mut self, dir: &str) -> Result<bool>;
 }
 
@@ -204,9 +204,9 @@ impl Storage for MemoryStorage {
                 },
             })
             .collect();
-        // Sort by name, as `DirStorage` does. The order of
-        // the paths is not the order of the names: `notes-old/a.md` comes
-        // before `notes/a.md`, and `notes` comes before `notes-old`.
+        // Sort by name, as `DirStorage` does. The order of the paths is not
+        // the order of the names. `notes-old/a.md` comes before
+        // `notes/a.md`, and `notes` comes before `notes-old`.
         entries.sort();
         entries.dedup();
         Ok(entries)

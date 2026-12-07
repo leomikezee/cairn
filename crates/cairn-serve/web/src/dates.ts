@@ -1,4 +1,4 @@
-// Dates as the API sends them: texts in the form YYYY-MM-DD. The server
+// Dates as the API sends them, as texts in the form YYYY-MM-DD. The server
 // decides the date of today, so these helpers only count and format.
 
 const DAY_MS = 24 * 60 * 60 * 1000;

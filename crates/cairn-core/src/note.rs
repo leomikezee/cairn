@@ -98,7 +98,7 @@ pub struct Note {
     pub tags: Vec<String>,
     /// The targets of the wikilinks in the note, in order and without
     /// duplicates. A target is the text in the brackets before the first
-    /// `|` or `#`.
+    /// `|`. A target keeps a `#` and the heading after it.
     pub links: Vec<String>,
     /// The full text of the file. [`NoteIndex::search`] uses it.
     pub text: String,
@@ -130,9 +130,9 @@ pub(crate) struct Scan {
 }
 
 /// Reads the text of a note with the Markdown parser. This function is the
-/// one place that says where the front matter of a text is, for the note
-/// index, for the text that a front end shows, and for a new note from a
-/// template.
+/// one place that says where the front matter of a text is. The note index,
+/// the text that a front end shows, and a new note from a template all use
+/// it.
 ///
 /// Front matter is only the block at the start of the text, from a first
 /// line `---` to a line `---` or `...`. The parser also reports `---`
@@ -209,8 +209,9 @@ fn lines_from(text: &str, body_start: usize) -> impl Iterator<Item = &str> {
 
 impl Note {
     /// Builds a note from its path and its text. This function never fails.
-    /// If the front matter is not valid YAML, this function builds the note
-    /// as a note without front matter.
+    /// If the front matter is not valid YAML, this function ignores all of
+    /// its fields. The text of the note still starts after the front
+    /// matter.
     pub fn parse(path: &str, text: &str) -> Note {
         let stem = file_stem(path);
         let Scan {
@@ -319,9 +320,9 @@ impl Note {
 pub enum BodyPart<'a> {
     /// Text that is not a wikilink.
     Text(&'a str),
-    /// A wikilink. `target` is what [`NoteIndex::resolve`] takes, and
-    /// `shown` is the text that the line shows in place of the link: the
-    /// text after the `|`, or the whole text in the brackets.
+    /// A wikilink. `target` is what [`NoteIndex::resolve`] takes. `shown`
+    /// is the text that the line shows in place of the link. That text is
+    /// the text after the `|`, or the whole text in the brackets.
     Link { target: String, shown: &'a str },
 }
 
@@ -362,10 +363,10 @@ fn wikilink_spans(text: &str) -> Vec<(Range<usize>, String)> {
 }
 
 /// Returns the lines of the text of a note after its front matter, without
-/// the blank lines at the start, as [`Note::body_lines`] does, with each
-/// line split into its parts: the wikilinks and the text between them. The
-/// texts of the parts of a line, joined, are the line, except that a link
-/// has only the text that it shows. A blank line has no part.
+/// the blank lines at the start, as [`Note::body_lines`] does. Each line is
+/// split into its parts, which are the wikilinks and the text between them.
+/// The texts of the parts of a line, joined, are the line, except that a
+/// link has only the text that it shows. A blank line has no part.
 ///
 /// A front end shows a note with these parts, so that it finds the same
 /// wikilinks as the note index. The text can be one that is not saved yet.

@@ -55,8 +55,8 @@ pub struct TaskView {
 #[derive(Debug, Clone, Serialize)]
 pub struct PartView {
     pub text: String,
-    /// `space`, `completion`, `date`, `priority`, `project`, `context`,
-    /// `due`, `tag`, or `text`: the name of the kind in `cairn-core`.
+    /// The name of the kind in `cairn-core`: `space`, `completion`, `date`,
+    /// `priority`, `project`, `context`, `due`, `tag`, or `text`.
     pub kind: &'static str,
 }
 
@@ -161,9 +161,10 @@ pub struct NoteSummary {
     pub path: String,
     pub id: String,
     pub title: String,
-    /// The text that names the note in a list: the title, or the first
-    /// line of a journal note that has the date as its title. It is never
-    /// empty, because a journal note without a line has its title here.
+    /// The text that names the note in a list. It is the title, or the
+    /// first line of a journal note that has the date as its title. It is
+    /// never empty, because a journal note without a line has its title
+    /// here.
     pub label: String,
     pub kind: Option<String>,
     pub tags: Vec<String>,
@@ -202,8 +203,8 @@ pub struct NoteView {
     /// broken links, in the order of the links.
     pub links: Vec<LinkView>,
     /// Each target of a wikilink of the note, as it is in the text, with
-    /// the path of the note that it names. The web UI makes the wikilinks
-    /// of the text into links with it.
+    /// the path of the note that it names. The web UI does not read this
+    /// field, because `lines` has the same links.
     pub wikilinks: Vec<WikiLink>,
     pub backlinks: Vec<NoteSummary>,
     pub projects: Vec<String>,
@@ -211,14 +212,15 @@ pub struct NoteView {
     pub tasks: Vec<TaskView>,
 }
 
-/// A wikilink: the note that it names, or the text of a broken link.
+/// A wikilink, as the note that it names or as the text of a broken link.
 #[derive(Debug, Clone, Serialize)]
 pub struct LinkView {
     pub note: Option<NoteSummary>,
     pub broken: Option<String>,
 }
 
-/// The target of one wikilink, the text before the first `|` or `#`.
+/// The target of one wikilink. It is the text in the brackets before the
+/// `|`, and it keeps a heading after a `#`.
 #[derive(Debug, Clone, Serialize)]
 pub struct WikiLink {
     pub target: String,
@@ -227,14 +229,14 @@ pub struct WikiLink {
     pub path: Option<String>,
 }
 
-/// One part of a line of a note: text, or a wikilink.
+/// One part of a line of a note. A part is text or a wikilink.
 #[derive(Debug, Clone, Serialize)]
 pub struct BodyPartView {
     /// `text`, `link` for a wikilink to a note, or `broken` for a wikilink
     /// that names no note.
     pub kind: &'static str,
-    /// The text that the line shows: for a wikilink, the text after the
-    /// `|`, or else the text in the brackets.
+    /// The text that the line shows. For a wikilink, it is the text after
+    /// the `|`, or else the text in the brackets.
     pub text: String,
     /// The vault path of the note of a `link`.
     pub path: Option<String>,
@@ -329,10 +331,10 @@ pub struct FolderView {
     /// True for `journal` and the folders below it, whose notes are journal
     /// notes.
     pub journal: bool,
-    /// The folder below `notes/` that a new note or a new folder gets here,
-    /// as `POST /api/notes/new` and `POST /api/notes/folders/new` take it:
-    /// an empty text for `notes` itself. `null` for a folder that takes no
-    /// new note, such as `journal`.
+    /// The folder below `notes/` that a new note or a new folder gets here.
+    /// `POST /api/notes/new` and `POST /api/notes/folders/new` take it. It
+    /// is an empty text for `notes` itself, and `null` for a folder that
+    /// takes no new note, such as `journal`.
     pub new_in: Option<String>,
     /// The folder above, if the folder is not the top of the notes.
     pub parent: Option<String>,

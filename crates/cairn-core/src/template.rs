@@ -124,8 +124,8 @@ pub fn list_templates<S: Storage + ?Sized>(storage: &S) -> Result<Vec<String>> {
 /// A template of `notes/templates/` in a list: its name and its file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TemplateFile {
-    /// The name: the path below `notes/templates/` without `.md`, such as
-    /// `meeting` or `work/standup`.
+    /// The name, which is the path below `notes/templates/` without `.md`,
+    /// such as `meeting` or `work/standup`.
     pub name: String,
     /// The vault path, such as `notes/templates/meeting.md`.
     pub path: String,
@@ -154,8 +154,8 @@ pub fn template_files<S: Storage + ?Sized>(storage: &S) -> Result<Vec<TemplateFi
 /// and edits it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Template {
-    /// The name: the path below `notes/templates/` without `.md`, such as
-    /// `meeting` or `work/standup`.
+    /// The name, which is the path below `notes/templates/` without `.md`,
+    /// such as `meeting` or `work/standup`.
     pub name: String,
     /// The vault path, such as `notes/templates/meeting.md`.
     pub path: String,

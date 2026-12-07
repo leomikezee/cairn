@@ -28,7 +28,8 @@ pub const EVENTS_PATH: &str = "/api/events";
 /// The name of the event that says that a file of the vault changed.
 const CHANGE_EVENT: &str = "change";
 /// The number of signals that wait for a slow browser. A browser that falls
-/// behind gets one change for all of them, which is enough.
+/// behind gets one change for all of them. One change is enough, because
+/// the browser then reads its view again.
 pub const CAPACITY: usize = 16;
 
 /// What the channel of the server carries.
@@ -45,8 +46,8 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new().route(EVENTS_PATH, get(events))
 }
 
-/// The stream of one browser: a `change` event for each change of the
-/// vault, until the server stops.
+/// The stream of one browser. It sends a `change` event for each change of
+/// the vault, until the server stops.
 async fn events(
     State(state): State<Arc<AppState>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -58,12 +59,12 @@ async fn events(
 
 /// Starts to watch the vault folder and sends [`Signal::Changed`] for each
 /// change of a file that Cairn reads. `cairn_core::watch` decides which
-/// files those are, the same way for the full-screen interface: a todo
-/// file, a note, a folder of notes, the settings file, and the file of the
-/// timer. A hidden file, such as the temporary file of a write or a file
-/// of `.git`, is not one. Returns `None` if the system cannot watch the
-/// folder. The browsers then see a change when they read again. The
-/// watcher stops when the value is dropped.
+/// files those are, and the full-screen interface uses the same function.
+/// They are a todo file, a note, a folder of notes, the settings file, and
+/// the file of the timer. A hidden file, such as the temporary file of a
+/// write or a file of `.git`, is not one. Returns `None` if the system
+/// cannot watch the folder. The browsers then see a change when they read
+/// again. The watcher stops when the value is dropped.
 pub fn watch(vault: &Path, sender: broadcast::Sender<Signal>) -> Option<RecommendedWatcher> {
     // The system can report a path through another name of the folder, for
     // example after a symbolic link. Accept both names.

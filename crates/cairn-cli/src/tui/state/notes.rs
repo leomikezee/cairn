@@ -24,8 +24,8 @@ impl App {
         let dated = self.agenda_view().is_some_and(AgendaView::is_dated);
         let day = if dated { self.day } else { self.today };
         let path = self.notes.journal(storage, day)?.path;
-        // A new journal note is in the details of its day. The caller reads
-        // the vault again after the editor, which builds the list too.
+        // A new journal note is in the details of its day. After the editor,
+        // the caller reads the vault again, and that read builds the list.
         self.detail_rows = self.build_detail_rows();
         self.parent_rows = self.build_parent_rows();
         Ok(path)
@@ -312,9 +312,9 @@ impl App {
         Some(lines)
     }
 
-    /// Returns the note of the preview: the note that the selected row of
-    /// the list shows. Returns `None` for another row and in a grid of
-    /// days.
+    /// Returns the note of the preview. It is the note that the selected
+    /// row of the list shows. Returns `None` for another row and in a grid
+    /// of days.
     pub fn preview_note(&self) -> Option<&Note> {
         if self.grid_day().is_some() {
             return None;

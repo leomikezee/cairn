@@ -1,8 +1,8 @@
-//! The read API: the data of every view of the web UI, as JSON.
+//! The read API gives the data of every view of the web UI as JSON.
 //!
 //! Each request reads the vault again, as a command of `cairn` does, so an
-//! answer always shows the files as they are now. The notes are read only
-//! for the views that show them. The reads run on a thread for blocking
+//! answer always shows the files as they are now. A request reads the notes
+//! only for a view that shows them. The reads run on a thread for blocking
 //! work, so a large vault does not stop the server.
 //!
 //! [`crate::model`] has the JSON types.
@@ -92,7 +92,7 @@ impl IntoResponse for ApiError {
                     | Error::NoTemplate(_) => StatusCode::NOT_FOUND,
                     // Another program changed a file after the browser read
                     // it. The browser reads it again.
-                    // A timer runs, maybe started on another device.
+                    // A timer runs. Another device may have started it.
                     Error::Changed(_) | Error::LineChanged(_) | Error::TimerRuns(..) => {
                         StatusCode::CONFLICT
                     }
@@ -112,8 +112,8 @@ pub(crate) struct Loaded {
     pub(crate) settings: Settings,
     /// The todo lists, with the rules of the settings file.
     pub(crate) vault: Vault,
-    /// The one reading of the clock for the request: the time of a new
-    /// note and of the timer.
+    /// The one reading of the clock for the request. It gives the time of a
+    /// new note and of the timer.
     pub(crate) clock: Clock,
     /// The date of that reading, which decides what the views hide.
     pub(crate) today: Date,
@@ -368,9 +368,9 @@ async fn day(
     .await
 }
 
-/// The days of the week of a date, from Monday to Sunday as `cairn-core`
-/// has the week, each one as `GET /api/days/DATE` answers it. Without a
-/// date, the week of today.
+/// The days of the week of a date, from Monday to Sunday. `cairn-core`
+/// decides where a week starts. Each day is as `GET /api/days/DATE` answers
+/// it. Without a date, the week of today.
 async fn week(
     State(state): State<Arc<AppState>>,
     Query(query): Query<DateQuery>,
@@ -535,15 +535,15 @@ struct PreviewBody {
     text: String,
 }
 
-/// The answer of a preview: the lines of the text as a note has them.
+/// The answer of a preview is the lines of the text as a note has them.
 #[derive(Debug, Serialize)]
 struct Preview {
     lines: Vec<Vec<BodyPartView>>,
 }
 
 /// The lines of a text that the editor has not saved, as the note would
-/// show them: without the front matter, and with each wikilink as a link
-/// to its note or as a broken link. The request changes nothing. It is a
+/// show them. The lines leave out the front matter, and each wikilink is a
+/// link to its note or a broken link. The request changes nothing. It is a
 /// `POST` because the text is too long for a parameter.
 async fn preview(
     State(state): State<Arc<AppState>>,

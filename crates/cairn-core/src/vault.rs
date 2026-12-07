@@ -351,9 +351,9 @@ impl Vault {
     }
 
     /// Returns the counts that the navigation of a front end shows on the
-    /// date `today`: the open tasks of the inbox as its list shows them,
-    /// the next actions, the projects, and the contexts of the next
-    /// actions. The context with the most next actions is first, and
+    /// date `today`. The counts are the open tasks of the inbox as its list
+    /// shows them, the next actions, the projects, and the contexts of the
+    /// next actions. The context with the most next actions is first, and
     /// contexts with the same count are in the order of their names.
     pub fn counts(&self, today: Date) -> Counts {
         let inbox = Filter {
@@ -877,7 +877,8 @@ mod tests {
                     open: 2,
                     next: 2,
                 }],
-                // The most next actions first, and then the names in order.
+                // The context with the most next actions is first. Contexts
+                // with the same count are in the order of their names.
                 contexts: vec![
                     context("phone", 2),
                     context("errands", 1),

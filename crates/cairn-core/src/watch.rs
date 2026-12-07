@@ -36,9 +36,10 @@ pub enum Change {
 }
 
 /// Returns the part of the vault that a vault path belongs to. Returns
-/// `None` for a file that Cairn does not read: a hidden file or a file in a
-/// hidden folder, such as `.git` or the temporary file of a write, and a
-/// file with another extension, such as the backup file of an editor.
+/// `None` for a file that Cairn does not read. A hidden file and a file in
+/// a hidden folder are such files, for example a file of `.git` or the
+/// temporary file of a write. A file with another extension is one too,
+/// for example the backup file of an editor.
 pub fn classify(path: &str) -> Option<Change> {
     let mut parts = path.split(SEPARATOR);
     if parts.clone().any(|part| part.starts_with(HIDDEN_PREFIX)) {
@@ -73,8 +74,8 @@ pub fn classify(path: &str) -> Option<Change> {
 /// another name of the folder, for example after a symbolic link, so a
 /// front end passes the folder and its canonical name.
 ///
-/// A folder above the vault can have a hidden name, and that does not hide
-/// the vault. A path outside every root counts by its file name alone.
+/// A hidden name of a folder above the vault does not hide the vault. A
+/// path outside every root counts by its file name alone.
 pub fn classify_path(roots: &[PathBuf], path: &Path) -> Option<Change> {
     let relative = roots
         .iter()

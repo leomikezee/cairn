@@ -34,8 +34,8 @@ mod unix {
     }
 
     impl EndSignals {
-        /// Starts to catch the signals. A signal that cannot be caught
-        /// keeps its default action.
+        /// Starts to catch the signals. A signal that the interface cannot
+        /// catch keeps its default action.
         pub fn register() -> EndSignals {
             let received = Arc::new(AtomicUsize::new(NONE));
             let ids = END_SIGNALS

@@ -1,5 +1,5 @@
-//! `cairn serve`: serves the web app. The crate `cairn-serve` has the server
-//! and the web UI. This module reads the settings and starts it.
+//! `cairn serve` serves the web app. The crate `cairn-serve` has the server
+//! and the web UI. This module reads the settings and starts the server.
 
 use std::net::SocketAddr;
 
@@ -12,8 +12,8 @@ pub fn run(ctx: &mut Ctx<'_>, listen: Option<SocketAddr>) -> CliResult<()> {
     let options = cairn_serve::Options {
         vault: ctx.storage.root().to_path_buf(),
         listen: listen.unwrap_or(ctx.config.serve.listen),
-        // The environment is read here and not in main.rs, because only
-        // this command needs the token.
+        // This function reads the environment and `main.rs` does not,
+        // because only this command needs the token.
         token: ctx
             .config
             .token(std::env::var(TOKEN_VARIABLE).ok().as_deref()),

@@ -26,7 +26,7 @@ export interface Context {
 /**
  * A list of tasks. A press on a task selects it and shows its details and
  * its actions. A press on the checkbox marks the task done or reopens it.
- * The keys j and k move the selection, see main.ts.
+ * The keys j and k move the selection. main.ts has the keys.
  */
 export function taskList(
   ctx: Context,
@@ -52,7 +52,8 @@ export function taskList(
       onToggle: () => toggle(ctx, task),
       onEdit: () => {
         // Where the details open as a sheet over the list, the first click
-        // of the double click opened them; the edit happens in the list.
+        // of the double click opened them. The sheet closes, because the
+        // edit happens in the list.
         if (ctx.shell.detailIsSheet()) {
           ctx.shell.showDetail(null);
         }
@@ -67,8 +68,9 @@ export function taskList(
     });
     item.dataset["position"] = String(position);
     if (reorder) {
-      // A dragged task takes the line of the task it is dropped on: before
-      // it when it moves up, after it when it moves down, as in the file.
+      // A dragged task takes the line of the task that it is dropped on. It
+      // goes before that task when it moves up, and after that task when it
+      // moves down, as in the file.
       item.addEventListener("dragstart", (event) => {
         dragged = { task, item };
         item.classList.add("dragging");
@@ -104,7 +106,7 @@ export function taskList(
         if (moving === null || moving.task === task) {
           return;
         }
-        // The row moves at once; the view is drawn again after the save.
+        // The row moves at once. The app draws the view again after the save.
         const down = Number(moving.item.dataset["position"]) < position;
         item.insertAdjacentElement(down ? "afterend" : "beforebegin", moving.item);
         void run(

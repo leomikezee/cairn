@@ -1,7 +1,7 @@
-//! `cairn init`: creates a vault, and writes the config file of this device
+//! `cairn init` creates a vault, and writes the config file of this device
 //! and the settings file of the vault with every setting.
 //!
-//! The command edits a file that exists and does not write a new file from
+//! The command edits a file that exists. It does not write a new file from
 //! the parsed settings, so the comments, the order, and the values of the
 //! file stay.
 
@@ -28,9 +28,9 @@ pub fn run(path: Option<PathBuf>, out: &mut dyn Write) -> CliResult<()> {
         Some(path) => path,
         None => std::env::current_dir()?,
     };
-    // Do every check before the first change, so that a typo in a settings
-    // file or a folder name that the config file cannot hold does not leave
-    // a vault behind without a config file that names it.
+    // Do every check before the first change. Otherwise a typo in a settings
+    // file, or a folder name that the config file cannot hold, leaves a
+    // vault behind without a config file that names it.
     let Some(config_file) = config_path() else {
         return fail(format!(
             "this platform has no config directory. Set {VAULT_VARIABLE}."

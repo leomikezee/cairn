@@ -86,7 +86,7 @@ pub fn lines_of(output: &[u8]) -> Result<Vec<Line<'static>>, String> {
 /// Reads what a program writes to one of its outputs, up to
 /// [`MAX_OUTPUT`] bytes. The reading runs beside the wait for the program,
 /// so that a program with a long output does not stop at a full pipe. The
-/// bytes after the limit are read and dropped for the same reason.
+/// function reads and drops the bytes after the limit for the same reason.
 ///
 /// The bytes come through a channel and not through `join`. A program can
 /// start another program that keeps the output open after the first one
@@ -212,8 +212,8 @@ fn run(
 const CACHE_ENTRIES: usize = 64;
 
 /// What one preview was made from: the note, its text, and the width of
-/// the pane. The text is kept as a hash, so that the cache does not hold a
-/// second copy of every note. Two texts with the same 64-bit hash are so
+/// the pane. The key keeps the text as a hash, so that the cache does not
+/// hold a second copy of every note. Two texts with the same 64-bit hash are so
 /// unlikely that the cost of a wrong preview does not matter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
@@ -250,8 +250,8 @@ struct Job {
 ///
 /// The program runs in another thread, so that a slow program does not
 /// stop the keys or the drawing. One run goes at a time. While it runs,
-/// [`Previewer::lines`] returns what it has, and [`Previewer::poll`] says
-/// when the run ended, so that the interface draws again and asks for the
+/// [`Previewer::lines`] returns what it has. [`Previewer::poll`] says when
+/// the run ended, so that the interface draws again and asks for the
 /// preview of the note that is selected then. A note that a person passed
 /// over meanwhile never gets a run.
 ///
@@ -260,7 +260,8 @@ struct Job {
 /// entry has at most [`MAX_OUTPUT`] bytes of text, so that it does not grow
 /// without end.
 pub struct Previewer {
-    /// The command from the config file. `None` for the built-in preview.
+    /// The command from the config file. It is `None` for the built-in
+    /// preview.
     command: Option<String>,
     /// The lines of each recent preview.
     cache: LruCache<Key, Vec<Line<'static>>>,
@@ -311,8 +312,9 @@ impl Previewer {
         };
         match job.result.try_recv() {
             Err(TryRecvError::Empty) => false,
-            // The thread ended without a result, which happens only if it
-            // panicked. The next look at the note runs the program again.
+            // The thread ended without a result. That happens only if the
+            // thread panicked. The next look at the note runs the program
+            // again.
             Err(TryRecvError::Disconnected) => {
                 self.job = None;
                 true
@@ -552,7 +554,7 @@ mod tests {
         }
         let root = vault.path();
         let note = "0123456789\n";
-        // Returns true if the preview of a note is in the cache: a look at
+        // Returns true if the preview of a note is in the cache. A look at
         // it then starts no run.
         let cached = |previewer: &mut Previewer, path: &str| {
             let hit = previewer.lines(root, path, note, 40).is_some() && !previewer.busy();
@@ -560,7 +562,7 @@ mod tests {
             hit
         };
 
-        // Two entries: the third note pushes out the oldest one.
+        // With two entries, the third note pushes out the oldest one.
         let mut previewer = Previewer::with_cache(Some("cat".to_string()), 2);
         for path in ["a.md", "b.md", "c.md"] {
             settled(&mut previewer, root, path, note, 40);

@@ -1,19 +1,20 @@
-//! The 干支 (ganzhi) calendar, with the 24 solar terms.
+//! The 干支 calendar, written ganzhi in Latin letters, with the 24 solar
+//! terms.
 //!
 //! The module keeps every use of the `tyme4rs` crate here, so the rest of
 //! `cairn-core` sees a small, plain API. `tyme4rs` is based on the
-//! Shou Xing astronomical calendar (寿星天文历) and uses China Standard
+//! Shou Xing astronomical calendar, 寿星天文历, and uses China Standard
 //! Time for a solar term.
 //!
-//! A 干支 year starts at 立春 (the start of spring), and a 干支 month
-//! starts at one of the 12 节: 立春, 惊蛰, 清明, 立夏, 芒种, 小暑, 立秋,
-//! 白露, 寒露, 立冬, 大雪, and 小寒. A day has a year pillar, a month
-//! pillar, and a day pillar. The month pillar changes at the 节, not at the
-//! first day of a lunar month.
+//! A 干支 year starts at 立春, the start of spring. A 干支 month starts at
+//! one of the 12 节: 立春, 惊蛰, 清明, 立夏, 芒种, 小暑, 立秋, 白露, 寒露,
+//! 立冬, 大雪, and 小寒. A day has a year pillar, a month pillar, and a day
+//! pillar. The month pillar changes at the 节, not at the first day of a
+//! lunar month.
 //!
 //! The calculations cover the 干支 years 1583 through 3000. Cairn's
-//! [`Date`] is a proleptic Gregorian date, and `tyme4rs` uses the Julian
-//! calendar before 1582-10-15, so the two calendars agree from 1583 on.
+//! [`Date`] is a proleptic Gregorian date. `tyme4rs` uses the Julian
+//! calendar before 1582-10-15. The two calendars agree from 1583 on.
 //! The `tyme4rs` model is less accurate far from the present, so the range
 //! stops where its solar terms still agree with the modern calendar. A date
 //! outside the range has no 干支 value, and a front end shows the
@@ -46,7 +47,7 @@ const STEMS: [&str; 10] = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛
 const BRANCHES: [&str; 12] = [
     "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥",
 ];
-/// The names of the lunar months, from 正月. tyme4rs has its own table,
+/// The names of the lunar months, from 正月. `tyme4rs` has its own table,
 /// `LUNAR_MONTH_NAMES`, but it does not name the last two months 冬月 and
 /// 腊月, so Cairn keeps this one.
 const LUNAR_MONTHS: [&str; 12] = [
@@ -68,8 +69,8 @@ impl StemBranch {
     }
 }
 
-/// Writes the name, such as 丙午: the heavenly stem, then the earthly
-/// branch.
+/// Writes the name, such as 丙午. The heavenly stem comes first, and the
+/// earthly branch comes after it.
 impl fmt::Display for StemBranch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let cycle = usize::from(self.cycle);

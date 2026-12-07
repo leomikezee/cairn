@@ -404,8 +404,8 @@ fn is_tag_key(key: &str) -> bool {
     chars.all(|c| c.is_alphanumeric() || TAG_KEY_PUNCTUATION.contains(&c))
 }
 
-/// Returns true if `value` can be the value of a tag: it is not empty and
-/// does not start like the rest of a URL.
+/// Returns true if `value` can be the value of a tag. Such a value is not
+/// empty and does not start like the rest of a URL.
 fn is_tag_value(value: &str) -> bool {
     !value.is_empty() && !value.starts_with(URL_VALUE_PREFIX)
 }
@@ -551,8 +551,8 @@ fn priority_text(letter: char) -> String {
     format!("{PRIORITY_OPEN}{letter}{PRIORITY_CLOSE}")
 }
 
-/// Returns the byte range of each run of a text: each run is whitespace or
-/// a word, with true for whitespace.
+/// Returns the byte range of each run of a text. Each run is whitespace or
+/// a word, and the value with the range is true for whitespace.
 fn runs(text: &str) -> Vec<(Range<usize>, bool)> {
     let mut runs = Vec::new();
     let mut start = 0;

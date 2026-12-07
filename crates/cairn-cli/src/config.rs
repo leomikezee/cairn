@@ -4,9 +4,9 @@
 //! platform. On Linux, that directory is `~/.config`.
 //!
 //! The config file holds only the settings of this device: the vault
-//! folder, the full-screen interface, the editor, and the command at the end
-//! of a timer. The settings that every device shares are in the settings
-//! file of the vault, which `cairn_core::settings` reads.
+//! folder, the full-screen interface, the editor, the command at the end of
+//! a timer, and `cairn serve`. The settings that every device shares are in
+//! the settings file of the vault, which `cairn_core::settings` reads.
 //!
 //! `docs/command-reference.md` shows both files with every setting and its
 //! default. `cairn init` in [`crate::init`] writes the file.
@@ -223,8 +223,8 @@ impl Config {
 
 /// Returns the error for a config file that the parser refuses. A setting
 /// that this file does not have can be a setting of the vault, such as
-/// `[next]` or `work` in `[pomo]`, so that error also says where those
-/// settings are.
+/// `[next]` or `work` in `[pomo]`. The error for such a setting therefore
+/// also says where the settings of the vault are.
 fn invalid(error: &toml::de::Error) -> CliError {
     let mut message = format!("the config file is not valid: {error}");
     if message.contains(UNKNOWN_SETTING) {
@@ -358,8 +358,8 @@ mod tests {
         assert_eq!(theme("[tui]\ncolor = false\n", false), plain);
         assert_eq!(theme("", true), plain);
 
-        // The `[tui.theme]` table reaches the theme. The tests of the theme
-        // cover the presets and the forms of a color.
+        // The theme gets the colors of the `[tui.theme]` table. The tests of
+        // the theme check the presets and the forms of a color.
         let custom = theme(
             "[tui.theme]\nproject = \"lightgreen\"\npriority_a = \"#ff0080\"\n",
             false,

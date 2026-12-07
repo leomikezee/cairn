@@ -40,7 +40,7 @@ fn a_click_on_a_tab_name_finds_the_tab() {
     assert_eq!(areas.tab_at(9, 0), Some(Tab::Next));
     assert_eq!(areas.tab_at(16, 0), Some(Tab::Next));
     assert_eq!(areas.tab_at(17, 0), Some(Tab::Agenda));
-    // After the last label, and below the row of tabs, no tab is found.
+    // After the last label, and below the row of tabs, a place finds no tab.
     assert_eq!(areas.tab_at(99, 0), None);
     assert_eq!(areas.tab_at(0, 1), None);
 }
@@ -255,7 +255,7 @@ fn the_bottom_rows_have_only_the_keys_that_can_do_something() {
         &["x/X done", "folder above", "Enter next pane"],
     );
     app.open_selected();
-    // Inside a folder, on a note: `l` goes to the preview, so `o/O`
+    // Inside a folder, on a note, `l` goes to the preview, so `o/O`
     // and Enter leave the bottom rows. Esc goes to the folder above
     // too, and `h` already shows that.
     assert_keys(
@@ -670,8 +670,8 @@ fn the_agenda_tab_draws_the_ganzhi_month_grid() {
         "Friday 27 November 2026 (today) · 丙午年 己亥月 乙巳日 · 农历十月十九"
     );
 
-    // A day of the grid is found by the place that the 干支 grid gives
-    // it. The month starts on Saturday 2026-11-07, so the 27th is in
+    // The mouse finds a day of the grid at the place that the 干支 grid
+    // gives it. The month starts on Saturday 2026-11-07, so the 27th is in
     // the fourth week of the grid, on Friday.
     let areas = Areas::for_app(screen(120, 20), &app);
     assert_eq!(
@@ -757,7 +757,8 @@ fn the_year_view_draws_each_month() {
     // November is the third month of the third row, so its border
     // starts 60 columns and 18 rows into the grid. The grid starts
     // 1 column from the left side and 3 rows below the top of the
-    // screen: the tabs, the border, and the bar of the views. Inside
+    // screen. Those rows are the tabs, the border, and the bar of the
+    // views. Inside
     // the border of a month, the names of the weekdays are the first
     // row.
     let areas = Areas::for_app(screen(200, 50), &app);
@@ -897,8 +898,8 @@ fn assert_open_task_styles(app: &App, from: u16, place: &str) {
         !cell.modifier.contains(Modifier::DIM),
         "{place}: the text of an open task is dim"
     );
-    // The project is found together with the context after it, so
-    // that the title of a project and a day of a grid do not match.
+    // The test looks for the project together with the context after
+    // it, so that the title of a project and a day of a grid do not match.
     for (word, style) in [
         ("+home @bank", Style::new().fg(ratatui::style::Color::Cyan)),
         ("@bank", Style::new().fg(ratatui::style::Color::Magenta)),
@@ -1015,7 +1016,7 @@ fn a_click_finds_the_first_of_the_things_that_share_its_place() {
         Some(Hit::Divider(Divider::Detail))
     );
     // A row of the list counts from the first row in view, and a row of
-    // the details pane from its own first row.
+    // the details pane counts from its own first row.
     let third = areas.list.y + 2;
     assert_eq!(areas.hit(5, third, 0, &app), Some(Hit::Row(Focus::List, 2)));
     assert_eq!(

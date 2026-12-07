@@ -35,8 +35,9 @@ interface Running {
 
 /**
  * The message after a change of the timer, from the timer before the change
- * and the timer after it. A phase that ran to its end is logged when the
- * next one starts or when it stops; a phase stopped early is not.
+ * and the timer after it. The server logs a phase that ran to its end, when
+ * the next phase starts or when the timer stops. The server does not log a
+ * phase that stopped early.
  */
 function message(kind: "start" | "stop", before: Running | null, after: TimerView | null): string {
   const finished = before !== null && before.remaining <= 0;
@@ -110,12 +111,12 @@ export class Timer {
   /** The clock and the ring of the sheet. Each second changes only these two. */
   private readonly sheetClock = h("strong", { class: "mono" });
   private readonly sheetRing = ring(200);
-  /** What the sheet shows besides the clock. The sheet is built again when it changes. */
+  /** What the sheet shows besides the clock. `drawSheet` builds the sheet again when it changes. */
   private sheetState = "";
   private answer: TimerAnswer | null = null;
   /** The time of the answer, by the clock of the browser. */
   private answeredAt = 0;
-  /** True after the end of the phase was announced, so it is announced once. */
+  /** True after `draw` announced the end of the phase, so `draw` announces it once. */
   private announced = false;
   /** True while a change of the timer waits for the server, so a second one does not start. */
   private changing = false;
@@ -152,7 +153,7 @@ export class Timer {
 
   /**
    * Sends a change of the timer and says what happened. The server answers
-   * with the short lines of the terminal; the app writes its own message
+   * with the short lines of the terminal. The app writes its own message
    * from the timer before and after the change.
    */
   private async change(request: () => Promise<TimerAnswer>, kind: "start" | "stop"): Promise<void> {
@@ -245,9 +246,10 @@ export class Timer {
   }
 
   /**
-   * Draws the sheet. Each second changes the clock and the ring only; the
-   * rest is built again when the state of the timer changes, so a button
-   * keeps the focus and a press is not lost between two seconds.
+   * Draws the sheet. Each second changes only the clock and the ring.
+   * `buildSheet` builds the rest again when the state of the timer changes.
+   * A button then keeps the focus, and a press is not lost between two
+   * seconds.
    */
   private drawSheet(running: Running | null): void {
     const over = running !== null && running.remaining <= 0;

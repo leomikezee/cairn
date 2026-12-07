@@ -108,7 +108,7 @@ pub async fn check(State(state): State<Arc<AppState>>, request: Request, next: N
     }
 }
 
-/// Returns the token that a request gives: the cookie, or else the
+/// Returns the token that a request gives, from the cookie or else from the
 /// `Authorization: Bearer` header.
 fn given(request: &Request) -> Option<String> {
     if let Some(cookie) = CookieJar::from_headers(request.headers()).get(TOKEN_COOKIE) {

@@ -25,10 +25,10 @@ pub struct Ctx<'a> {
     pub editor: Option<String>,
     /// The config file of this device.
     pub config: Config,
-    /// The path of the config file (`config.toml`). `None` if the platform
-    /// has no config directory.
+    /// The path of the config file, `config.toml`. The value is `None` if
+    /// the platform has no config directory.
     pub config_path: Option<PathBuf>,
-    /// The settings file of the vault (`cairn.toml`).
+    /// The settings file of the vault, `cairn.toml`.
     pub settings: Settings,
     /// True if `NO_COLOR` is set in the environment.
     pub no_color: bool,
@@ -108,9 +108,9 @@ pub fn run(command: VaultCommand, ctx: &mut Ctx<'_>) -> CliResult<()> {
 /// Returns the list for a new task: `inbox` or `todo`. The archive takes
 /// only completed tasks, as `Vault::add` of `cairn-core` says with
 /// [`Error::NewTaskInArchive`]. The command-line grammar calls this
-/// function for the `--list` option of the commands that add tasks, so the
-/// command refuses the archive before it reads the vault, and says how to
-/// complete a task.
+/// function for the `--list` option of the commands that add tasks. The
+/// command therefore refuses the archive before it reads the vault, and
+/// says how to complete a task.
 pub fn parse_open_list(name: &str) -> CliResult<ListKind> {
     match name.parse::<ListKind>()? {
         ListKind::Done => fail(format!(
@@ -173,7 +173,7 @@ pub mod testing {
 
     /// Runs one `cairn` command in the vault `dir` on 2026-11-27 at 10:30,
     /// with no editor. Returns the output without the codes in its
-    /// references, see [`without_codes`].
+    /// references. [`without_codes`] removes the codes.
     pub fn cairn(dir: &Path, args: &[&str]) -> CliResult<String> {
         cairn_at(dir, args, NOW)
     }

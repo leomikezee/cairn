@@ -16,8 +16,8 @@ Cairn has two settings files.
   and the calendar. It syncs with the vault, so the terminal and the web
   app on every device show the same views.
 - The config file of a device holds the settings of that device: the vault
-  folder, the full-screen interface, the editor, and the command at the
-  end of a timer.
+  folder, the full-screen interface, the editor, the command at the end of
+  a timer, and `cairn serve`.
 
 `cairn init` writes both files with every setting. If a file exists,
 `cairn init` adds the settings that the file does not have. Your values,
@@ -25,10 +25,11 @@ your comments, and the order of the file stay. Without a settings file in
 the vault, Cairn uses the defaults.
 
 A setting or a table that Cairn does not know is an error. A misspelled
-name, for example `[pomodoro]`, therefore stops every command with a
-message, and Cairn does not ignore it. A setting of the vault in the config
-file is an error too, and the message names the settings to move to
-`cairn.toml`.
+name, for example `[pomodoro]`, therefore stops every command that opens a
+vault with a message, and Cairn does not ignore it. A setting of the vault
+in the config file is an error too. The message for a setting that the
+config file does not have also says that the settings that every device
+shares are in `cairn.toml` in the vault folder.
 
 ### The settings file of the vault
 
@@ -190,15 +191,15 @@ The `[serve]` table sets `cairn serve`.
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `listen` | The IP address and the port that the server listens on. A host name such as `localhost` is an error. The `--listen` option overrides it. | `127.0.0.1:4127` |
+| `listen` | The IP address and the port that the server listens on. A value in another form, such as the host name `localhost`, is an error of the config file, so it stops every command that opens a vault. The `--listen` option overrides the setting. | `127.0.0.1:4127` |
 | `token` | The secret that a browser must give. An empty text is no token. The `CAIRN_TOKEN` environment variable overrides it. | Empty |
 | `theme` | The look of a browser that has not chosen one: `cairn` or `material`. | `cairn` |
 | `mode` | The colors of a browser that has not chosen them: `auto`, which follows the system, `light`, or `dark`. | `auto` |
 
 A theme changes the colors, the fonts, and the shapes of the web app, and
-never the layout. Each browser can choose another theme and mode at the
-bottom of the navigation, or under More on a phone. The browser keeps the
-choice, and a choice that equals the setting follows the setting again.
+never the layout. Each browser can choose another theme and mode under
+**Appearance** on the **Settings** page of the web app. The browser keeps
+the choice, and a choice that equals the setting follows the setting again.
 
 `127.0.0.1` and `::1` reach only the computer that runs the server. Any
 other address, such as `0.0.0.0` or the address of a VPN, needs a token,
@@ -210,11 +211,11 @@ refuses to start without it. With a token, every request must give it:
 - A script sends the header `Authorization: Bearer <token>`.
 
 Use a long random token, for example the output of `openssl rand -hex 32`.
-A config file that other people can read, such as one in the Nix store, is
-no place for the token. Set the `CAIRN_TOKEN` environment variable instead.
+Do not put the token in a config file that other people can read, such as
+one in the Nix store. Set the `CAIRN_TOKEN` environment variable instead.
 A value that is not empty wins over `token` of the config file. The
-`tokenFile` option of the NixOS module and of the Home Manager module does
-that for the service.
+`tokenFile` option of the NixOS module and of the Home Manager module sets
+the variable for the service.
 
 The web app reads the vault through a JSON API, and a script can use it
 too. Each request reads the files again, so an answer shows the vault as
@@ -223,7 +224,7 @@ the views hide.
 
 | Request | Answer |
 |---|---|
-| `GET /api/status` | The version of Cairn and the name of the vault folder |
+| `GET /api/status` | The version of Cairn, the name of the vault folder, the `theme` and the `mode` of the `[serve]` table, and `login`, which is true if the server has a token |
 | `GET /api/settings` | The date of the server, the 干支 setting, and the pomodoro lengths |
 | `GET /api/counts` | The counts of the navigation: `{"inbox", "next", "projects", "contexts"}`, with the contexts of the next actions |
 | `GET /api/lists/LIST?show=open\|completed\|all` | The tasks of `inbox`, `todo`, or `done` |
@@ -283,8 +284,8 @@ A change of a task answers `{"message": "...", "task": TASK, "next": TASK}`,
 with the task in its list after the change, and the next task of a
 repeating task. If the line of `ref` changed after the browser read it, the
 server changes nothing and answers 409. In the same way, a save or a
-delete of a note answers 409 when the file no longer has the text `base`.
-The server makes one change at a time.
+delete of a note or of a template answers 409 when the file no longer has
+the text `base`. The server makes one change at a time.
 
 A request of the timer answers the timer as `GET /api/timer` does, with
 `messages`, the lines that `cairn pomo` prints. A start while a timer runs
@@ -293,17 +294,18 @@ answers 409. The timer is `pomodoro.state` in the vault, so the web app,
 
 The web app follows `/api/events`. After a change from another program or
 another device, it reads its view again. While you read the details of
-something or type, it reads only the counts and the timer, so nothing moves
-under your hands. The mark beside the timer says `live` while the stream
-works and `offline` when the connection to `cairn serve` is lost.
+something or type, it reads only the counts and the timer, so the page
+does not change while you read or type. The mark beside the timer says
+`Live` while the stream works and `Reconnecting…` when the connection to
+`cairn serve` is lost.
 
-The server speaks HTTP, not HTTPS. To install the app on a phone, reach the
+The server serves HTTP, not HTTPS. To install the app on a phone, reach the
 server through a VPN or a reverse proxy that adds HTTPS, because a browser
 installs a PWA only from HTTPS or from `localhost`.
 
 ### Install the web app
 
-The web app is a PWA: a computer or a phone can install it, and it then
+The web app is a PWA. A computer or a phone can install it, and it then
 opens in its own window from the home screen, the dock, or the menu of
 apps.
 
@@ -313,7 +315,7 @@ apps.
 - In Safari on iOS, press **Share**, then **Add to Home Screen**.
 
 The installed app keeps a copy of its own files, so it opens without a
-connection. It keeps no copy of the vault: without a connection to
+connection. It keeps no copy of the vault. Without a connection to
 `cairn serve`, it says so, and it shows the vault again when the connection
 is back.
 
@@ -332,7 +334,7 @@ browser fetches them without its cookie. They hold no data of the vault.
 | `cairn init [DIR]` | Creates the vault in the folder, writes the settings file of the vault, and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
-| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, j and k move the selection, and a opens the capture. It captures tasks, marks them done, reopens, edits, moves, and deletes them, archives, and creates notes and journal notes. It runs the pomodoro timer of the vault, and shows a change from another device at once. |
+| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, j and k move the selection, and a opens the capture. The web app captures tasks, marks them done, reopens, edits, moves, and deletes them, and archives. It creates, edits, and deletes notes and templates, and creates folders and journal notes. It runs the pomodoro timer of the vault, and shows a change from another device at once. |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
 `notes/`, `notes/templates/`, and `journal/`. It keeps every file and

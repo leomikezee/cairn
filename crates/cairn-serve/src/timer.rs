@@ -1,9 +1,8 @@
-//! The timer API: the pomodoro timer of the vault. The timer is
+//! The timer API gives the pomodoro timer of the vault. The timer is
 //! `pomodoro.state` in the vault, so the web app, the terminal, and every
-//! other browser share one timer. The start and the stop follow the rules
-//! of [`pomodoro::start`] and [`pomodoro::stop_timer`], the same functions
-//! as `cairn pomo`, and the lines for the person come from `cairn-core`
-//! too.
+//! other browser share one timer. The start and the stop call
+//! [`pomodoro::start`] and [`pomodoro::stop_timer`], the same functions as
+//! `cairn pomo`. The lines for the person come from `cairn-core` too.
 //!
 //! The server sends the seconds that remain at the time of the answer, and
 //! the browser counts down from there. A change of the file reaches the

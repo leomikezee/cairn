@@ -157,8 +157,8 @@ impl App {
         false
     }
 
-    /// Completes the selected task, which moves it to the archive, and
-    /// writes the change.
+    /// Completes the selected task and writes the change. The completed
+    /// task moves to the archive.
     pub fn complete<S: Storage + ?Sized>(&mut self, storage: &mut S) -> CliResult<()> {
         let Some((kind, index)) = self.task_or_say() else {
             return Ok(());
@@ -316,7 +316,8 @@ impl App {
     }
 
     /// Applies a change to the lists and writes it. `edit` returns the
-    /// message for the status line. Returns true if the change was written.
+    /// message for the status line. Returns true if this function wrote the
+    /// change.
     ///
     /// The interface holds the lists in memory, and another program can
     /// change a file in the meantime. A write of the lists in memory would

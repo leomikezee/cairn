@@ -366,8 +366,8 @@ fn esc_goes_back_one_level_and_never_quits() {
         ("notes/idea.md", "# Idea\n"),
     ]);
     let mut app = load(&storage);
-    // In a folder of the Notes tab, with a filter, and with the focus
-    // on the preview of a note.
+    // The interface is in a folder of the Notes tab, with a filter, and
+    // with the focus on the preview of a note.
     app.set_tab(Tab::Notes);
     assert_eq!(app.rows()[0].text, "projects/  (1)");
     app.open_selected();
@@ -473,7 +473,7 @@ fn a_reload_keeps_the_selected_task_when_lines_move() {
     assert_eq!(app.message, "completed todo:3");
 
     // If another program removes the selected task, no task takes its
-    // place: a key for a task does nothing until the person selects a
+    // place. A key for a task does nothing until the person selects a
     // row again.
     storage.write("todo.txt", "Only task\n").unwrap();
     app.reload(&storage).unwrap();
@@ -1184,7 +1184,7 @@ fn the_focus_goes_round_the_panes_of_a_note() {
 
     // A note has a preview and the things that belong to it.
     app.set_tab(Tab::Notes);
-    // The round of the panes: the list, the preview, and the things
+    // The round of the panes has the list, the preview, and the things
     // that belong to the note. The top folder of the tab has no folder
     // above it, so the round has no first column.
     assert_eq!(

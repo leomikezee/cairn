@@ -69,7 +69,7 @@ pub fn start_break(ctx: &mut Ctx<'_>, long: bool, minutes: Option<u32>) -> CliRe
     start(ctx, Start::Break { long, minutes })
 }
 
-/// Starts a phase with the rules of [`pomodoro::start`]: a phase that is
+/// Starts a phase with the rules of [`pomodoro::start`]. A phase that is
 /// over goes to the log first. Returns the line about the logged session,
 /// if there is one, and the line that describes the new timer.
 fn start(ctx: &mut Ctx<'_>, phase: Start<'_>) -> CliResult<Vec<String>> {
@@ -124,8 +124,8 @@ pub fn stop(ctx: &mut Ctx<'_>) -> CliResult<Vec<String>> {
 /// again after each one. The clock of the system goes on while the
 /// computer sleeps, so the bell rings on time after a wake. Another command
 /// or another device can stop the timer, and then this command ends without
-/// the bell, or start a new one, and then this command waits for the new
-/// one.
+/// the bell. One of them can also start a new timer, and then this command
+/// waits for the new timer.
 fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
     let Some(mut timer) = load_timer(&ctx.storage)? else {
         return fail("no timer runs. Start one with `cairn pomo start`.");
@@ -161,7 +161,7 @@ fn wait(ctx: &mut Ctx<'_>) -> CliResult<()> {
 }
 
 /// Returns the sessions of the last `days` days in the log, and a line with
-/// their totals. `days` is at least 1, which is today.
+/// their totals. `days` is at least 1, and 1 is today.
 fn log(ctx: &Ctx<'_>, days: u32) -> CliResult<Vec<String>> {
     let Some(first) = ctx.clock.today().add_days(1 - i64::from(days)) else {
         return fail("the number of days is too large");
@@ -437,8 +437,8 @@ mod tests {
     fn a_broken_timer_file_is_an_error_that_names_the_file() {
         let vault = tempfile::tempdir().unwrap();
         let dir = vault.path();
-        // A phase that Cairn does not have, and a file in the form before
-        // the file was TOML.
+        // The first text has a phase that Cairn does not have. The second
+        // text has the form of the file before the file was TOML.
         for broken in ["phase = \"nap\"\n", "phase=work\nstarted_at=1\n"] {
             std::fs::write(dir.join("pomodoro.state"), broken).unwrap();
             let error = cairn(dir, &["pomo", "status"]).unwrap_err();

@@ -26,8 +26,8 @@ const STATE_LABELS: Record<State, string> = {
 };
 
 /**
- * A card of a check. A press scrolls to the tasks of the check in this view;
- * a clear check has no tasks, so its card is not a link.
+ * A card of a check. A press scrolls to the tasks of the check in this view.
+ * A clear check has no tasks, so its card is not a link.
  */
 function card(title: string, count: number, state: State, anchor: string | null): HTMLElement {
   const content = [

@@ -262,8 +262,8 @@ impl Timer {
         line
     }
 
-    /// Returns the text of the file that stores the timer: TOML with one
-    /// line for each field.
+    /// Returns the text of the file that stores the timer. The text is TOML
+    /// with one line for each field.
     pub fn to_text(&self) -> Result<String> {
         let stored = StoredTimer {
             phase: self.phase.name().to_string(),
@@ -277,8 +277,9 @@ impl Timer {
     }
 
     /// Parses the text of [`Timer::to_text`]. A text that is not TOML, a
-    /// key that the file does not have, and a value that no timer has are
-    /// all the same error: the file does not hold a valid timer.
+    /// key that the file does not have, and a value that no timer has all
+    /// give the same error. The error says that the file does not hold a
+    /// valid timer.
     pub fn parse(text: &str) -> Result<Timer> {
         let broken = || Error::Invalid(format!("{TIMER_FILE} does not hold a valid timer"));
         let stored: StoredTimer = toml::from_str(text).map_err(|_| broken())?;
@@ -381,7 +382,7 @@ impl Session {
 
     /// Parses a line of the log. Returns `None` for a line in another form.
     ///
-    /// The reader is lenient where a person can type a line by hand: the
+    /// The reader is lenient where a person can type a line by hand. The
     /// spaces around the text do not matter, and the length is any number
     /// that `u32` reads, such as `025`.
     fn parse(line: &str) -> Option<Session> {
@@ -460,9 +461,9 @@ pub struct Started {
 }
 
 impl Started {
-    /// Returns the lines that tell a person what the start did: the line
-    /// about the session that went to the log, if there is one, and the
-    /// line of the new timer at the time `now`.
+    /// Returns the lines that tell a person what the start did. The first
+    /// line is about the session that went to the log, if there is one. The
+    /// last line is the line of the new timer at the time `now`.
     pub fn lines(&self, now: i64) -> Vec<String> {
         let mut lines: Vec<String> = self.logged.iter().map(Session::logged).collect();
         lines.push(self.timer.describe(now));
@@ -780,7 +781,7 @@ mod tests {
         ] {
             assert_eq!(Timer::parse(&timer.to_text().unwrap()).unwrap(), timer);
         }
-        // The file is TOML: a text has quotes, and a number has none. The
+        // The file is TOML. A text has quotes, and a number has none. The
         // local start stays a text.
         assert_eq!(
             work(Some("a = b")).to_text().unwrap(),

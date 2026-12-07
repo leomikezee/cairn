@@ -72,7 +72,7 @@ pub enum PomoCommand {
     Start {
         /// The task that you work on, in the form LIST:LINE or LIST:LINE:CODE
         task: Option<CheckedRef>,
-        /// The length in minutes. The default comes from the config file.
+        /// The length in minutes. The default comes from cairn.toml in the vault.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         minutes: Option<u32>,
     },
@@ -81,7 +81,7 @@ pub enum PomoCommand {
         /// Start a long break
         #[arg(long)]
         long: bool,
-        /// The length in minutes. The default comes from the config file.
+        /// The length in minutes. The default comes from cairn.toml in the vault.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         minutes: Option<u32>,
     },

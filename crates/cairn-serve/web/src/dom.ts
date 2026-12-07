@@ -137,9 +137,9 @@ export function icon(name: IconName, size = 20): SVGSVGElement {
 }
 
 /**
- * Runs the request of a control once at a time. The control, and the submit
- * buttons of a form, are disabled and marked busy until the request ends, so
- * a second press does not send it again.
+ * Runs the request of a control once at a time. Until the request ends,
+ * `busy` marks the control busy and disables it, or the submit buttons of a
+ * form. A second press then sends nothing.
  */
 export async function busy(control: HTMLElement, work: () => Promise<unknown>): Promise<void> {
   if (control.getAttribute("aria-busy") === "true") {
@@ -174,8 +174,8 @@ export interface ButtonOptions {
   /** `submit` for the button that sends its form. */
   type?: "button" | "submit";
   /**
-   * Called on a press. If it returns a promise, the button is disabled and
-   * marked busy until the promise ends.
+   * The button calls it on a press. If it returns a promise, the button
+   * stays disabled and busy until the promise ends.
    */
   press?: (control: HTMLButtonElement) => unknown;
 }
@@ -225,7 +225,11 @@ function unreachable(error: unknown): boolean {
 
 const UNREACHABLE = "Can't reach cairn serve.";
 
-/** Returns an error as one sentence for a message: the text of the server, with a capital letter. */
+/**
+ * Returns an error as one sentence for a message. The sentence is the text
+ * of the server with a capital first letter, or it says that the request
+ * did not reach the server.
+ */
 export function errorText(error: unknown): string {
   if (unreachable(error)) {
     return `${UNREACHABLE} Check the connection and try again.`;

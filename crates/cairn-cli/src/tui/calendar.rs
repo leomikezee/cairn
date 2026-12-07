@@ -74,8 +74,8 @@ pub const HEADER_ROWS: u16 = 2;
 ///
 /// In a large grid, two days that are next to each other share one line of
 /// their borders. So the size of a day is the distance from its border to
-/// the border of the next day, and the box of a day is one column wider and
-/// one row higher than this size.
+/// the border of the next day. The box of a day is one column wider and one
+/// row higher than this size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grid {
     /// The number of columns from one day to the next day.
@@ -101,8 +101,8 @@ impl Grid {
 
     /// Returns the largest grid for a month that fits a part of the screen.
     /// Without room for a large grid, a 干支 month gets the small 干支 grid,
-    /// which shows the day pillar of each day, and a Gregorian month gets
-    /// the small Gregorian grid.
+    /// which shows the day pillar of each day. A Gregorian month gets the
+    /// small Gregorian grid.
     pub fn for_month(month: &Month, width: u16, height: u16) -> Grid {
         let compact = if month.ganzhi {
             Grid::COMPACT_GANZHI
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn the_months_of_a_year_fit_the_screen() {
         // 130 columns have room for 4 months of 30 columns, and 40 rows
-        // for the 3 rows of months of 9 rows.
+        // have room for the 3 rows of months of 9 rows.
         // November is the month at position 10.
         let grid = YearGrid::fit(130, 40, 10);
         assert_eq!(
