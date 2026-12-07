@@ -19,6 +19,8 @@ fn app(token: Option<&str>) -> Router {
     router(Arc::new(AppState {
         vault: PathBuf::from("/home/you/vault"),
         token: token.map(str::to_string),
+        theme: Theme::Material,
+        mode: Mode::Dark,
         fixed_today: None,
     }))
 }
@@ -65,13 +67,13 @@ fn header_of(response: &Response, name: header::HeaderName) -> String {
 }
 
 #[tokio::test]
-async fn the_status_names_the_version_and_the_vault_folder() {
+async fn the_status_names_the_version_the_vault_folder_and_the_look() {
     let response = send(app(None), get(STATUS_PATH)).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         text(response).await,
         format!(
-            "{{\"version\":\"{}\",\"vault\":\"vault\"}}",
+            "{{\"version\":\"{}\",\"vault\":\"vault\",\"theme\":\"material\",\"mode\":\"dark\"}}",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -98,6 +100,8 @@ fn an_address_that_other_computers_reach_needs_a_token() {
         vault: PathBuf::from("/home/you/vault"),
         listen: listen.parse::<SocketAddr>().unwrap(),
         token: token.map(str::to_string),
+        theme: Theme::default(),
+        mode: Mode::default(),
     };
     assert!(options("127.0.0.1:4127", None).check().is_ok());
     assert!(options("[::1]:4127", None).check().is_ok());

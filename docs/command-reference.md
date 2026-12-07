@@ -83,6 +83,8 @@ line_arg = "+{line}"
 [serve]
 listen = "127.0.0.1:4127"
 token = ""
+theme = "cairn"
+mode = "auto"
 ```
 
 ## Vault selection
@@ -190,6 +192,13 @@ The `[serve]` table sets `cairn serve`.
 |---|---|---|
 | `listen` | The IP address and the port that the server listens on. A host name such as `localhost` is an error. The `--listen` option overrides it. | `127.0.0.1:4127` |
 | `token` | The secret that a browser must give. An empty text is no token. | Empty |
+| `theme` | The look of a browser that has not chosen one: `cairn` or `material`. | `cairn` |
+| `mode` | The colors of a browser that has not chosen them: `auto`, which follows the system, `light`, or `dark`. | `auto` |
+
+A theme changes the colors, the fonts, and the shapes of the web app, and
+never the layout. Each browser can choose another theme and mode at the
+bottom of the navigation, or under More on a phone. The browser keeps the
+choice, and a choice that equals the setting follows the setting again.
 
 `127.0.0.1` and `::1` reach only the computer that runs the server. Any
 other address, such as `0.0.0.0` or the address of a VPN, needs a token,
@@ -239,7 +248,7 @@ installs a PWA only from HTTPS or from `localhost`.
 | `cairn init [DIR]` | Creates the vault in the folder, writes the settings file of the vault, and writes the path of the folder to the config file. Without `DIR`, the folder is the folder of `--vault` or `CAIRN_VAULT`. Without those too, the folder is the current folder. |
 | `cairn skill` | Prints the skill that teaches an LLM the vault format and the commands. Does not need a vault. |
 | `cairn tui` | Opens the full-screen interface. See [`cairn tui`](#cairn-tui). |
-| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app is in progress: it shows the vault and the version only. |
+| `cairn serve [--listen ADDR]` | Serves the web app until you press Ctrl+C or the process gets SIGTERM. It prints the address to open. See [Web app settings](#web-app-settings). The web app shows the views of the full-screen interface: the inbox, the next actions, the agenda, the projects, the notes, and the review. The keys 1 to 6 open them, and j and k move the selection. It cannot change the vault yet. |
 
 `cairn init` creates `inbox.txt`, `todo.txt`, `done.txt`, `cairn.toml`,
 `notes/`, `notes/templates/`, and `journal/`. It keeps every file and

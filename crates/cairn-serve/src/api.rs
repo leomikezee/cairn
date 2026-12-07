@@ -474,7 +474,7 @@ async fn note(
             .find(|note| note.path == path)
             .ok_or_else(|| ApiError::NotFound(format!("no note at {path}")))?;
         let related = notes.related(&loaded.vault, note);
-        Ok(NoteView::of(note, &related))
+        Ok(NoteView::of(note, &related, &notes))
     })
     .await
 }

@@ -15,6 +15,8 @@ pub fn run(ctx: &mut Ctx<'_>, listen: Option<SocketAddr>) -> CliResult<()> {
             None => ctx.config.listen()?,
         },
         token: ctx.config.token(),
+        theme: ctx.config.serve.theme,
+        mode: ctx.config.serve.mode,
     };
     let vault = options.vault.display().to_string();
     let out = &mut *ctx.out;

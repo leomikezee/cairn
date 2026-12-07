@@ -9,7 +9,7 @@ use cairn_core::calendar::Month;
 use cairn_core::note::Link;
 use cairn_core::pomodoro::{Lengths, Phase, Session};
 use cairn_core::review::{Review, Section, SectionKind};
-use cairn_core::{CheckedRef, Date, Entry, Note, PartKind, ProjectSummary, Related};
+use cairn_core::{CheckedRef, Date, Entry, Note, NoteIndex, PartKind, ProjectSummary, Related};
 use serde::Serialize;
 
 /// One task with its place and the parts of its line.
@@ -204,8 +204,13 @@ pub struct NoteView {
     /// The lines after the front matter, without the blank lines at the
     /// start.
     pub body: String,
-    /// The wikilinks of the note, in order.
+    /// The notes that the note links to, each one time, and the texts of the
+    /// broken links, in the order of the links.
     pub links: Vec<LinkView>,
+    /// Each target of a wikilink of the note, as it is in the text, with
+    /// the path of the note that it names. The web UI makes the wikilinks
+    /// of the text into links with it.
+    pub wikilinks: Vec<WikiLink>,
     pub backlinks: Vec<NoteSummary>,
     pub projects: Vec<String>,
     /// The open tasks that refer to the note.
@@ -219,13 +224,30 @@ pub struct LinkView {
     pub broken: Option<String>,
 }
 
+/// The target of one wikilink, the text before the first `|` or `#`.
+#[derive(Debug, Clone, Serialize)]
+pub struct WikiLink {
+    pub target: String,
+    /// The path of the note that the target names. `None` for a broken
+    /// link.
+    pub path: Option<String>,
+}
+
 impl NoteView {
-    pub fn of(note: &Note, related: &Related<'_>) -> NoteView {
+    pub fn of(note: &Note, related: &Related<'_>, index: &NoteIndex) -> NoteView {
         NoteView {
             summary: NoteSummary::of(note),
             aliases: note.aliases.clone(),
             text: note.text.clone(),
             body: note.body_lines().collect::<Vec<_>>().join("\n"),
+            wikilinks: note
+                .links
+                .iter()
+                .map(|target| WikiLink {
+                    target: target.clone(),
+                    path: index.resolve(target).map(|found| found.path.clone()),
+                })
+                .collect(),
             links: related
                 .links
                 .iter()

@@ -14,6 +14,9 @@ mod assets;
 mod auth;
 mod clock;
 mod model;
+mod theme;
+
+pub use theme::{Mode, Theme};
 
 use std::io;
 use std::net::SocketAddr;
@@ -42,6 +45,10 @@ pub struct Options {
     /// The secret that a browser must give. `None` means no token, which
     /// [`Options::check`] allows only on a loopback address.
     pub token: Option<String>,
+    /// The theme of a browser that has not chosen one.
+    pub theme: Theme,
+    /// The mode of a browser that has not chosen one.
+    pub mode: Mode,
 }
 
 impl Options {
@@ -74,6 +81,8 @@ pub enum Error {
 pub struct AppState {
     pub vault: PathBuf,
     pub token: Option<String>,
+    pub theme: Theme,
+    pub mode: Mode,
     /// A fixed date for the tests. `None` reads the clock at each request,
     /// so the views follow the date while the server runs.
     pub fixed_today: Option<Date>,
@@ -102,6 +111,8 @@ pub fn run(options: Options, on_ready: impl FnOnce(SocketAddr)) -> Result<(), Er
         let state = Arc::new(AppState {
             vault: options.vault,
             token: options.token,
+            theme: options.theme,
+            mode: options.mode,
             fixed_today: None,
         });
         axum::serve(listener, router(state))
@@ -153,6 +164,9 @@ struct Status {
     version: &'static str,
     /// The name of the vault folder, without the folders above it.
     vault: String,
+    /// The theme and the mode of a browser that has not chosen one.
+    theme: Theme,
+    mode: Mode,
 }
 
 async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
@@ -164,6 +178,8 @@ async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
     Json(Status {
         version: env!("CARGO_PKG_VERSION"),
         vault,
+        theme: state.theme,
+        mode: state.mode,
     })
 }
 

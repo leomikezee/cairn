@@ -77,6 +77,12 @@ pub struct Serve {
     /// computers can reach needs it. The default is an empty text, which is
     /// no token.
     pub token: String,
+    /// The look of a browser that has not chosen one: `cairn` or
+    /// `material`. The default is `cairn`.
+    pub theme: cairn_serve::Theme,
+    /// The colors of a browser that has not chosen them: `auto`, which
+    /// follows the system, `light`, or `dark`. The default is `auto`.
+    pub mode: cairn_serve::Mode,
 }
 
 impl Default for Serve {
@@ -84,6 +90,8 @@ impl Default for Serve {
         Serve {
             listen: DEFAULT_LISTEN.to_string(),
             token: String::new(),
+            theme: cairn_serve::Theme::default(),
+            mode: cairn_serve::Mode::default(),
         }
     }
 }
@@ -451,6 +459,8 @@ mod tests {
             "[serve]",
             "listen = \"127.0.0.1:4127\"",
             "token = \"\"",
+            "theme = \"cairn\"",
+            "mode = \"auto\"",
         ] {
             assert!(text.contains(part), "{part} is missing from:\n{text}");
         }
@@ -684,6 +694,19 @@ mod tests {
             Config::parse("[serve]\ntoken = \"  \"\n").unwrap().token(),
             None
         );
+    }
+
+    #[test]
+    fn serve_reads_the_theme_and_the_mode_of_the_web_app() {
+        let config = Config::default();
+        assert_eq!(config.serve.theme, cairn_serve::Theme::Cairn);
+        assert_eq!(config.serve.mode, cairn_serve::Mode::Auto);
+        let config = Config::parse("[serve]\ntheme = \"material\"\nmode = \"dark\"\n").unwrap();
+        assert_eq!(config.serve.theme, cairn_serve::Theme::Material);
+        assert_eq!(config.serve.mode, cairn_serve::Mode::Dark);
+        // A theme that Cairn does not have is an error.
+        let error = Config::parse("[serve]\ntheme = \"nord\"\n").unwrap_err();
+        assert!(error.to_string().contains("nord"), "{error}");
     }
 
     #[test]

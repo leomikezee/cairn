@@ -77,14 +77,21 @@ ls crates/cairn-cli/src crates/cairn-cli/src/tui crates/cairn-cli/src/tui/state 
 | `src/api/tests.rs` | The tests of the read API, on a vault in a temporary folder |
 | `src/model.rs` | The JSON types of the API. `web/src/api.ts` has a twin of each one. |
 | `src/clock.rs` | The date of the server |
+| `src/theme.rs` | The theme and the mode of the web app, from the config file |
 | `src/assets.rs` | The embedded files of the web UI: the page, the bundle, and the styles |
 | `src/auth.rs` | The token check, the login page, and the cookie |
 | `src/tests.rs` | The tests of the routes and of the token check |
 | `web/index.html` | The page of the app |
 | `web/login.html` | The login page for a server with a token |
-| `web/app.css` | The styles and the colors of the themes |
-| `web/src/main.ts` | The entry point of the TypeScript |
+| `web/app.css` | The styles, with the values of the `cairn` and `material` themes in light and dark |
+| `web/src/main.ts` | The entry point: the routes after `#`, the counts in the navigation, and the keys |
 | `web/src/api.ts` | The JSON API, with a type for each answer |
+| `web/src/shell.ts` | The frame: the top bar, the navigation, the panes, and the More sheet of a phone |
+| `web/src/dom.ts` | The helpers that build the DOM, and the icons |
+| `web/src/dates.ts` | The counting and the formatting of dates |
+| `web/src/theme.ts` | The theme and the mode of the browser |
+| `web/src/tasks.ts` | A task in a list, and the details of a task |
+| `web/src/views/*.ts` | One file for each view: the lists, the agenda, the projects, the notes, and the review |
 | `web/tsconfig.json` | The settings of `tsc`, which checks the types |
 
 ## Other directories

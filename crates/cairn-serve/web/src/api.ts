@@ -8,6 +8,10 @@ export interface Status {
   version: string;
   /** The name of the vault folder. */
   vault: string;
+  /** The theme of a browser that has not chosen one: `cairn` or `material`. */
+  theme: string;
+  /** The mode of a browser that has not chosen one: `auto`, `light`, or `dark`. */
+  mode: string;
 }
 
 /** The kind of one part of a task line. */
@@ -106,13 +110,23 @@ export interface Link {
   broken: string | null;
 }
 
+/** The target of one wikilink as it is in the text, with the note that it names. */
+export interface WikiLink {
+  target: string;
+  /** The path of the note. `null` for a broken link. */
+  path: string | null;
+}
+
 export interface NoteDetail extends NoteSummary {
   aliases: string[];
   /** The whole text of the file. */
   text: string;
   /** The lines after the front matter. */
   body: string;
+  /** The notes that the note links to, each one time, and the broken links. */
   links: Link[];
+  /** Each wikilink target of the text, for the links in the text. */
+  wikilinks: WikiLink[];
   backlinks: NoteSummary[];
   projects: string[];
   /** The open tasks that refer to the note. */

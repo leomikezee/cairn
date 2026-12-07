@@ -7,7 +7,7 @@ use cairn_core::Date;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::{AppState, router};
+use crate::{AppState, Mode, Theme, router};
 
 /// The files of the test vault. The date of the tests is Friday 27
 /// November 2026.
@@ -60,6 +60,8 @@ async fn get(vault: &Path, path: &str) -> (StatusCode, Value) {
     let app = router(Arc::new(AppState {
         vault: vault.to_path_buf(),
         token: None,
+        theme: Theme::default(),
+        mode: Mode::default(),
         fixed_today: Date::new(2026, 11, 27),
     }));
     let request = Request::builder().uri(path).body(Body::empty()).unwrap();
@@ -335,6 +337,13 @@ async fn a_folder_lists_its_notes_and_a_note_has_its_links() {
     assert_eq!(tiles["body"], "See [[Paint plan]] and [[missing]].");
     assert_eq!(tiles["links"][0]["note"]["path"], PAINT);
     assert_eq!(tiles["links"][1]["broken"], "missing");
+    assert_eq!(
+        tiles["wikilinks"],
+        json!([
+            { "target": "Paint plan", "path": PAINT },
+            { "target": "missing", "path": null },
+        ])
+    );
     assert_eq!(field(&tiles["backlinks"], "path"), [PAINT]);
     assert_eq!(tiles["projects"], json!(["kitchen"]));
 
