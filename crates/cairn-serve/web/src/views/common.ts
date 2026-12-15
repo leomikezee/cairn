@@ -132,8 +132,8 @@ export function heading(title: string, count?: number | string, ...extra: (Node 
   );
 }
 
-/** A group of rows with a small title and an optional count after it. */
-export function group(title: string | [string, number], ...children: (Node | null)[]): HTMLElement {
+/** A group of rows with a small title and an optional count, such as `3` or `50 min`, after it. */
+export function group(title: string | [string, number | string], ...children: (Node | null)[]): HTMLElement {
   const text = typeof title === "string" ? title : title[0];
   const count = typeof title === "string" ? null : title[1];
   return h(

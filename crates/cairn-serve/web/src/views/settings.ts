@@ -24,7 +24,7 @@ function lookChoosers(): HTMLElement {
     "div",
     { class: "look" },
     h("label", { class: "look-field" }, h("span", { class: "label" }, "Theme"), themeSelect),
-    h("label", { class: "look-field" }, h("span", { class: "label" }, "Colors"), modeSelect),
+    h("label", { class: "look-field" }, h("span", { class: "label" }, "Mode"), modeSelect),
   );
 }
 

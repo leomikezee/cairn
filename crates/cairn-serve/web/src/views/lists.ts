@@ -107,14 +107,11 @@ export async function listView(ctx: Context, source: ListName | "next"): Promise
   };
   draw();
 
+  // Where the filter chips show, the chip All has the count of the list.
+  const chipsShow = source === "next" && available.length > 1;
   replace(
     ctx.shell.main,
-    // The title names a list already. The next actions say which list they come from.
-    heading(
-      TITLES[source],
-      all.length,
-      source === "next" ? h("span", { class: "muted file" }, `From ${LIST_LABELS.todo}, in its order`) : null,
-    ),
+    heading(TITLES[source], chipsShow ? undefined : all.length),
     source === "next" ? chipBar : null,
     body,
   );

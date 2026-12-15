@@ -116,7 +116,7 @@ export function row(task: Task, options: RowOptions): HTMLElement {
   );
 }
 
-/** The details of a task: its line as it is in the file, its fields, and the actions. */
+/** The details of a task: its line, the actions, where it is in the file, and its fields. */
 export function details(task: Task, today: string, actions: Node | null = null): HTMLElement {
   const fields: [string, Node | string][] = [];
   if (task.projects.length > 0) {
@@ -129,16 +129,16 @@ export function details(task: Task, today: string, actions: Node | null = null):
     fields.push(["Priority", task.priority]);
   }
   if (task.due !== null) {
-    fields.push(["Due", `${task.due} · ${relative(task.due, today)}`]);
+    fields.push(["Due", `${task.due}, ${relative(task.due, today)}`]);
   }
   if (task.recurrence !== null) {
     fields.push(["Repeats", task.recurrence.text]);
   }
   if (task.created !== null) {
-    fields.push(["Created", `${task.created} · ${relative(task.created, today)}`]);
+    fields.push(["Created", `${task.created}, ${relative(task.created, today)}`]);
   }
   if (task.completed_on !== null) {
-    fields.push(["Completed", `${task.completed_on} · ${relative(task.completed_on, today)}`]);
+    fields.push(["Completed", `${task.completed_on}, ${relative(task.completed_on, today)}`]);
   }
   const other = task.tags.filter(([key]) => key !== "due" && key !== "rec");
   if (other.length > 0) {
@@ -153,7 +153,6 @@ export function details(task: Task, today: string, actions: Node | null = null):
     h("h2", { class: "details-title" }, line(task)),
     actions,
     h("p", { class: "label" }, `${LIST_LABELS[task.list]}, line ${task.line}`),
-    h("code", { class: "raw" }, task.text),
     h(
       "dl",
       { class: "fields" },

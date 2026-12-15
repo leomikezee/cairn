@@ -93,15 +93,8 @@ function dayPanel(ctx: Context, day: Day): HTMLElement {
       h("h2", { class: "details-title" }, longDate(day.date)),
       h("p", { class: "muted" }, day.date === today ? "Today" : capitalized(relative(day.date, today))),
     ),
-    h(
-      "div",
-      { class: "stats" },
-      stat(day.due.length, "due"),
-      stat(day.done.length, "done"),
-      stat(`${day.work_minutes} min`, "focus"),
-    ),
-    day.due.length === 0 ? null : group("Due", taskList(ctx, day.due)),
-    day.done.length === 0 ? null : group("Done", taskList(ctx, day.done)),
+    day.due.length === 0 ? null : group(["Due", day.due.length], taskList(ctx, day.due)),
+    day.done.length === 0 ? null : group(["Done", day.done.length], taskList(ctx, day.done)),
     day.journal === null
       ? h(
           "div",
@@ -129,7 +122,7 @@ function dayPanel(ctx: Context, day: Day): HTMLElement {
     day.sessions.length === 0
       ? null
       : group(
-          "Pomodoro",
+          ["Pomodoro", `${day.work_minutes} min focus`],
           h(
             "ul",
             { class: "plain" },
@@ -145,10 +138,6 @@ function dayPanel(ctx: Context, day: Day): HTMLElement {
           ),
         ),
   );
-}
-
-function stat(value: number | string, label: string): HTMLElement {
-  return h("div", { class: "stat" }, h("strong", {}, String(value)), h("span", { class: "muted" }, label));
 }
 
 async function schedule(ctx: Context): Promise<void> {
@@ -205,7 +194,9 @@ async function weekView(ctx: Context, date: string): Promise<void> {
         day.due.length === 0 && day.done.length === 0 ? h("p", { class: "muted" }, "Nothing due") : null,
         day.due.length === 0 ? null : taskList(ctx, day.due),
         day.done.length === 0 ? null : taskList(ctx, day.done),
-        day.journal === null ? null : h("p", { class: "journal-line" }, `# ${day.journal.label}`),
+        day.journal === null
+          ? null
+          : h("p", { class: "journal-line" }, h("a", { class: "note-link", href: noteHref(day.journal.path) }, `# ${day.journal.label}`)),
       ),
     ),
   );
