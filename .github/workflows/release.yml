@@ -1,0 +1,111 @@
+# Checks each push to main, builds the `cairn` binary for each platform of
+# flake.nix, and publishes the binaries as a GitHub release of that commit.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to main cancels the run of an older one that is still going.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Format
+        run: nix develop -c cargo fmt --check
+      - name: Lint
+        run: nix develop -c cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: nix develop -c cargo test
+      - name: Check the types of the web UI
+        run: |
+          nix develop -c tsc --noEmit -p crates/cairn-serve/web
+          nix develop -c tsc --noEmit -p crates/cairn-serve/web/worker
+      - name: Smoke test
+        run: nix develop -c scripts/smoke-test.sh
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # esbuild from the nixpkgs that flake.lock pins, the same version as the
+      # development shell. esbuild is one static program, so the rustup build
+      # below can run it.
+      - uses: cachix/install-nix-action@v31
+      - name: Get esbuild
+        run: |
+          esbuild="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#esbuild)/bin/esbuild"
+          echo "ESBUILD=$esbuild" >> "$GITHUB_ENV"
+      # The Linux binaries link musl statically, so they run on any Linux,
+      # NixOS included.
+      - name: Install musl
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin cairn
+      - name: Package
+        run: |
+          name="cairn-${{ matrix.target }}"
+          mkdir "$name"
+          cp "target/${{ matrix.target }}/release/cairn" LICENSE README.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cairn-${{ matrix.target }}
+          path: cairn-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)"
+          short="$(git rev-parse --short=7 HEAD)"
+          tag="v$version-$short"
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS
+          git log -1 --format='%s%n%n%b' > notes.md
+          gh release create "$tag" *.tar.gz SHA256SUMS \
+            --target "$GITHUB_SHA" \
+            --title "Cairn $version ($short)" \
+            --notes-file notes.md \
+            --latest
