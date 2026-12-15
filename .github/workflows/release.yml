@@ -21,7 +21,7 @@ jobs:
     name: Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v31
       - name: Format
         run: nix develop -c cargo fmt --check
@@ -51,7 +51,7 @@ jobs:
             os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # esbuild from the nixpkgs that flake.lock pins, the same version as the
       # development shell. esbuild is one static program, so the rustup build
       # below can run it.
@@ -76,7 +76,7 @@ jobs:
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/cairn" LICENSE README.md "$name/"
           tar -czf "$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cairn-${{ matrix.target }}
           path: cairn-${{ matrix.target }}.tar.gz
@@ -89,8 +89,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
