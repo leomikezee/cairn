@@ -20,7 +20,7 @@ use crate::date::{DATE_TIME_SEPARATOR, Date, LocalTime, TIME_SEPARATOR};
 use crate::error::{Error, Result};
 use crate::storage::Storage;
 use crate::task::Task;
-use crate::todo_file::{CR, CRLF, LF, is_one_line};
+use crate::todo_file::{LF, is_one_line};
 
 /// The file in the vault root that holds the log of work sessions.
 pub const LOG_FILE: &str = "pomodoro.txt";
@@ -561,24 +561,18 @@ pub fn stop_timer<S: Storage + ?Sized>(storage: &mut S, now: i64) -> Result<Opti
 /// form.
 pub fn read_log<S: Storage + ?Sized>(storage: &S) -> Result<Vec<Session>> {
     let text = storage.read(LOG_FILE)?.unwrap_or_default();
-    Ok(text.lines().filter_map(Session::parse).collect())
+    Ok(text.split(LF).filter_map(Session::parse).collect())
 }
 
 /// Adds a session at the end of the log. Keeps every line that the log
-/// already has, including a line in another form. The new line gets the
-/// line ending of the first line of the log, so a log with CRLF line
-/// endings keeps them.
+/// already has, including a line in another form.
 fn append_session<S: Storage + ?Sized>(storage: &mut S, session: &Session) -> Result<()> {
     let mut text = storage.read(LOG_FILE)?.unwrap_or_default();
-    let ending = match text.find(LF) {
-        Some(end) if text[..end].ends_with(CR) => CRLF,
-        _ => LF,
-    };
     if !text.is_empty() && !text.ends_with(LF) {
-        text.push_str(ending);
+        text.push_str(LF);
     }
     text.push_str(&session.to_line());
-    text.push_str(ending);
+    text.push_str(LF);
     storage.write(LOG_FILE, &text)
 }
 
@@ -945,12 +939,6 @@ mod tests {
     }
 
     #[test]
-    fn a_timer_with_crlf_line_endings_still_parses() {
-        let text = work(None).to_text().unwrap().replace('\n', "\r\n");
-        assert_eq!(Timer::parse(&text).unwrap(), work(None));
-    }
-
-    #[test]
     fn every_timer_gives_a_session_for_the_log() {
         let session = work(Some("Order the tiles")).session();
         assert_eq!(session.to_line(), "2026-11-27 10:30 25m Order the tiles");
@@ -1058,13 +1046,13 @@ mod tests {
     }
 
     #[test]
-    fn a_log_with_crlf_line_endings_keeps_them() {
+    fn a_new_log_line_ends_in_lf() {
         let mut storage =
             MemoryStorage::with_files(&[(LOG_FILE, "2026-11-26 16:00 25m Old\r\na comment")]);
         append_session(&mut storage, &work(None).session()).unwrap();
         assert_eq!(
             storage.read(LOG_FILE).unwrap().unwrap(),
-            "2026-11-26 16:00 25m Old\r\na comment\r\n2026-11-27 10:30 25m\r\n"
+            "2026-11-26 16:00 25m Old\r\na comment\n2026-11-27 10:30 25m\n"
         );
     }
 

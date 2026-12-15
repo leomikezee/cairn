@@ -13,12 +13,9 @@ A todo file is a sequence of lines.
 - Each line that is not blank is one task.
 - A line that is empty or contains only whitespace is a blank line. A blank
   line is not a task. Cairn keeps each blank line in its position.
-- A line ends with `\n` or with `\r\n`. Each line keeps its own line
-  ending, so a file with mixed line endings stays as it is. The `\r` of a
-  line ending is not part of the task. A task that moves to another file
-  gets the line ending of a new line in that file.
-- A new line ends with `\r\n` if every line ending in the file is `\r\n`.
-  Otherwise, a new line ends with `\n`. A new file uses `\n`.
+- A line ends with `\n`. Cairn does not read `\r\n` as a line ending: a
+  `\r` before the `\n` is part of the line, and Cairn keeps it. Every line
+  that Cairn writes ends with `\n`.
 - If the last line of a file has no line ending, Cairn does not add one,
   unless Cairn adds a line after it.
 

@@ -156,8 +156,7 @@ line is one work session or one break that ran to its end.
   setting for the long break. A session that runs past midnight counts for
   the day it started.
 - Cairn adds a session at the end of the file and does not change the
-  other lines. The new line gets the line ending of the first line of the
-  file, `\n` or `\r\n`.
+  other lines. The new line ends with `\n`.
 - Cairn ignores a line in another form and keeps it.
 - A work session or a break that you stop before its end is not in the
   log.
