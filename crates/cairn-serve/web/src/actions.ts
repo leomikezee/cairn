@@ -55,6 +55,18 @@ export async function run<T>(
   }
 }
 
+/** Moves an open task of the inbox to the end of the todo list, with Undo in the message. */
+export function clarify(ctx: Context, task: Task): Promise<void> {
+  return run(ctx, () => moveTask(task.ref, "todo"), () => `Moved to ${LIST_LABELS.todo}`, {
+    undo: (result) => {
+      const moved = result.task;
+      return moved === null
+        ? null
+        : { label: "Undo", run: () => void run(ctx, () => moveTask(moved.ref, "inbox"), () => `Moved back to ${LIST_LABELS.inbox}`) };
+    },
+  });
+}
+
 /** Marks a task done, with Undo in the message, or reopens a completed task. */
 export function toggle(ctx: Context, task: Task): Promise<void> {
   if (task.completed) {

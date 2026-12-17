@@ -1,7 +1,7 @@
 // The parts that the views share.
 
 import { reorderTask, type Settings, type Status, type Task } from "../api";
-import { actionBar, inlineEdit, run, toggle, type MessageAction } from "../actions";
+import { actionBar, clarify, inlineEdit, run, toggle, type MessageAction } from "../actions";
 import { empty, h } from "../dom";
 import type { Route, Shell } from "../shell";
 import { details, row } from "../tasks";
@@ -26,6 +26,7 @@ export interface Context {
 /**
  * A list of tasks. A press on a task selects it and shows its details and
  * its actions. A press on the checkbox marks the task done or reopens it.
+ * In the inbox, the checkbox of an open task moves it to the todo list.
  * The keys j and k move the selection. main.ts has the keys.
  */
 export function taskList(
@@ -49,7 +50,7 @@ export function taskList(
     const item: HTMLElement = row(task, {
       today: ctx.settings.today,
       draggable: reorder,
-      onToggle: () => toggle(ctx, task),
+      onToggle: () => (task.list === "inbox" && !task.completed ? clarify(ctx, task) : toggle(ctx, task)),
       onEdit: () => {
         // Where the details open as a sheet over the list, the first click
         // of the double click opened them. The sheet closes, because the

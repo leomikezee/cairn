@@ -66,7 +66,7 @@ export interface RowOptions {
   /** The date of the server, for the distance to the due date. */
   today: string;
   onSelect: () => void;
-  /** Marks the task done, or reopens it. The checkbox waits for it. */
+  /** Marks the task done, reopens it, or moves an open task of the inbox to the todo list. The checkbox waits for it. */
   onToggle: () => Promise<void>;
   /** Edits the line in the row, on a double click. */
   onEdit: () => void;
@@ -80,7 +80,7 @@ export function row(task: Task, options: RowOptions): HTMLElement {
   const due = task.due;
   const check = button(null, {
     class: `check${task.completed ? " checked" : ""}`,
-    name: task.completed ? "Reopen" : "Mark done",
+    name: task.completed ? "Reopen" : task.list === "inbox" ? `Move to ${LIST_LABELS.todo}` : "Mark done",
     press: options.onToggle,
   });
   if (task.completed) {
